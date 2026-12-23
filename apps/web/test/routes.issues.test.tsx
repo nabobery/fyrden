@@ -631,7 +631,7 @@ describe("reactions", () => {
     expect(html).toMatch(
       /value="react"\/><input type="hidden" name="target" value="1"\/><input type="hidden" name="content" value="eyes"\/><input type="hidden" name="viewer" value="usr_viewer"/,
     );
-    expect(html.match(/Add a reaction/g)).toHaveLength(2);
+    expect(html.match(/<span class="visually-hidden">Add a reaction<\/span>/g)).toHaveLength(2);
   });
 
   it("shows counts only to whoever may not react", () => {
@@ -740,5 +740,124 @@ describe("a comment's permalink", () => {
     );
     expect(shown).toContain('href="/ada/demo/issues/7?comment=9#comment-9"');
     expect(shown).toMatch(/<li id="comment-9" class="thread-entry"><article class="linked"/);
+  });
+});
+
+describe("an issue's composer", () => {
+  async function close(fields: Record<string, string>, commenting = 201, changing = 200) {
+    const { context, calls } = api({
+      "GET /api/session": () => json({ user: { id: VIEWER, handle: "ada" } }),
+      "PATCH /api/repos/ada/demo/issues/7": () =>
+        changing === 200
+          ? json(issue({ state: "closed" }))
+          : json({ code: "forbidden", detail: "Not yours." }, changing),
+      "POST /api/repos/ada/demo/issues/7/comments": () =>
+        commenting === 201
+          ? json(comment(9), 201)
+          : json({ code: "locked", detail: "Locked." }, commenting),
+    });
+    const outcome = await issueAction({
+      request: formPost("/ada/demo/issues/7", { viewer: VIEWER, ...fields }),
+      context,
+      params,
+    } as never);
+    return { outcome, sent: calls.filter((c) => c.method !== "GET").map(pathOf) };
+  }
+
+  it("adds the text written as a comment before closing for the reason chosen", async () => {
+    const done = await close({ intent: "close", state_reason: "completed", body: "Fixed." });
+    expect(done.sent).toEqual([
+      "POST /api/repos/ada/demo/issues/7/comments",
+      "PATCH /api/repos/ada/demo/issues/7",
+    ]);
+    expect(done.outcome).toMatchObject({ ok: "close-comment" });
+  });
+
+  it("keeps the text as a draft, and changes nothing, when the comment is refused", async () => {
+    const refused = await close({ intent: "reopen", body: "Back." }, 403);
+    expect(refused.sent).toEqual(["POST /api/repos/ada/demo/issues/7/comments"]);
+    expect(refused.outcome).toMatchObject({
+      error: "Locked.",
+      draft: { fields: { comment: "Back." } },
+    });
+  });
+
+  it("keeps the close reason chosen when the close's comment is refused", async () => {
+    const refused = await close(
+      { intent: "close", state_reason: "not_planned", body: "Out of scope." },
+      403,
+    );
+    expect(refused.sent).toEqual(["POST /api/repos/ada/demo/issues/7/comments"]);
+    expect(refused.outcome).toMatchObject({
+      closeReason: "not_planned",
+      draft: { fields: { comment: "Out of scope." } },
+    });
+    const html = renderPage(IssuePage, "/ada/demo/issues/7", pageData({ permissions: ALL }), {
+      ...(refused.outcome as object),
+    }).replaceAll("<!-- -->", "");
+    expect(html).toMatch(/<option value="not_planned" selected="">Not planned<\/option>/);
+  });
+
+  it("keeps the close reason chosen when the session cannot be checked", async () => {
+    const { context, calls } = fakeApi((request) =>
+      new URL(request.url).pathname === "/auth/session"
+        ? new Response("down", { status: 503 })
+        : json(issue()),
+    );
+    const outcome = await issueAction({
+      request: formPost("/ada/demo/issues/7", {
+        viewer: VIEWER,
+        intent: "close",
+        state_reason: "not_planned",
+        body: "Out of scope.",
+      }),
+      context,
+      params,
+    } as never);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(outcome).toMatchObject({
+      error: expect.stringMatching(/could not be checked/),
+      closeReason: "not_planned",
+      draft: { fields: { comment: "Out of scope." } },
+    });
+  });
+
+  it("says the comment went, and keeps no draft of it, when only the state change is refused", async () => {
+    const half = await close(
+      { intent: "close", state_reason: "completed", body: "Fixed." },
+      201,
+      403,
+    );
+    expect(half.sent).toHaveLength(2);
+    expect(half.outcome).toMatchObject({
+      error: "Your comment was added. Not yours.",
+      commented: true,
+    });
+    expect(half.outcome).not.toHaveProperty("draft");
+  });
+
+  it("keeps the text, and sends nothing, when a duplicate names none", async () => {
+    const refused = await close({
+      intent: "close",
+      state_reason: "duplicate",
+      body: "Same as before.",
+    });
+    expect(refused.sent).toEqual([]);
+    expect(refused.outcome).toMatchObject({
+      error: "Name the issue or pull request it duplicates.",
+      draft: { fields: { comment: "Same as before." } },
+      duplicateOf: "",
+    });
+    const html = renderPage(IssuePage, "/ada/demo/issues/7", pageData({ permissions: ALL }), {
+      ...(refused.outcome as object),
+    }).replaceAll("<!-- -->", "");
+    expect(html).toMatch(/<option value="duplicate" selected="">Duplicate<\/option>/);
+    const byApi = await close(
+      { intent: "close", state_reason: "duplicate", duplicate_of: "7", body: "" },
+      201,
+      422,
+    );
+    expect(byApi.outcome).toMatchObject({ error: "Not yours.", duplicateOf: "7" });
+    expect(html).toMatch(/<textarea[^>]*name="body"[^>]*>Same as before\.<\/textarea>/);
   });
 });

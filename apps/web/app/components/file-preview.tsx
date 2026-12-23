@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import "./file-preview.css";
 
 interface Image {
   src: string;

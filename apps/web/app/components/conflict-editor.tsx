@@ -7,6 +7,7 @@ import {
   readConflicts,
   resolveRegion,
 } from "../lib/conflicts.js";
+import "./conflict-editor.css";
 
 /** What is left in a file, in words (null: not read yet). */
 export function leftText(reading: ConflictReading | null): string {

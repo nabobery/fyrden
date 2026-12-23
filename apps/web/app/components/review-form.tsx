@@ -18,11 +18,14 @@ export function ReviewForm({
   headSha,
   isAuthor,
   hidden,
+  framed = true,
 }: {
   headSha: string;
   isAuthor: boolean;
   /** Fields the form sends besides its own (the viewer it was made for). */
   hidden?: ReactNode;
+  /** In a panel of its own (else a section within another, under the same heading). */
+  framed?: boolean;
 }) {
   const fetcher = useFetcher<Answer>();
   const id = useId();
@@ -60,8 +63,8 @@ export function ReviewForm({
       </label>
     </p>
   );
-  return (
-    <ActionPanel titleId={`${id}-title`} title="Review" className="review-form">
+  const content = (
+    <>
       {moved && (
         <Message tone="error">
           The pull request moved to <code>{headSha.slice(0, 7)}</code> since you started this
@@ -97,6 +100,18 @@ export function ReviewForm({
       </fetcher.Form>
       {fetcher.data?.error && <Message tone="error">{fetcher.data.error}</Message>}
       {fetcher.data?.ok && <Message tone="success">Review submitted.</Message>}
+    </>
+  );
+  return framed ? (
+    <ActionPanel titleId={`${id}-title`} title="Review" className="review-form">
+      {content}
     </ActionPanel>
+  ) : (
+    <section className="review-form" aria-labelledby={`${id}-title`}>
+      <h3 id={`${id}-title`} className="visually-hidden">
+        Review
+      </h3>
+      {content}
+    </section>
   );
 }

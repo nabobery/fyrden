@@ -1,9 +1,9 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Form, useActionData, useNavigation } from "react-router";
-import { ActionPanel } from "../components/action-panel.js";
 import { type Outcome, useBaseline } from "../components/kept-drafts.js";
 import { Markdown } from "../components/markdown.js";
-import { MergeBox, MergeOutcome } from "../components/merge-box.js";
+import { MarkdownEditor } from "../components/markdown-editor.js";
+import { MergeAnnouncer, MergeBox, MergeOutcome } from "../components/merge-box.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { ChecksSummary } from "../components/pull-checks.js";
@@ -36,8 +36,7 @@ import {
   writeContinuation,
 } from "../lib/continuation.js";
 import { NO_VERSION, viewerRefusal } from "../lib/edits.server.js";
-import type { RequiredChecks } from "../lib/merge.js";
-import { mergeRules, type RulesetsPage } from "../lib/merge.server.js";
+import type { PullStatus } from "../lib/merge.js";
 import { type PageLinks, pageLinks, positiveId } from "../lib/pages.js";
 import {
   field,
@@ -51,7 +50,14 @@ import {
   rawField,
   repoApiPath,
 } from "../lib/pulls.js";
-import { type MergeResult, mergePull, pullApiOf, send, submitReview } from "../lib/pulls.server.js";
+import {
+  type ActionResult,
+  type MergeResult,
+  mergePull,
+  pullApiOf,
+  send,
+  submitReview,
+} from "../lib/pulls.server.js";
 import { reactionCall } from "../lib/reactions.js";
 import { isMetaIntent, META_DONE } from "../lib/subject-meta.js";
 import { metaCall } from "../lib/subject-meta.server.js";
@@ -99,6 +105,15 @@ function withoutPermalink(url: URL): URL {
   return page;
 }
 
+function sameSubject(status: PullStatus, pull: PullRequest): boolean {
+  return (
+    status.head_sha === pull.head.sha &&
+    status.base_ref === pull.base.ref &&
+    status.state === pull.state &&
+    status.draft === pull.draft
+  );
+}
+
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const number = pullNumber(params.number);
@@ -139,33 +154,30 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const pull = await pulling;
   const open = pull.state === "open";
   const head = encodeURIComponent(pull.head.sha);
-  const [session, [comments, reviews, repo], rulesets, requiredChecks, checkRuns, statuses] =
-    await Promise.all([
-      checkingSession,
-      independent,
-      open ? apiCall<RulesetsPage>(context, request, "GET", `${repoApi}/rulesets`) : null,
-      open ? apiCall<RequiredChecks>(context, request, "GET", `${api}/required-checks`) : null,
-      optionalRead(() =>
-        apiCall<CheckRunsPage>(
-          context,
-          request,
-          "GET",
-          `${repoApi}/commits/${head}/check-runs?per_page=100`,
-        ),
+  const [session, [comments, reviews, repo], readiness, checkRuns, statuses] = await Promise.all([
+    checkingSession,
+    independent,
+    open ? optionalRead(() => apiCall<PullStatus>(context, request, "GET", `${api}/status`)) : null,
+    optionalRead(() =>
+      apiCall<CheckRunsPage>(
+        context,
+        request,
+        "GET",
+        `${repoApi}/commits/${head}/check-runs?per_page=100`,
       ),
-      optionalRead(() =>
-        apiCall<CombinedStatus>(
-          context,
-          request,
-          "GET",
-          `${repoApi}/commits/${head}/status?per_page=100`,
-        ),
+    ),
+    optionalRead(() =>
+      apiCall<CombinedStatus>(
+        context,
+        request,
+        "GET",
+        `${repoApi}/commits/${head}/status?per_page=100`,
       ),
-    ]);
-  const rules =
-    repo.status === 200 && rulesets?.status === 200
-      ? mergeRules(rulesets.body.rulesets, pull.base.ref, repo.body.default_branch)
-      : null;
+    ),
+  ]);
+  // Judged on the head this page shows, or not shown: a push between the reads moves it.
+  const status =
+    readiness?.state === "read" && sameSubject(readiness.body, pull) ? readiness.body : null;
   const commentPage = bodyOf(comments, request);
   const reviewPage = bodyOf(reviews, request);
   const shownComments = within(
@@ -242,12 +254,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       "reviews",
       shownReviews.next && writeContinuation(shownReviews.next),
     ),
-    rules,
-    // Judged on the head this page shows, or not shown: a push between the reads moves it.
-    requiredChecks:
-      requiredChecks?.status === 200 && requiredChecks.body.head_sha === pull.head.sha
-        ? requiredChecks.body
-        : null,
+    status,
     checkRuns,
     statuses,
     // What the viewer's role allows (none when the repository could not be read).
@@ -255,7 +262,36 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   };
 }
 
-export async function action({ request, context, params }: Route.ActionArgs): Promise<MergeResult> {
+const UNREAD_COMMENT =
+  "Fyrden could not be reached, or its answer read: check whether your comment was added before sending it again.";
+
+async function addComment(
+  { request, context, params }: Route.ActionArgs,
+  form: FormData,
+  fallback: string,
+): Promise<ActionResult> {
+  const body = rawField(form, "body");
+  const unsent = { body, viewer: field(form, "viewer") };
+  const issue = `${repoApiPath(params.owner, params.repo)}/issues/${pullNumber(params.number)}`;
+  try {
+    const sent = await send(
+      context,
+      request,
+      "POST",
+      `${issue}/comments`,
+      { body },
+      "comment",
+      fallback,
+    );
+    return sent.error === undefined ? sent : { ...sent, unsent };
+  } catch (error) {
+    if (error instanceof Response) throw error;
+    return { error: UNREAD_COMMENT, unsent };
+  }
+}
+
+export async function action(args: Route.ActionArgs): Promise<MergeResult> {
+  const { request, context, params } = args;
   assertSameOrigin(request);
   const form = await readForm(request, PULL_FORM_MAX_BYTES);
   const refused = await viewerRefusal(context, request, form);
@@ -286,16 +322,7 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
     case "comment": {
       const body = rawField(form, "body");
       if (!body.trim()) return { error: "Write a comment first." };
-      const issue = `${repoApiPath(params.owner, params.repo)}/issues/${pullNumber(params.number)}`;
-      return send(
-        context,
-        request,
-        "POST",
-        `${issue}/comments`,
-        { body },
-        "comment",
-        "The comment was not added.",
-      );
+      return addComment(args, form, "The comment was not added.");
     }
     case "edit": {
       const title = field(form, "title");
@@ -321,13 +348,43 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
       };
     }
     case "close":
-      return patch({ state: "closed" }, "close", "The pull request was not closed.");
-    case "reopen":
-      return patch({ state: "open" }, "reopen", "The pull request was not reopened.");
+    case "reopen": {
+      // Text written in the composer goes first, as a comment: a refused one changes no state.
+      const commented = rawField(form, "body").trim() !== "";
+      if (commented) {
+        const sent = await addComment(
+          args,
+          form,
+          "The comment was not added, and nothing else was changed.",
+        );
+        if (sent.error !== undefined) return sent;
+      }
+      const closing = intent === "close";
+      const changing = patch(
+        { state: closing ? "closed" : "open" },
+        `${intent}${commented ? "-comment" : ""}`,
+        closing ? "The pull request was not closed." : "The pull request was not reopened.",
+      );
+      if (!commented) return changing;
+      const changed = await changing.catch(() => ({
+        error: `Fyrden could not be reached, or its answer read: reload to see whether the pull request was ${closing ? "closed" : "reopened"}.`,
+      }));
+      return commented && changed.error !== undefined
+        ? { error: `Your comment was added. ${changed.error}`, commented: true }
+        : changed;
+    }
     case "draft":
-      return patch({ draft: true }, "draft", "The pull request was not made a draft.");
-    case "ready":
-      return patch({ draft: false }, "ready", "The pull request was not marked ready.");
+    case "ready": {
+      const body = rawField(form, "body");
+      const answer = await patch(
+        { draft: intent === "draft" },
+        intent,
+        intent === "draft"
+          ? "The pull request was not made a draft."
+          : "The pull request was not marked ready.",
+      );
+      return body.trim() ? { ...answer, unsent: { body, viewer: field(form, "viewer") } } : answer;
+    }
     case "maintainer":
       return patch(
         { maintainer_can_modify: form.get("maintainer_can_modify") === "on" },
@@ -402,7 +459,7 @@ function PullEditor({
         : undefined;
   const baseline = useBaseline(pull.version, editOutcome, editOutcome && result, undefined);
   return (
-    <details open={kept !== undefined}>
+    <details className="disclosure" open={kept !== undefined}>
       <summary>Edit title and description</summary>
       {kept && (
         <div className="panel">
@@ -443,11 +500,16 @@ function PullEditor({
   );
 }
 
+const SENDS_COMMENT: ReadonlySet<string> = new Set(["comment", "close-comment", "reopen-comment"]);
+
 const DONE: Record<string, string> = {
   comment: "Comment added.",
   edit: "Saved.",
   close: "Closed.",
+  "close-comment": "Commented and closed.",
   reopen: "Reopened.",
+  "reopen-comment": "Commented and reopened.",
+  merge: "Merged.",
   draft: "Marked as a draft.",
   ready: "Marked ready for review.",
   maintainer: "Saved.",
@@ -473,8 +535,7 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
     timeline,
     commentPages,
     reviewPages,
-    rules,
-    requiredChecks,
+    status,
     permissions,
     checkRuns,
     statuses,
@@ -499,13 +560,16 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
   const writable = viewer !== null;
   // A comment being written stays as the page is read again; only its own sending clears it.
   const commentForm = useRef<HTMLFormElement>(null);
+  const [written, setWritten] = useState(false);
+  const writtenSinceSent = useRef(false);
   useEffect(() => {
-    if (result?.ok === "comment") commentForm.current?.reset();
+    const sent = (result?.ok && SENDS_COMMENT.has(result.ok)) || (result && "commented" in result);
+    if (sent && !writtenSinceSent.current) commentForm.current?.reset();
   }, [result]);
   return (
     // Drawn anew for another viewer (signed in from another tab): what one account wrote in the
     // page's editors is never sent as another's.
-    <main key={viewer ?? ""}>
+    <main key={`${owner}/${repo}#${pull.number}:${viewer ?? ""}`} className="wide">
       <PullHeader
         owner={owner}
         repo={repo}
@@ -513,6 +577,7 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
         viewer={viewer}
         viewerHandle={viewerHandle}
         active="conversation"
+        status={status}
       />
       {!loaderData.viewerKnown && (
         <p className="muted" role="status">
@@ -564,106 +629,178 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
             <Pager links={reviewPages} label="Review" />
           </section>
 
-          {open && converse && (
-            <ReviewForm headSha={pull.head.sha} isAuthor={isAuthor} hidden={viewerField} />
-          )}
           <ChecksSummary
             checks={checkRuns}
             statuses={statuses}
-            required={requiredChecks?.checks ?? null}
+            required={
+              status?.required_checks.status === "unavailable" || status?.required_checks.stale
+                ? null
+                : (status?.required_checks.checks ?? null)
+            }
             owner={owner}
             repo={repo}
             tab={`${pullPage(owner, repo, pull.number)}/checks`}
           />
+          <MergeAnnouncer pull={pull} />
           {open ? (
             <MergeBox
               pull={pull}
-              rules={rules}
-              requiredChecks={requiredChecks}
+              status={status}
+              owner={owner}
+              repo={repo}
               conflicts={`${pullPage(owner, repo, pull.number)}/conflicts`}
               hidden={viewerField}
               canAct={writable}
+              answer={result && "pending" in result ? result : undefined}
+              review={
+                converse && (
+                  <details className="disclosure review-disclosure">
+                    <summary>Review changes</summary>
+                    <ReviewForm
+                      headSha={pull.head.sha}
+                      isAuthor={isAuthor}
+                      hidden={viewerField}
+                      framed={false}
+                    />
+                  </details>
+                )
+              }
             />
           ) : (
             <MergeOutcome pull={pull} />
           )}
 
-          {writable && (
-            <>
-              {showState && (
-                <ActionPanel titleId="pull-state" title="State">
-                  {mayChangeState && (
-                    <Form method="post" className="action-panel-actions">
-                      {viewerField}
-                      {open ? (
+          {writable && (converse || showState) && (
+            <section className="composer" aria-labelledby="composer-title">
+              <h2 id="composer-title" className="composer-title">
+                {converse ? "Add a comment" : "State"}
+              </h2>
+              {(converse || mayChangeState) && (
+                <Form
+                  method="post"
+                  ref={commentForm}
+                  onInput={(e) => {
+                    writtenSinceSent.current = true;
+                    setWritten(new FormData(e.currentTarget).get("body") !== "");
+                  }}
+                  onSubmit={() => {
+                    writtenSinceSent.current = false;
+                  }}
+                  onReset={() => setWritten(false)}
+                >
+                  {viewerField}
+                  {converse && (
+                    <MarkdownEditor
+                      id="comment-body"
+                      name="body"
+                      label="Comment (Markdown)"
+                      required
+                      defaultValue={
+                        result && "unsent" in result && result.unsent?.viewer === viewer
+                          ? result.unsent.body
+                          : undefined
+                      }
+                    />
+                  )}
+                  <p className="composer-actions">
+                    {converse && (
+                      <button
+                        type="submit"
+                        name="intent"
+                        value="comment"
+                        className="primary"
+                        data-shortcut-submit
+                        disabled={busy}
+                      >
+                        Comment
+                      </button>
+                    )}
+                    {mayChangeState &&
+                      (open ? (
                         <>
-                          {mayClose && (
-                            <button type="submit" name="intent" value="close" disabled={busy}>
-                              Close pull request
-                            </button>
-                          )}
                           {mayDraft &&
                             (pull.draft ? (
-                              <button type="submit" name="intent" value="ready" disabled={busy}>
+                              <button
+                                type="submit"
+                                name="intent"
+                                value="ready"
+                                formNoValidate
+                                disabled={busy}
+                              >
                                 Ready for review
                               </button>
                             ) : (
-                              <button type="submit" name="intent" value="draft" disabled={busy}>
+                              <button
+                                type="submit"
+                                name="intent"
+                                value="draft"
+                                formNoValidate
+                                disabled={busy}
+                              >
                                 Convert to draft
                               </button>
                             ))}
+                          {mayClose && (
+                            <button
+                              type="submit"
+                              name="intent"
+                              value="close"
+                              formNoValidate
+                              disabled={busy}
+                            >
+                              {written ? "Close with comment" : "Close pull request"}
+                            </button>
+                          )}
                         </>
                       ) : (
-                        <button type="submit" name="intent" value="reopen" disabled={busy}>
-                          Reopen pull request
-                        </button>
-                      )}
-                    </Form>
-                  )}
-                  {mayAllowMaintainers && (
-                    <Form method="post">
-                      <input type="hidden" name="intent" value="maintainer" />
-                      {viewerField}
-                      <p>
-                        <input
-                          id="maintainer"
-                          name="maintainer_can_modify"
-                          type="checkbox"
-                          defaultChecked={pull.maintainer_can_modify}
-                          aria-describedby="maintainer-help"
-                        />{" "}
-                        <label htmlFor="maintainer" className="inline">
-                          Allow edits by maintainers
-                        </label>{" "}
-                        <button type="submit" disabled={busy}>
-                          Save
-                        </button>
-                      </p>
-                      <p id="maintainer-help" className="muted">
-                        Those with write access here may update your fork's head branch, resolve its
-                        conflicts and apply suggestions to it.
-                      </p>
-                    </Form>
-                  )}
-                </ActionPanel>
-              )}
-
-              {converse && (
-                <ActionPanel titleId="add-comment" title="Add a comment">
-                  <Form method="post" ref={commentForm}>
-                    <input type="hidden" name="intent" value="comment" />
-                    {viewerField}
-                    <label htmlFor="comment-body">Comment (Markdown)</label>
-                    <textarea id="comment-body" name="body" className="short" required />
-                    <p className="action-panel-actions">
-                      <button type="submit" className="primary" disabled={busy}>
-                        Comment
-                      </button>
+                        mayClose &&
+                        !pull.merged && (
+                          <button
+                            type="submit"
+                            name="intent"
+                            value="reopen"
+                            formNoValidate
+                            disabled={busy}
+                          >
+                            {written ? "Reopen with comment" : "Reopen pull request"}
+                          </button>
+                        )
+                      ))}
+                  </p>
+                  {mayChangeState && converse && mayClose && (
+                    <p className="muted composer-hint">
+                      Text written here is added as a comment before the pull request is closed or
+                      reopened.
                     </p>
-                  </Form>
-                </ActionPanel>
+                  )}
+                </Form>
               )}
-            </>
+              {mayAllowMaintainers && !pull.merged && (
+                <Form method="post" className="composer-setting">
+                  <input type="hidden" name="intent" value="maintainer" />
+                  {viewerField}
+                  <p>
+                    <input
+                      id="maintainer"
+                      name="maintainer_can_modify"
+                      type="checkbox"
+                      defaultChecked={pull.maintainer_can_modify}
+                      aria-describedby="maintainer-help"
+                    />{" "}
+                    <label htmlFor="maintainer" className="inline">
+                      Allow edits by maintainers
+                    </label>{" "}
+                    <button type="submit" disabled={busy}>
+                      Save
+                    </button>
+                  </p>
+                  <p id="maintainer-help" className="muted">
+                    Those with write access here may update your fork's head branch, resolve its
+                    conflicts and apply suggestions to it.
+                  </p>
+                </Form>
+              )}
+            </section>
           )}
           {pull.locked && !converse && (
             <Message tone="warning" announce={false}>

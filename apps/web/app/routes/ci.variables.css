@@ -1,0 +1,6 @@
+@layer routes {
+  .ci-value {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

@@ -3,8 +3,24 @@ import { useFetcher } from "react-router";
 import { type DiffSide, type Thread, when, who } from "../../lib/pulls.js";
 import { useDraft, useScopedKey, ViewerField } from "../drafts.js";
 import { Markdown } from "../markdown.js";
+import "./thread.css";
 
 type Answer = { ok?: string; error?: string } | undefined;
+
+/** A line comment the action refused, as its form sent it. */
+export interface RefusedLineComment {
+  readonly error: string;
+  readonly path: string;
+  readonly side: "LEFT" | "RIGHT";
+  readonly start: string;
+  readonly line: string;
+  readonly body: string;
+  /** The head its lines were picked on: shown at another, they are asked for again. */
+  readonly head: string;
+  /** The merge base its old side's lines were picked on: shown at another, those are asked for again. */
+  readonly base: string;
+  readonly viewer: string;
+}
 
 function Outcome({ answer, done }: { answer: Answer; done: string }) {
   if (answer?.error)
@@ -178,13 +194,34 @@ export function ThreadView({
   );
 }
 
+/** The threads on lines of a file whose lines are not drawn by the renderer, listed after it. */
+export function LineThreads({
+  threads,
+  viewer,
+  canAct,
+}: {
+  threads: Thread[];
+  viewer: string | null;
+  canAct: boolean;
+}) {
+  if (threads.length === 0) return null;
+  return (
+    <div className="threads">
+      <h4>Comments on its lines</h4>
+      {threads.map((t) => (
+        <ThreadView key={t.id} thread={t} viewer={viewer} canAct={canAct} />
+      ))}
+    </div>
+  );
+}
+
 export interface LinePick {
   side: DiffSide;
   start: number;
   end: number;
 }
 
-interface LineFields {
+export interface LineFields {
   side: DiffSide;
   start: string;
   line: string;
@@ -198,6 +235,17 @@ function fieldsOf(pick: LinePick | null): LineFields {
   };
 }
 
+const isLine = (value: string) => /^[1-9][0-9]*$/.test(value);
+
+/** The lines the fields name, as a phrase; null while they don't name any that could be sent. */
+export function pickedLines({ side, start, line }: LineFields): string | null {
+  if (!isLine(line) || (start !== "" && !isLine(start)) || Number(start) > Number(line))
+    return null;
+  return start === "" || start === line
+    ? `${sideName(side)} line ${line}`
+    : `${sideName(side)} lines ${start}–${line}`;
+}
+
 /**
  * A new comment on lines of a file: the lines picked in the diff fill it in,
  * and it can be filled in by hand (from the keyboard) as well. It is always
@@ -209,39 +257,80 @@ export function LineCommentForm({
   path,
   previousPath,
   headSha,
+  mergeBaseSha,
   pick,
   open,
   onToggle,
+  refused,
 }: {
   path: string;
   /** A renamed file's old path: comments on its old side name it. */
   previousPath?: string | undefined;
   headSha: string;
+  mergeBaseSha: string;
   pick: LinePick | null;
   open: boolean;
   onToggle: (open: boolean) => void;
+  /** Refused when sent without a script: its fields and error, shown again. */
+  refused?: RefusedLineComment | undefined;
 }) {
   const fetcher = useFetcher<Answer>();
   const id = useId();
   const bodyField = useRef<HTMLTextAreaElement>(null);
-  const [lines, setLines] = useState(() => fieldsOf(pick));
-  const [body, setBody] = useState("");
-  const [shown, setShown] = useState({ pick, head: headSha });
-  /** The head moved under a comment being written (to the one shown now). */
-  const [moved, setMoved] = useState(false);
+  const [lines, setLines] = useState(() =>
+    refused ? { side: refused.side, start: refused.start, line: refused.line } : fieldsOf(pick),
+  );
+  const [body, setBody] = useState(refused?.body ?? "");
+  const [shown, setShown] = useState({
+    pick,
+    head: refused?.head ?? headSha,
+    base: refused?.base ?? mergeBaseSha,
+  });
+  const [fieldsOpen, setFieldsOpen] = useState(pick === null);
+  const [hydrated, setHydrated] = useState(false);
+  const fields = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once, as the page hydrates: what was typed before then is kept.
+  useEffect(() => {
+    const typed = (name: string) =>
+      (fields.current?.querySelector(`[name="${name}"]`) as HTMLInputElement | null)?.value;
+    const early = { side: typed("side"), start: typed("start_line"), line: typed("line") };
+    if (early.start !== lines.start || early.line !== lines.line || early.side !== lines.side)
+      setLines({
+        side: early.side === "LEFT" ? "LEFT" : "RIGHT",
+        start: early.start ?? "",
+        line: early.line ?? "",
+      });
+    const text = bodyField.current?.value;
+    if (text !== undefined && text !== body) setBody(text);
+    setHydrated(true);
+  }, []);
+  const picked = pickedLines(lines);
+  const linesOpen = fieldsOpen || picked === null;
+  /** What moved under a comment being written (to the one shown now). */
+  const [moved, setMoved] = useState<"head" | "base" | null>(null);
+  const next = { pick, head: headSha, base: mergeBaseSha };
   if (shown.head !== headSha) {
-    setShown({ pick, head: headSha });
+    setShown(next);
     setLines(fieldsOf(null));
-    setMoved(body.trim() !== "");
+    setFieldsOpen(true);
+    setMoved(body.trim() !== "" ? "head" : null);
+  } else if (shown.base !== mergeBaseSha && lines.side === "LEFT") {
+    // Old-side lines are lines at the merge base; new-side ones stay those of the same head.
+    setShown(next);
+    setLines(fieldsOf(null));
+    setFieldsOpen(true);
+    setMoved(body.trim() !== "" ? "base" : null);
   } else if (shown.pick !== pick) {
     // Lines picked again fill the fields in afresh; the comment written so far stays.
-    setShown({ pick, head: headSha });
+    setShown(next);
     setLines(fieldsOf(pick));
-    setMoved(false);
-  }
+    setFieldsOpen(pick === null);
+    setMoved(null);
+  } else if (shown.base !== mergeBaseSha) setShown(next);
   const edit = (change: Partial<LineFields>) => {
     setLines({ ...lines, ...change });
-    setMoved(false);
+    setFieldsOpen(true);
+    setMoved(null);
   };
   useEffect(() => {
     if (pick && open) bodyField.current?.focus();
@@ -249,7 +338,7 @@ export function LineCommentForm({
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data?.ok) {
       setBody("");
-      setMoved(false);
+      setMoved(null);
     }
   }, [fetcher.state, fetcher.data]);
   return (
@@ -259,10 +348,16 @@ export function LineCommentForm({
       onToggle={(e) => onToggle((e.currentTarget as HTMLDetailsElement).open)}
     >
       <summary>Comment on lines</summary>
-      {moved && (
+      {moved === "head" && (
         <p className="error" role="alert">
           The pull request moved to <code>{headSha.slice(0, 7)}</code> since you started this
           comment: pick its lines again in these changes.
+        </p>
+      )}
+      {moved === "base" && (
+        <p className="error" role="alert">
+          The merge base moved to <code>{mergeBaseSha.slice(0, 7)}</code> since you started this
+          comment: pick its old file's lines again in these changes.
         </p>
       )}
       <fetcher.Form method="post">
@@ -273,45 +368,73 @@ export function LineCommentForm({
           <input type="hidden" name="previous_path" value={previousPath} />
         )}
         <input type="hidden" name="commit_id" value={shown.head} />
-        <div className="row">
-          <span>
-            <label htmlFor={`${id}-side`}>Side</label>
-            <select
-              id={`${id}-side`}
-              name="side"
-              value={lines.side}
-              onChange={(e) => edit({ side: e.currentTarget.value === "LEFT" ? "LEFT" : "RIGHT" })}
-            >
-              <option value="RIGHT">New file (head)</option>
-              <option value="LEFT">Old file (base)</option>
-            </select>
-          </span>
-          <span>
-            <label htmlFor={`${id}-start`}>First line (for a range)</label>
-            <input
-              id={`${id}-start`}
-              name="start_line"
-              type="number"
-              min={1}
-              inputMode="numeric"
-              value={lines.start}
-              onChange={(e) => edit({ start: e.currentTarget.value })}
-            />
-          </span>
-          <span>
-            <label htmlFor={`${id}-line`}>Line</label>
-            <input
-              id={`${id}-line`}
-              name="line"
-              type="number"
-              min={1}
-              required
-              inputMode="numeric"
-              value={lines.line}
-              onChange={(e) => edit({ line: e.currentTarget.value })}
-            />
-          </span>
-        </div>
+        <input type="hidden" name="merge_base_sha" value={shown.base} />
+        <fieldset className="line-fields">
+          <legend id={`${id}-lines`}>
+            {hydrated ? (
+              <button
+                type="button"
+                className="line-fields-toggle"
+                aria-expanded={linesOpen}
+                aria-controls={`${id}-line-fields`}
+                onClick={() => {
+                  if (picked !== null) setFieldsOpen(!linesOpen);
+                }}
+              >
+                {picked === null ? "Choose lines" : `Commenting on ${picked}`}
+                {!linesOpen && " · Change"}
+              </button>
+            ) : (
+              "Lines"
+            )}
+          </legend>
+          <div
+            ref={fields}
+            className="row"
+            id={`${id}-line-fields`}
+            hidden={hydrated && !linesOpen}
+          >
+            <span>
+              <label htmlFor={`${id}-side`}>Side</label>
+              <select
+                id={`${id}-side`}
+                name="side"
+                value={lines.side}
+                onChange={(e) =>
+                  edit({ side: e.currentTarget.value === "LEFT" ? "LEFT" : "RIGHT" })
+                }
+              >
+                <option value="RIGHT">New file (head)</option>
+                <option value="LEFT">Old file (base)</option>
+              </select>
+            </span>
+            <span>
+              <label htmlFor={`${id}-start`}>First line (for a range)</label>
+              <input
+                id={`${id}-start`}
+                name="start_line"
+                type="number"
+                min={1}
+                inputMode="numeric"
+                value={lines.start}
+                onChange={(e) => edit({ start: e.currentTarget.value })}
+              />
+            </span>
+            <span>
+              <label htmlFor={`${id}-line`}>Line</label>
+              <input
+                id={`${id}-line`}
+                name="line"
+                type="number"
+                min={1}
+                required
+                inputMode="numeric"
+                value={lines.line}
+                onChange={(e) => edit({ line: e.currentTarget.value })}
+              />
+            </span>
+          </div>
+        </fieldset>
         <label htmlFor={`${id}-body`}>
           Comment (Markdown; a ```suggestion block suggests a change)
         </label>
@@ -319,6 +442,7 @@ export function LineCommentForm({
           id={`${id}-body`}
           name="body"
           className="short"
+          aria-describedby={`${id}-lines`}
           required
           ref={bodyField}
           value={body}
@@ -330,7 +454,7 @@ export function LineCommentForm({
           </button>
         </p>
       </fetcher.Form>
-      <Outcome answer={fetcher.data} done="Comment added." />
+      <Outcome answer={fetcher.data ?? refused} done="Comment added." />
     </details>
   );
 }

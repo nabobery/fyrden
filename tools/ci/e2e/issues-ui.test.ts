@@ -127,7 +127,7 @@ describe("issues in the web UI", () => {
   });
 
   it("closes it as not planned and reopens it; the list filters by state", async () => {
-    await page.getByLabel("Not planned").check();
+    await page.getByLabel("Close as").selectOption("not_planned");
     await page.getByRole("button", { name: "Close issue" }).click();
     await see(page.getByText("Closed as not planned")).toBeVisible();
     await visit(page, `${stack.origin}/${handle}/${name}/issues`);
@@ -183,6 +183,28 @@ describe("issues in the web UI", () => {
     await page.getByLabel("Description (Markdown)").fill("edited after my own changes");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await see(statusOf(page)).toHaveText("Saved.");
+  });
+
+  it("clears only the comment when it is added and the duplicate close is refused", async () => {
+    const editor = page
+      .getByRole("region", { name: "Add a comment" })
+      .getByLabel("Comment (Markdown)");
+    const reason = page.getByLabel("Close as");
+    const duplicateOf = page.getByLabel("Duplicate of (a number, for a duplicate)");
+    await editor.fill("Duplicate of itself, by mistake");
+    await reason.selectOption("duplicate");
+    await duplicateOf.fill("1");
+    await page.getByRole("button", { name: "Close with comment" }).click();
+    await see(
+      page.getByText("Your comment was added. An issue cannot duplicate itself."),
+    ).toBeVisible();
+    await see(
+      page.locator(".timeline", { hasText: "Duplicate of itself, by mistake" }),
+    ).toBeVisible();
+    await see(editor).toHaveValue("");
+    await see(reason).toHaveValue("duplicate");
+    await see(duplicateOf).toHaveValue("1");
+    await see(page.getByRole("button", { name: "Close issue" })).toBeVisible();
   });
 
   /**
@@ -256,7 +278,7 @@ describe("issues in the web UI", () => {
       has: page.getByRole("heading", { name: "Description" }),
     });
     const reactions = description.getByRole("list", { name: "Reactions" });
-    await reactions.getByText("Add a reaction").click();
+    await reactions.locator(".reaction-picker > summary").click();
     await accessible("reaction picker");
     await reactions.getByRole("button", { name: "Heart" }).click();
     await see(statusOf(page)).toHaveText("Reaction added.");
@@ -266,7 +288,7 @@ describe("issues in the web UI", () => {
     await see(statusOf(page)).toHaveText("Reaction taken back.");
     await see(reactions.getByRole("button", { name: /^Heart \d/ })).toHaveCount(0);
     const first = page.locator(".timeline li").first();
-    await first.getByText("Add a reaction").click();
+    await first.locator(".reaction-picker > summary").click();
     await first.getByRole("button", { name: "Rocket" }).click();
     await see(first.getByRole("button", { name: "Rocket 1" })).toHaveAttribute(
       "aria-pressed",
@@ -285,15 +307,21 @@ describe("issues in the web UI", () => {
     const reactions = page
       .locator("section", { has: page.getByRole("heading", { name: "Description" }) })
       .getByRole("list", { name: "Reactions" });
-    await reactions.getByText("Add a reaction").focus();
+    await reactions.locator(".reaction-picker > summary").focus();
     await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
     await see(reactions.getByRole("button", { name: "Thumbs up" })).toBeFocused();
     await page.keyboard.press("Enter");
     const counted = reactions.getByRole("button", { name: "Thumbs up 1" });
     await see(counted).toBeFocused();
+    // The picker closed once a reaction was chosen from it: taken back, focus goes to its summary.
+    const picker = reactions.locator(".reaction-picker");
+    await see(picker).not.toHaveAttribute("open");
     await page.keyboard.press("Enter");
     await see(statusOf(page)).toHaveText("Reaction taken back.");
+    await see(picker.locator("summary")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
     await see(reactions.getByRole("button", { name: "Thumbs up", exact: true })).toBeFocused();
   });
 

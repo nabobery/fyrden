@@ -327,13 +327,13 @@ describe("a pull request's conversation", () => {
     const mergedFork = page({ state: "closed", merged: true, head_repo_id: "rep_fork" }, VIEWER);
     expect(mergedFork).not.toContain("Allow edits by maintainers");
     expect(mergedFork).not.toContain("Reopen pull request");
-    expect(mergedFork).not.toContain('aria-labelledby="pull-state"');
+    expect(mergedFork).not.toContain("formNoValidate");
     for (const fork of [
       { head_repo_id: "rep_fork" },
       { state: "closed", closed_at: 5, head_repo_id: "rep_fork" },
     ]) {
       const panel = page(fork, VIEWER).match(
-        /<section[^>]*aria-labelledby="pull-state"[\s\S]*?<\/section>/,
+        /<section[^>]*aria-labelledby="composer-title"[\s\S]*?<\/section>/,
       )?.[0];
       expect(panel).toContain("Allow edits by maintainers");
       for (const form of panel?.match(/<form[\s\S]*?<\/form>/g) ?? [])
@@ -396,8 +396,8 @@ describe("a pull request's conversation", () => {
           expect(html.includes(action), `${role} on ${state}: ${action}`).toBe(
             shown.includes(action),
           );
-        expect(html.includes('aria-labelledby="pull-state"'), `${role} on ${state}`).toBe(
-          shown.length > 0,
+        expect(html.match(/formNoValidate/g)?.length ?? 0, `${role} on ${state}`).toBe(
+          shown.length,
         );
       }
     }
@@ -835,5 +835,100 @@ describe("a pull request page whose session could not be checked", () => {
     expect(html).toContain("Merging and updating the branch need you signed in");
     expect(html).not.toContain('name="intent" value="merge"');
     expect(html).not.toContain('name="intent" value="update-branch"');
+  });
+});
+
+describe("the conversation's composer", () => {
+  async function send(
+    fields: Record<string, string>,
+    comment: number | "thrown" | "unreadable" = 201,
+    patch: number | "thrown" = 200,
+  ) {
+    const { context, calls } = api({
+      "PATCH /api/repos/ada/demo/pulls/7": () => {
+        if (patch === "thrown") throw new TypeError("fetch failed");
+        return patch === 200
+          ? json(pullRequest())
+          : json({ code: "forbidden", detail: "Not yours." }, patch);
+      },
+      "POST /api/repos/ada/demo/issues/7/comments": () => {
+        if (comment === "thrown") throw new TypeError("fetch failed");
+        if (comment === "unreadable") return new Response("<html>", { status: 502 });
+        return comment === 201
+          ? json({ id: 1 }, 201)
+          : json({ code: "locked", detail: "Locked." }, comment);
+      },
+    });
+    const outcome = await pullAction({
+      request: formPost("/ada/demo/pull/7", { viewer: VIEWER, ...fields }),
+      context,
+      params,
+    } as never);
+    return { outcome, sent: calls.filter((c) => c.method !== "GET").map(pathOf) };
+  }
+
+  it("adds the text written as a comment, then closes or reopens", async () => {
+    expect(await send({ intent: "close", body: "Done here." })).toEqual({
+      outcome: { ok: "close-comment" },
+      sent: ["POST /api/repos/ada/demo/issues/7/comments", "PATCH /api/repos/ada/demo/pulls/7"],
+    });
+    expect((await send({ intent: "reopen", body: "Again." })).outcome).toEqual({
+      ok: "reopen-comment",
+    });
+    expect(await send({ intent: "close", body: "  " })).toEqual({
+      outcome: { ok: "close" },
+      sent: ["PATCH /api/repos/ada/demo/pulls/7"],
+    });
+  });
+
+  it("changes nothing when the comment is refused, and says the comment went when the state is", async () => {
+    expect(await send({ intent: "close", body: "x" }, 403)).toEqual({
+      outcome: { error: "Locked.", unsent: { body: "x", viewer: VIEWER } },
+      sent: ["POST /api/repos/ada/demo/issues/7/comments"],
+    });
+    expect((await send({ intent: "close", body: "x" }, 201, 403)).outcome).toEqual({
+      error: "Your comment was added. Not yours.",
+      commented: true,
+    });
+    expect((await send({ intent: "reopen", body: "x" }, 201, "thrown")).outcome).toEqual({
+      error:
+        "Your comment was added. Fyrden could not be reached, or its answer read: reload to see whether the pull request was reopened.",
+      commented: true,
+    });
+  });
+
+  it("gives a refused comment's text back to the viewer who wrote it", async () => {
+    expect(await send({ intent: "comment", body: "Refused text" }, 403)).toEqual({
+      outcome: { error: "Locked.", unsent: { body: "Refused text", viewer: VIEWER } },
+      sent: ["POST /api/repos/ada/demo/issues/7/comments"],
+    });
+  });
+
+  it("keeps the text when the comment's answer is not read, saying to look before sending it again", async () => {
+    const unknown = {
+      error:
+        "Fyrden could not be reached, or its answer read: check whether your comment was added before sending it again.",
+      unsent: { body: "Maybe sent", viewer: VIEWER },
+    };
+    for (const failure of ["thrown", "unreadable"] as const) {
+      expect((await send({ intent: "comment", body: "Maybe sent" }, failure)).outcome).toEqual(
+        unknown,
+      );
+      expect(await send({ intent: "close", body: "Maybe sent" }, failure)).toEqual({
+        outcome: unknown,
+        sent: ["POST /api/repos/ada/demo/issues/7/comments"],
+      });
+    }
+    expect((await send({ intent: "reopen", body: "Maybe sent" }, "thrown")).outcome).toEqual(
+      unknown,
+    );
+  });
+
+  it("leaves the text alone when marking a draft or ready, and gives it back to a page drawn without a script", async () => {
+    expect(await send({ intent: "draft", body: "kept" })).toEqual({
+      outcome: { ok: "draft", unsent: { body: "kept", viewer: VIEWER } },
+      sent: ["PATCH /api/repos/ada/demo/pulls/7"],
+    });
+    expect((await send({ intent: "ready", body: "" })).outcome).toEqual({ ok: "ready" });
   });
 });

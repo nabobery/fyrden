@@ -772,7 +772,7 @@ export async function consoleDrained(page: Page): Promise<void> {
  * allows (https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum): axe's `target-size`
  * rule skips these alone, and every other rule still checks them.
  */
-const UNDERSIZED_TARGETS = [".reaction-picker > summary", ".reaction button", ".file-line > a"];
+const UNDERSIZED_TARGETS = [".file-line > a"];
 
 const described = (found: { violations: { id: string; nodes: { target: unknown[] }[] }[] }) =>
   found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);

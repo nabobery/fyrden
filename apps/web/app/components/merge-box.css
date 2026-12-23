@@ -1,0 +1,68 @@
+@layer components {
+  .readiness-key {
+    margin: 0 0 var(--space-2);
+    font-size: 0.8125rem;
+  }
+  .readiness {
+    margin: 0 0 var(--space-3);
+    padding: 0;
+    list-style: none;
+  }
+  .readiness-row {
+    display: flex;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) 0;
+    border-top: 1px solid var(--border);
+  }
+  .readiness-row:first-child {
+    border-top: 0;
+  }
+  .readiness-mark {
+    flex: none;
+    width: 1.25rem;
+    font-weight: 700;
+    text-align: center;
+  }
+  .readiness-row[data-tone="ok"] .readiness-mark {
+    color: var(--ok);
+  }
+  .readiness-row[data-tone="warn"] .readiness-mark {
+    color: var(--accent);
+  }
+  .readiness-row[data-tone="bad"] .readiness-mark {
+    color: var(--danger);
+  }
+  .readiness-row[data-tone="muted"] .readiness-mark {
+    color: var(--muted);
+  }
+  .readiness-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .readiness-detail {
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+  .readiness-detail > p {
+    margin: var(--space-1) 0;
+  }
+  .failing-jobs {
+    margin: var(--space-1) 0;
+    padding: 0;
+    list-style: none;
+  }
+  .failing-jobs li {
+    margin: var(--space-1) 0;
+    color: var(--fg);
+    overflow-wrap: anywhere;
+  }
+  .readiness-detail .required-checks li {
+    color: var(--fg);
+  }
+  .merge-box .inline-form {
+    display: inline;
+  }
+  .merge-form > .disclosure {
+    margin: var(--space-2) 0;
+  }
+}

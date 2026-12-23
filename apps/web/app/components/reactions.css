@@ -1,0 +1,62 @@
+@layer components {
+  ul.reactions {
+    position: relative;
+    list-style: none;
+    padding: 0;
+    margin: 0.5rem 0 0;
+  }
+  .reaction button,
+  li.reaction,
+  .reaction-picker > summary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    min-width: 1.5rem;
+    min-height: 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    padding: 0 0.5rem;
+  }
+  .reaction button[aria-pressed="true"] {
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  .reaction-picker > summary {
+    border-color: var(--border-strong);
+    color: var(--muted);
+    cursor: pointer;
+    list-style: none;
+  }
+  .reaction-picker > summary::-webkit-details-marker {
+    display: none;
+  }
+  .reaction-picker > summary:hover,
+  .reaction-picker[open] > summary {
+    color: var(--fg);
+  }
+  .reaction-picker ul.reactions {
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + var(--space-1));
+    left: 0;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    width: max-content;
+    max-width: min(10.5rem, 100%);
+    margin: 0;
+    padding: var(--space-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+    box-shadow: var(--shadow-popover);
+  }
+  .reaction-picker ul.reactions .reaction button {
+    border-color: transparent;
+    min-width: 2rem;
+    min-height: 2rem;
+  }
+  .reaction-picker ul.reactions .reaction button:hover {
+    border-color: var(--border-strong);
+  }
+}

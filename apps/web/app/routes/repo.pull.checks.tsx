@@ -91,7 +91,7 @@ export default function PullChecks({ loaderData }: Route.ComponentProps) {
     return `${tab}?${query}`;
   };
   return (
-    <main className="pull-tab">
+    <main className="wide pull-tab">
       <PullHeader
         owner={owner}
         repo={repo}

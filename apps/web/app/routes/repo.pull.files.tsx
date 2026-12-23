@@ -1,26 +1,32 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useActionData } from "react-router";
 import {
-  Component,
-  lazy,
-  type ReactNode,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { Link } from "react-router";
-import { shownName } from "../components/code-path.js";
-import { isShown, shownLines } from "../components/diff/patch.js";
+  DiffStat,
+  type FileEntry,
+  FileStatus,
+  PathName,
+  shownPath,
+} from "../components/changed-file.js";
+import { FileChanges, type Patches, patchOf } from "../components/diff/file-changes.js";
+import {
+  isShown,
+  type PatchStart,
+  plainLines,
+  shownLines,
+  startOfPatch,
+} from "../components/diff/patch.js";
 import {
   AppliedSuggestion,
   LineCommentForm,
   type LinePick,
+  type RefusedLineComment,
   SentReply,
   ThreadView,
 } from "../components/diff/thread.js";
+import { useViewed, type Viewed, ViewedCheckbox, viewedScope } from "../components/diff/viewed.js";
 import { WindowVirtualizer } from "../components/diff/window-virtualizer.js";
 import { Drafts } from "../components/drafts.js";
+import { FileTree } from "../components/file-tree.js";
 import { FilterTabs } from "../components/filter-tabs.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
@@ -32,9 +38,7 @@ import { viewerRefusal } from "../lib/edits.server.js";
 import { pageLinks } from "../lib/pages.js";
 import {
   field,
-  OMITTED_REASON,
   type PatchOmitted,
-  type PullFile,
   type PullFilesPage,
   pullPage,
   rawField,
@@ -48,8 +52,6 @@ import { FILES_PER_PAGE, type PagePatches } from "./repo.pull.patches.js";
 import "./pull-tab.css";
 import "./repo.pull.files.css";
 
-const FileDiffView = lazy(() => import("../components/diff/file-diff.client.js"));
-
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
   const title = loaderData?.pull.title ?? `#${params.number}`;
   return [{ title: `Files · ${title} · ${params.owner}/${params.repo} · Fyrden` }];
@@ -58,7 +60,19 @@ export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescript
 /** Bytes of a files-page form at most: a comment of 65,536 characters, URL-encoded, and the rest. */
 const FILES_FORM_MAX_BYTES = 9 * 65_536 + 16 * 1024;
 
-export type FileEntry = Omit<PullFile, "patch"> & { hasPatch: boolean };
+/**
+ * The start of the page's first hunks, for the server to draw: every other patch, and all of this
+ * one, is loaded once the page is in the browser. Null when not one changed line fits.
+ */
+function firstPatchOf(files: PullFilesPage["files"]): FirstPatch | null {
+  const first = files.find((f) => f.patch);
+  if (!first?.patch) return null;
+  const start = startOfPatch(first.patch);
+  if (plainLines(start.patch).every((line) => line.kind === "hunk")) return null;
+  return { filename: first.filename, ...start };
+}
+
+type FirstPatch = PatchStart & { filename: string };
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
@@ -87,6 +101,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     files: page.files.map(
       ({ patch, ...rest }): FileEntry => ({ ...rest, hasPatch: patch !== undefined }),
     ),
+    firstPatch: firstPatchOf(page.files),
     headSha: page.head_sha,
     mergeBaseSha: page.merge_base_sha,
     truncated: page.truncated,
@@ -107,7 +122,7 @@ export async function action({
   request,
   context,
   params,
-}: Route.ActionArgs): Promise<ActionResult> {
+}: Route.ActionArgs): Promise<ActionResult & { lineComment?: RefusedLineComment }> {
   assertSameOrigin(request);
   const form = await readForm(request, FILES_FORM_MAX_BYTES);
   // The form was made for one viewer: another signed in since (another tab) sends nothing.
@@ -121,12 +136,26 @@ export async function action({
       const body = rawField(form, "body");
       const line = lineOf(form, "line");
       const start = lineOf(form, "start_line");
-      const side = field(form, "side") === "LEFT" ? "LEFT" : "RIGHT";
-      if (!body.trim()) return { error: "Write a comment first." };
-      if (line === undefined) return { error: "Name the line to comment on." };
+      const side: "LEFT" | "RIGHT" = field(form, "side") === "LEFT" ? "LEFT" : "RIGHT";
+      const refuse = (error: string) => ({
+        error,
+        lineComment: {
+          error,
+          path: rawField(form, "path"),
+          side,
+          start: field(form, "start_line"),
+          line: field(form, "line"),
+          body,
+          head: field(form, "commit_id"),
+          base: field(form, "merge_base_sha"),
+          viewer: field(form, "viewer"),
+        },
+      });
+      if (!body.trim()) return refuse("Write a comment first.");
+      if (line === undefined) return refuse("Name the line to comment on.");
       if (field(form, "start_line") && (start === undefined || start > line))
-        return { error: "The first line must be a line number no later than the last." };
-      return post(
+        return refuse("The first line must be a line number no later than the last.");
+      const sent = await post(
         "/comments",
         {
           body,
@@ -140,6 +169,7 @@ export async function action({
         "comment",
         "The comment was not added.",
       );
+      return sent.error === undefined ? sent : refuse(sent.error);
     }
     case "reply": {
       const body = rawField(form, "body");
@@ -180,12 +210,6 @@ export async function action({
   }
 }
 
-type Patches =
-  | { state: "loading" }
-  | { state: "failed" }
-  | { state: "stale" }
-  | { state: "loaded"; byName: Map<string, string | null> };
-
 /** Loads the patches of the page `cursor` names, once the page is in the browser. */
 function usePatches(
   page: string,
@@ -193,10 +217,11 @@ function usePatches(
   headSha: string,
   mergeBaseSha: string,
 ): Patches {
-  const [patches, setPatches] = useState<Patches>({ state: "loading" });
+  const comparison = `${page} ${cursor ?? ""} ${mergeBaseSha}..${headSha}`;
+  const [read, setRead] = useState<{ of: string; patches: Patches } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    setPatches({ state: "loading" });
+    const settle = (patches: Patches) => setRead({ of: comparison, patches });
     const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
     fetch(`${page}/files/patches${query}`, {
       headers: { Accept: "application/json" },
@@ -208,18 +233,19 @@ function usePatches(
         const body = (await res.json()) as PagePatches;
         // The first page follows the branches: a push to either since this page loaded
         // compares other commits, whose changes are not the ones listed.
-        if (!sameComparison(body, { headSha, mergeBaseSha })) return setPatches({ state: "stale" });
-        setPatches({
+        if (!sameComparison(body, { headSha, mergeBaseSha })) return settle({ state: "stale" });
+        settle({
           state: "loaded",
           byName: new Map(body.patches.map((p) => [p.filename, p.patch])),
         });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setPatches({ state: "failed" });
+        if (!controller.signal.aborted) settle({ state: "failed" });
       });
     return () => controller.abort();
-  }, [page, cursor, headSha, mergeBaseSha]);
-  return patches;
+  }, [page, cursor, headSha, mergeBaseSha, comparison]);
+  // Patches of the comparison shown before are never drawn, or cached, as this one's.
+  return read?.of === comparison ? read.patches : { state: "loading" };
 }
 
 /** True once `ref`'s element has come near the screen (and from then on). */
@@ -241,97 +267,45 @@ function useNearScreen(ref: React.RefObject<HTMLElement | null>): boolean {
   return near;
 }
 
-/** Shows the changes as text when the renderer fails. */
-class RendererBoundary extends Component<
-  { fallback: ReactNode; children: ReactNode },
-  { failed: boolean }
-> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
-  }
-}
-
-const STATUS_TEXT: Record<PullFile["status"], string> = {
-  added: "added",
-  removed: "removed",
-  modified: "modified",
-  renamed: "renamed",
-  changed: "mode changed",
-};
-
 const LINES_UNCOUNTED: ReadonlySet<PatchOmitted> = new Set(["too_large", "budget"]);
-
-function DiffStat({ additions, deletions }: { additions: number; deletions: number }) {
-  return (
-    <span className="diffstat">
-      <span className="added">
-        +{additions.toLocaleString("en")}
-        <span className="visually-hidden">{additions === 1 ? " addition" : " additions"}</span>
-      </span>{" "}
-      <span className="removed">
-        −{deletions.toLocaleString("en")}
-        <span className="visually-hidden">{deletions === 1 ? " deletion" : " deletions"}</span>
-      </span>
-    </span>
-  );
-}
-
-const shownPath = (path: string) => path.split("/").map(shownName).join("/");
-
-function PathName({ path }: { path: string }) {
-  const cut = path.lastIndexOf("/") + 1;
-  return (
-    <>
-      {cut > 0 && <span className="path-folder">{shownPath(path.slice(0, cut))}</span>}
-      <span className="path-base">{shownName(path.slice(cut))}</span>
-    </>
-  );
-}
-
-function noHunksText(file: FileEntry): string {
-  if (file.patch_omitted) return OMITTED_REASON[file.patch_omitted];
-  if (file.status === "renamed") return "Renamed without changes.";
-  if (file.status === "changed") return "Only its mode changed.";
-  if (file.status === "added") return "An empty file was added.";
-  if (file.status === "removed") return "An empty file was removed.";
-  return "No changes to show.";
-}
 
 function FileSection({
   file,
   index,
   count,
   patches,
+  preview,
+  viewed,
   threads,
   viewer,
   headSha,
   mergeBaseSha,
   diffStyle,
+  refused,
 }: {
   file: FileEntry;
   index: number;
   count: number;
   patches: Patches;
+  preview: PatchStart | undefined;
+  viewed: Viewed;
   threads: Thread[];
   viewer: string | null;
   headSha: string;
   mergeBaseSha: string;
   diffStyle: "unified" | "split";
+  refused: RefusedLineComment | undefined;
 }) {
   const body = useRef<HTMLElement>(null);
   const near = useNearScreen(body);
   const [pick, setPick] = useState<LinePick | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(refused !== undefined);
   const onPick = useCallback((p: LinePick) => {
     setPick(p);
     setFormOpen(true);
   }, []);
-  const patch = patches.state === "loaded" ? patches.byName.get(file.filename) : undefined;
-  const drawn = near && typeof patch === "string" && patch !== "";
+  const patch = patchOf(patches, file.filename);
+  const drawn = near && patch !== null;
   // Threads on lines the hunks show sit under those lines once drawn; the rest are listed.
   const inline = useMemo(() => {
     if (!drawn) return [];
@@ -341,8 +315,6 @@ function FileSection({
   const listed = threads.filter((t) => !inline.includes(t));
   const canAct = viewer !== null;
   const headingId = `file-${index}-name`;
-  const fallback =
-    typeof patch === "string" && patch !== "" ? <pre className="patch-text">{patch}</pre> : null;
   return (
     <section className="file" id={`file-${index}`} aria-labelledby={headingId}>
       <header className="file-header">
@@ -355,13 +327,14 @@ function FileSection({
           <PathName path={file.filename} />
         </h3>
         <p className="file-facts">
-          <span className="file-status">{STATUS_TEXT[file.status]}</span>
+          <FileStatus status={file.status} />
           <DiffStat additions={file.additions} deletions={file.deletions} />
           {file.approximate && (
             <span title="The comparison stopped early: these are right but may not be the shortest changes.">
               approximate
             </span>
           )}
+          <ViewedCheckbox file={file.filename} viewed={viewed} />
           <span className="file-nav">
             {index > 0 && <a href={`#file-${index - 1}`}>Previous file</a>}
             {index < count - 1 && <a href={`#file-${index + 1}`}>Next file</a>}
@@ -373,9 +346,11 @@ function FileSection({
           path={file.filename}
           previousPath={file.previous_filename}
           headSha={headSha}
+          mergeBaseSha={mergeBaseSha}
           pick={pick}
           open={formOpen}
           onToggle={setFormOpen}
+          refused={refused}
         />
       )}
       <section
@@ -385,46 +360,24 @@ function FileSection({
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus, so the keyboard can scroll a wide diff.
         tabIndex={0}
       >
-        {!file.hasPatch ? (
-          <p className="muted">{noHunksText(file)}</p>
-        ) : patches.state === "loading" ? (
-          <p className="muted">Loading changes…</p>
-        ) : patches.state === "failed" ? (
-          <p className="error">The changes could not be loaded; reload the page.</p>
-        ) : patches.state === "stale" ? (
-          <p className="error">
-            The pull request changed since this page was loaded.{" "}
-            <button type="button" onClick={() => window.location.reload()}>
-              Reload
-            </button>
-          </p>
-        ) : patch === "" || patch === null || patch === undefined ? (
-          <p className="muted">{noHunksText(file)}</p>
-        ) : drawn ? (
-          <RendererBoundary fallback={fallback}>
-            <Suspense fallback={<p className="muted">Drawing changes…</p>}>
-              <FileDiffView
-                path={file.filename}
-                previousPath={file.previous_filename}
-                status={file.status}
-                patch={patch}
-                cacheKey={`${mergeBaseSha}..${headSha}:${file.filename}`}
-                diffStyle={diffStyle}
-                threads={inline}
-                viewer={viewer}
-                canAct={canAct}
-                onPick={onPick}
-              />
-            </Suspense>
-          </RendererBoundary>
-        ) : (
-          <p className="muted">Changes are drawn when you scroll to them.</p>
-        )}
+        <FileChanges
+          file={file}
+          patches={patches}
+          preview={preview}
+          near={near}
+          threads={inline}
+          viewer={viewer}
+          canAct={canAct}
+          headSha={headSha}
+          mergeBaseSha={mergeBaseSha}
+          diffStyle={diffStyle}
+          onPick={onPick}
+        />
       </section>
-      {fallback && (
+      {patch !== null && (
         <details className="patch-alternative">
           <summary>Changes as plain text</summary>
-          {fallback}
+          <pre className="patch-text">{patch}</pre>
         </details>
       )}
       <AppliedSuggestion file={file.filename} />
@@ -441,7 +394,21 @@ function FileSection({
   );
 }
 
+function UnplacedLineComment({ comment }: { comment: RefusedLineComment }) {
+  return (
+    <Message tone="error">
+      <p>{comment.error}</p>
+      <p>
+        {comment.path} is not among the files shown here now: copy your comment to send it again.
+      </p>
+      <label htmlFor="unplaced-line-comment">Your unsent comment</label>
+      <textarea id="unplaced-line-comment" className="short" readOnly defaultValue={comment.body} />
+    </Message>
+  );
+}
+
 export default function PullFiles({ loaderData }: Route.ComponentProps) {
+  const answer = useActionData<typeof action>();
   // The viewer as last known: a session that could not be checked keeps it (and its drafts).
   const known = useRef(loaderData.viewer);
   if (loaderData.viewerKnown) known.current = loaderData.viewer;
@@ -452,6 +419,7 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
     pull,
     cursor,
     files,
+    firstPatch,
     headSha,
     mergeBaseSha,
     truncated,
@@ -462,6 +430,12 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
   } = loaderData;
   const page = pullPage(owner, repo, pull.number);
   const patches = usePatches(page, cursor, headSha, mergeBaseSha);
+  const paths = useMemo(() => files.map((f) => f.filename), [files]);
+  const viewed = useViewed(viewedScope(owner, repo, pull.number, headSha), paths);
+  const canReview = pull.state === "open" && viewer !== null;
+  const refused = answer?.lineComment?.viewer === viewer ? answer.lineComment : undefined;
+  const unplaced =
+    refused !== undefined && !files.some((f) => f.filename === refused.path) ? refused : undefined;
   const byPath = useMemo(() => {
     const map = new Map<string, Thread[]>();
     for (const t of threads) map.set(t.file, [...(map.get(t.file) ?? []), t]);
@@ -516,6 +490,10 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
           ]}
         />
       </div>
+      {answer?.error !== undefined && answer.lineComment === undefined && (
+        <Message tone="error">{answer.error}</Message>
+      )}
+      {unplaced && <UnplacedLineComment comment={unplaced} />}
       {truncated && (
         <Message tone="warning" announce={false}>
           More than 3,000 files changed: only the first 3,000 are listed.
@@ -537,55 +515,64 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
       {files.length === 0 ? (
         <p className="muted">No files changed.</p>
       ) : (
-        <>
-          <nav aria-label="Changed files" className="files-index">
-            {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
-            <ol role="list" className="file-list">
-              {files.map((f, i) => (
-                <li key={f.filename}>
-                  <a href={`#file-${i}`}>
-                    <PathName path={f.filename} />
-                  </a>
-                  <span className="file-list-facts">
-                    <span className="file-status">{STATUS_TEXT[f.status]}</span>
-                    <DiffStat additions={f.additions} deletions={f.deletions} />
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </nav>
-          {/* Drawn anew for another viewer: one account's unsent comments never go as another's. */}
-          <Drafts key={viewer ?? ""} viewer={viewer} page={page}>
-            <WindowVirtualizer>
-              {files.map((f, i) => (
-                <FileSection
-                  key={f.filename}
-                  file={f}
-                  index={i}
-                  count={files.length}
-                  patches={patches}
-                  threads={byPath.get(f.filename) ?? []}
-                  viewer={viewer}
-                  headSha={headSha}
-                  mergeBaseSha={mergeBaseSha}
-                  diffStyle={diffStyle}
-                />
-              ))}
-            </WindowVirtualizer>
-          </Drafts>
-        </>
+        <div>
+          {canReview && (
+            <div className="review-bar">
+              <p>
+                {viewed.files?.size ?? 0} of {countOf(files.length, "file", "files")} viewed
+              </p>
+              <a className="button" href="#submit-review">
+                Submit review
+              </a>
+            </div>
+          )}
+          <div className="files-layout">
+            <nav aria-label="Changed files" className="files-sidebar">
+              <details open className="disclosure">
+                <summary>Files</summary>
+                <FileTree files={files} viewed={viewed} />
+              </details>
+            </nav>
+            <div className="files-changes">
+              {/* Drawn anew for another viewer: one account's unsent comments never go as another's. */}
+              <Drafts key={viewer ?? ""} viewer={viewer} page={page}>
+                <WindowVirtualizer>
+                  {files.map((f, i) => (
+                    <FileSection
+                      key={f.filename}
+                      file={f}
+                      index={i}
+                      count={files.length}
+                      patches={patches}
+                      preview={firstPatch?.filename === f.filename ? firstPatch : undefined}
+                      viewed={viewed}
+                      threads={byPath.get(f.filename) ?? []}
+                      viewer={viewer}
+                      headSha={headSha}
+                      mergeBaseSha={mergeBaseSha}
+                      diffStyle={diffStyle}
+                      refused={refused?.path === f.filename ? refused : undefined}
+                    />
+                  ))}
+                </WindowVirtualizer>
+              </Drafts>
+            </div>
+          </div>
+        </div>
       )}
       <Pager links={pages} label="Changed files" />
-      {pull.state === "open" && viewer !== null && (
+      {canReview && (
         // The review is of the head these changes are of, which may be older than the
         // pull request's (a later page keeps the comparison it started with).
-        <ReviewForm
-          // Drawn anew for another viewer: one account's review is never sent as another's.
-          key={viewer}
-          headSha={headSha}
-          isAuthor={pull.user.id === viewer}
-          hidden={<input type="hidden" name="viewer" value={viewer} />}
-        />
+        <div id="submit-review" tabIndex={-1}>
+          <ReviewForm
+            // Drawn anew for another viewer: one account's review is never sent as another's.
+            key={viewer}
+            headSha={headSha}
+            isAuthor={pull.user.id === viewer}
+            hidden={<input type="hidden" name="viewer" value={viewer} />}
+          />
+        </div>
       )}
     </main>
   );

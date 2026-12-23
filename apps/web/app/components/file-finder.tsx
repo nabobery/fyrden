@@ -19,6 +19,7 @@ import {
 } from "../lib/path-pages.js";
 import { FINDER_SHOWN } from "../lib/path-search.js";
 import { encodePath } from "../lib/types.js";
+import "./file-finder.css";
 
 const SHORTCUT_KEY = "fyrden.finder.shortcut";
 

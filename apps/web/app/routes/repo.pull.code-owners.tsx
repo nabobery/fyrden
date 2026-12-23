@@ -99,7 +99,7 @@ export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
   const { at, pull, view, refused, restarted, pages, viewer, viewerHandle } = loaderData;
   const base = `/${encodeURIComponent(at.owner)}/${encodeURIComponent(at.repo)}`;
   return (
-    <main className="pull-tab">
+    <main className="wide pull-tab">
       <PullHeader
         owner={at.owner}
         repo={at.repo}

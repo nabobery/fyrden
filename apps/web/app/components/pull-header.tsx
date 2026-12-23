@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { conflicted, type PullStatus } from "../lib/merge.js";
 import { type PullRequest, pullPage, statusOf, when } from "../lib/pulls.js";
 import { Principal } from "./identity.js";
 import { StatusBadge } from "./status-badge.js";
@@ -69,6 +70,7 @@ export function PullHeader({
   viewer,
   viewerHandle = null,
   active,
+  status,
 }: {
   owner: string;
   repo: string;
@@ -76,8 +78,18 @@ export function PullHeader({
   viewer: string | null;
   viewerHandle?: string | null | undefined;
   active: "conversation" | "files" | "checks" | "conflicts" | "reviewers" | "code-owners";
+  /**
+   * The merge readiness, where the page read it: its conflicts decide the
+   * Conflicts tab (else the pull request's own mergeability) and alone
+   * show the banner.
+   */
+  status?: Pick<PullStatus, "conflicts" | "head_sha"> | null | undefined;
 }) {
   const page = pullPage(owner, repo, pull.number);
+  const open = pull.state === "open";
+  const readiness = status && status.head_sha === pull.head.sha ? status : null;
+  const confirmed = readiness !== null && conflicted(readiness);
+  const conflicts = readiness ? confirmed : pull.mergeable_state === "dirty";
   return (
     <>
       <SubjectHeading
@@ -115,12 +127,24 @@ export function PullHeader({
         >
           Code owners
         </Link>
-        {(pull.mergeable_state === "dirty" || active === "conflicts") && pull.state === "open" && (
+        {(conflicts || active === "conflicts") && open && (
           <Link to={`${page}/conflicts`} aria-current={active === "conflicts" ? "page" : undefined}>
             Conflicts
           </Link>
         )}
       </nav>
+      {confirmed && open && active !== "conflicts" && (
+        <section className="conflict-banner" aria-labelledby="conflict-banner-title">
+          <h2 id="conflict-banner-title" className="conflict-banner-title">
+            <span aria-hidden="true">✗</span> This branch has conflicts with{" "}
+            <BranchName name={pull.base.ref} />
+          </h2>
+          <p>
+            They must be resolved before it can be merged.{" "}
+            <Link to={`${page}/conflicts`}>Resolve conflicts</Link>
+          </p>
+        </section>
+      )}
     </>
   );
 }
