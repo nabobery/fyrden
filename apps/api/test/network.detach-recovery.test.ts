@@ -758,6 +758,38 @@ describe("detach recovery without its cursor", () => {
     expect(await intentRunId()).toBe(runId);
   });
 
+  it("a detach begun before its intent recorded the run id records it when its attempts run out", async () => {
+    const { f, prefix } = await checkpointed();
+    const { runId } = (await readDetachCursor(f)) as DetachCursor;
+    await inRepo(f.stub, ({ git }) => {
+      git.context.storage.sql.exec("UPDATE detach_intent SET run_id = NULL");
+    });
+    await loseLease(f, 9);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      blocked: { reason: "retries_exhausted" },
+    });
+    expect(
+      await inRepo(
+        f.stub,
+        ({ git }) =>
+          git.context.storage.sql
+            .exec<{ run_id: string | null }>("SELECT run_id FROM detach_intent")
+            .one().run_id,
+      ),
+    ).toBe(runId);
+    await loseCursor(f, "deleted");
+    const outcome = await inRepo(f.stub, async ({ git }) => {
+      let outcome = await eraseRepository(git, env, f.id, undefined);
+      for (let k = 0; k < 5 && outcome === "partial"; k++)
+        outcome = await eraseRepository(git, env, f.id, undefined);
+      return outcome;
+    });
+    expect(outcome).toBe("erased");
+    expect(await scratchKeys(f, prefix)).toEqual([]);
+  });
+
   it("a cursor whose run id is no run id blocks as unreadable and starts again from the start", async () => {
     const { f, networkId } = await forked();
     const begun = await startDetach(f, networkId);
