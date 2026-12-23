@@ -21,7 +21,7 @@ import {
   signedInUser,
   signInUrl,
 } from "../lib/api.server.js";
-import { type PageLinks, pageLinks } from "../lib/pages.js";
+import { type PageLinks, pageLinks, positiveId } from "../lib/pages.js";
 import {
   problemCode,
   problemDetail,
@@ -62,6 +62,8 @@ export type AuditRead =
       entries: AuditEntry[];
       archivedBefore: number | null;
       pages: PageLinks;
+      /** Which page this is, as the link that led here numbered it; null when it did not. */
+      page: number | null;
     }
   | { state: "forbidden" }
   | { state: "stale"; restart: string }
@@ -95,9 +97,28 @@ export function auditQuery(url: URL, filters: AuditFilters): string {
   return query.toString();
 }
 
+const MAX_PAGE_NUMBER = 100_000;
+
+export function auditPageNumber(url: URL): number | null {
+  if (!url.searchParams.has("cursor")) return 1;
+  const page = positiveId(url.searchParams.get("page"));
+  return page !== null && page >= 2 && page <= MAX_PAGE_NUMBER ? page : null;
+}
+
+function numberedPageLinks(url: URL, nextCursor: string | null, page: number | null): PageLinks {
+  const unnumbered = new URL(url);
+  unnumbered.searchParams.delete("page");
+  const links = pageLinks(unnumbered, "cursor", nextCursor);
+  if (links.next === null || page === null || page >= MAX_PAGE_NUMBER) return links;
+  const next = new URL(links.next, url.origin);
+  next.searchParams.set("page", String(page + 1));
+  return { ...links, next: `${next.pathname}${next.search}` };
+}
+
 export function firstPageOf(url: URL): string {
   const page = pageUrl(url);
   page.searchParams.delete("cursor");
+  page.searchParams.delete("page");
   const search = page.searchParams.toString();
   return search ? `${page.pathname}?${search}` : page.pathname;
 }
@@ -123,11 +144,13 @@ function readAudit(
   if (answer.status === 401) throw redirect(signInUrl(request));
   if (answer.status === 200) {
     const page = answer.body as AuditPage;
+    const number = auditPageNumber(url);
     return {
       state: "read",
       entries: page.entries,
       archivedBefore: page.archived_before,
-      pages: pageLinks(url, "cursor", page.next_cursor),
+      pages: numberedPageLinks(url, page.next_cursor, number),
+      page: number,
     };
   }
   // The repository was just read: the log's 404 hides it from a reader who is not an administrator.
@@ -424,16 +447,18 @@ function filtersText(filters: AuditFilters, actorLabel: string | undefined): str
 function resultText(
   entries: readonly AuditEntry[],
   pages: PageLinks,
+  page: number | null,
   filters: AuditFilters,
   actorLabel: string | undefined,
 ): string {
   const newest = entries[0];
   const oldest = entries.at(-1);
+  const later = page === null ? "a later page" : `page ${page}`;
   const shown =
     newest === undefined || oldest === undefined
-      ? emptyText(pages, filters.action !== "" || filters.actorId !== "")
+      ? `${page !== null && page > 1 ? `Page ${page}. ` : ""}${emptyText(pages, filters.action !== "" || filters.actorId !== "")}`
       : `${entries.length} ${entries.length === 1 ? "entry" : "entries"} shown${
-          pages.first ? " on a later page" : ""
+          pages.first ? ` on ${later}` : ""
         }: ${
           newest === oldest
             ? `log entry ${newest.id}`
@@ -485,6 +510,7 @@ function AuditLog({
           ? resultText(
               audit.entries,
               audit.pages,
+              audit.page,
               filters,
               actorChoices(audit.entries, filters.actorId).find((c) => c.id === filters.actorId)
                 ?.label,
