@@ -846,11 +846,13 @@ describe("the web UI", () => {
       await openAccountMenu(tab);
       await tab.getByRole("button", { name: "Sign out" }).click();
       await see(tab).toHaveURL(`${origin}/`);
+      await tab.locator("html[data-hydrated]").waitFor({ state: "attached" });
       const banner = tab.getByRole("banner");
       await see(banner.getByRole("link", { name: "Sign in" })).toBeVisible();
       await see(accountMenu(tab)).toHaveCount(0);
+      const scheme = banner.getByRole("form", { name: "Colour scheme" });
       for (const name of ["System", "Light", "Dark"]) {
-        const button = banner.getByRole("button", { name, exact: true });
+        const button = scheme.getByRole("button", { name, exact: true });
         await see(button).toBeVisible();
         const box = await button.boundingBox();
         expect(box?.height ?? 0, `${name} signed out`).toBeGreaterThanOrEqual(24);
