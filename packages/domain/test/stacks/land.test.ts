@@ -676,6 +676,14 @@ describe("advanceStackLand", () => {
     expect(StackLandStateSchema.safeParse({ ...merged.state, status: "completed" }).success).toBe(
       false,
     );
+    const retargeted = step(merged.state, succeed(merged.action));
+    expect(retargeted.state.step).toBe("rebase_next");
+    expect(
+      StackLandStateSchema.safeParse({ ...retargeted.state, status: "completed" }).success,
+    ).toBe(false);
+    expect(
+      StackLandStateSchema.safeParse({ ...retargeted.state, aboveRebased: true }).success,
+    ).toBe(false);
     const done = runToEnd(merged.state, merged.action).state;
     expect(done.status).toBe("completed");
     expect(StackLandStateSchema.safeParse(done).success).toBe(true);

@@ -120,6 +120,7 @@ export interface StackLandState {
   readonly position: number;
   readonly step: StackLandStep;
   readonly stopPassed: boolean;
+  readonly aboveRebased: boolean;
   readonly merged: readonly StackLandMerged[];
   /** Set exactly when paused. */
   readonly pause: StackLandPause | null;
@@ -337,8 +338,11 @@ function inconsistency(state: StackLandState): string | null {
     const finalSteps: readonly StackLandStep[] =
       plan.above === null ? ["verify_head", "merge_layer"] : ["rebase_next"];
     if (!finalSteps.includes(state.step)) return "completed before its last step";
+    if (state.aboveRebased !== (plan.above !== null))
+      return "completed without rebasing the layer above";
     return stopAt !== -1 && !state.stopPassed ? "completed without stopping" : null;
   }
+  if (state.aboveRebased) return "layer above rebased before completing";
   if (state.status === "aborted") return null;
   if (!stepFits(state, state.step)) return "step does not fit position and merged layers";
   const pause = state.pause;
@@ -373,6 +377,7 @@ export const StackLandStateSchema = z
     position: z.number().int().min(0),
     step: z.enum(STACK_LAND_STEPS),
     stopPassed: z.boolean(),
+    aboveRebased: z.boolean(),
     merged: z.array(z.strictObject({ number: pullNumber, mergeCommitSha: sha.nullable() })),
     pause: z
       .discriminatedUnion("reason", [
@@ -612,7 +617,7 @@ function advanceRunning(
       if (event.type !== "rebased") return unexpected;
       const plan = withExpectedHead(state.plan, target.number, event.headSha);
       if (state.plan.layers[state.position + 1] === undefined)
-        return settle(changed(state, { plan, status: "completed" }));
+        return settle(changed(state, { plan, status: "completed", aboveRebased: true }));
       return settle(changed(state, { plan, step: "await_checks" }));
     }
     case "await_checks":
@@ -691,6 +696,7 @@ export function planStackLand(request: StackLandRequest): StackLandPlanResult {
     position: 0,
     step: "verify_head",
     stopPassed: false,
+    aboveRebased: false,
     merged: [],
     pause: null,
     abort: null,
