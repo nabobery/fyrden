@@ -944,3 +944,85 @@ describe("the conversation's composer", () => {
     expect((await send({ intent: "ready", body: "" })).outcome).toEqual({ ok: "ready" });
   });
 });
+
+describe("a pull request's stack", () => {
+  const layer = (number: number, status: string, title = `Layer ${number}`) => ({
+    number,
+    title,
+    base_ref: number === 6 ? "main" : `l${number - 1}`,
+    head_ref: `l${number}`,
+    head_sha: "b".repeat(40),
+    draft: false,
+    status,
+  });
+  const stackOf = (layers: unknown[], land: unknown = null) => ({
+    kind: "stack",
+    trunk: "main",
+    layers,
+    landable_up_to: null,
+    blocking_layer: null,
+    can_land_all: false,
+    checks_included: true,
+    diagnostics: [],
+    land,
+  });
+  const load = async (pull: Record<string, unknown>, stack: () => Response) => {
+    const { context, calls } = api({
+      "GET /api/repos/ada/demo/pulls/7": () => json(pullRequest(pull)),
+      "GET /api/repos/ada/demo/pulls/7/stack": stack,
+      "GET /api/repos/ada/demo/issues/7/comments": () => json({ comments: [], next_cursor: null }),
+      "GET /api/repos/ada/demo/pulls/7/reviews": () => json({ reviews: [], next_cursor: null }),
+    });
+    const data = await pullLoader({
+      request: new Request(`${ORIGIN}/ada/demo/pull/7`),
+      context,
+      params,
+    } as never);
+    return { html: renderPage(Pull, "/ada/demo/pull/7", data), calls: calls.map(pathOf) };
+  };
+
+  it("shows an open pull request's layers bottom first, this one marked, with their readiness", async () => {
+    const { html } = await load({}, () =>
+      json(
+        stackOf([
+          layer(6, "already_merged"),
+          layer(7, "ready", HOSTILE),
+          layer(8, "blocked_downstack"),
+        ]),
+      ),
+    );
+    expect(html).toContain('aria-label="Stack"');
+    const strip = html.slice(html.indexOf('aria-label="Stack"'));
+    expect(strip.indexOf("#6")).toBeLessThan(strip.indexOf("#7"));
+    expect(strip.indexOf("#7")).toBeLessThan(strip.indexOf("#8"));
+    expect(strip).toMatch(/<a [^>]*aria-current="page" href="\/ada\/demo\/pull\/7"/);
+    expect(strip).toContain('href="/ada/demo/pull/8"');
+    for (const label of ["Merged", "Ready", "Blocked below"]) expect(strip).toContain(label);
+    expect(html).not.toMatch(ACTIVE_TAG);
+    expect(html).toContain(escaped(HOSTILE));
+  });
+
+  it("says how a land under way stands", async () => {
+    const { html } = await load({}, () =>
+      json(
+        stackOf([layer(7, "ready"), layer(8, "waiting")], {
+          state: "paused",
+          pause: { reason: "layer_not_ready", number: 8 },
+        }),
+      ),
+    );
+    expect(html).toContain("Land paused at #8: not ready");
+  });
+
+  it("shows nothing for a stack of one, an unreadable stack, or a closed pull request", async () => {
+    expect((await load({}, () => json(stackOf([layer(7, "ready")])))).html).not.toContain(
+      'aria-label="Stack"',
+    );
+    expect((await load({}, () => json({}, 503))).html).not.toContain('aria-label="Stack"');
+    const closed = await load({ state: "closed" }, () =>
+      json(stackOf([layer(6, "ready"), layer(7, "ready")])),
+    );
+    expect(closed.html).not.toContain('aria-label="Stack"');
+    expect(closed.calls).not.toContain("GET /api/repos/ada/demo/pulls/7/stack");
+  });
+});

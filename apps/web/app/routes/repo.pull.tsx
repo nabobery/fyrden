@@ -17,6 +17,7 @@ import {
 } from "../components/pull-timeline.js";
 import { Reactions } from "../components/reactions.js";
 import { ReviewForm } from "../components/review-form.js";
+import { StackStrip } from "../components/stack-strip.js";
 import { SubjectSidebar } from "../components/subject-sidebar.js";
 import {
   apiCall,
@@ -60,6 +61,7 @@ import {
   submitReview,
 } from "../lib/pulls.server.js";
 import { reactionCall } from "../lib/reactions.js";
+import { type PullStack, shownStack } from "../lib/stacks.js";
 import { isMetaIntent, META_DONE } from "../lib/subject-meta.js";
 import { metaCall } from "../lib/subject-meta.server.js";
 import { pageUrl } from "../lib/target.js";
@@ -155,27 +157,31 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const pull = await pulling;
   const open = pull.state === "open";
   const head = encodeURIComponent(pull.head.sha);
-  const [session, [comments, reviews, repo], readiness, checkRuns, statuses] = await Promise.all([
-    checkingSession,
-    independent,
-    open ? optionalRead(() => apiCall<PullStatus>(context, request, "GET", `${api}/status`)) : null,
-    optionalRead(() =>
-      apiCall<CheckRunsPage>(
-        context,
-        request,
-        "GET",
-        `${repoApi}/commits/${head}/check-runs?per_page=100`,
+  const [session, [comments, reviews, repo], readiness, stacked, checkRuns, statuses] =
+    await Promise.all([
+      checkingSession,
+      independent,
+      open
+        ? optionalRead(() => apiCall<PullStatus>(context, request, "GET", `${api}/status`))
+        : null,
+      open ? optionalRead(() => apiCall<PullStack>(context, request, "GET", `${api}/stack`)) : null,
+      optionalRead(() =>
+        apiCall<CheckRunsPage>(
+          context,
+          request,
+          "GET",
+          `${repoApi}/commits/${head}/check-runs?per_page=100`,
+        ),
       ),
-    ),
-    optionalRead(() =>
-      apiCall<CombinedStatus>(
-        context,
-        request,
-        "GET",
-        `${repoApi}/commits/${head}/status?per_page=100`,
+      optionalRead(() =>
+        apiCall<CombinedStatus>(
+          context,
+          request,
+          "GET",
+          `${repoApi}/commits/${head}/status?per_page=100`,
+        ),
       ),
-    ),
-  ]);
+    ]);
   // Judged on the head this page shows, or not shown: a push between the reads moves it.
   const status =
     readiness?.state === "read" && sameSubject(readiness.body, pull) ? readiness.body : null;
@@ -267,6 +273,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       shownReviews.next && writeContinuation(shownReviews.next),
     ),
     status,
+    stack: stacked?.state === "read" ? shownStack(stacked.body) : null,
     checkRuns,
     statuses,
     // What the viewer's role allows (none when the repository could not be read).
@@ -548,6 +555,7 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
     commentPages,
     reviewPages,
     status,
+    stack,
     permissions,
     checkRuns,
     statuses,
@@ -591,6 +599,7 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
         active="conversation"
         status={status}
       />
+      {stack && <StackStrip owner={owner} repo={repo} number={pull.number} stack={stack} />}
       {!loaderData.viewerKnown && (
         <p className="muted" role="status">
           Your session could not be checked just now
