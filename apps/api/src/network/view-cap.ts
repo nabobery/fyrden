@@ -306,9 +306,9 @@ export interface RunUnderWay {
 }
 
 /**
- * What a merged pack is taken to hold before it is written: at most every
- * object and byte of its sources (`upper`: none shared), at least those of
- * its largest source (`lower`: the others' all among them).
+ * What a merged pack is taken to hold before it is written: every object
+ * and byte of its sources (`upper`: none shared), or those of its largest
+ * source (`lower`: the others' all among them).
  */
 export type OutputBound = "upper" | "lower";
 

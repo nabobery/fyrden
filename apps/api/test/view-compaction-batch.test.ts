@@ -18,7 +18,6 @@ const pack = (id: number, objects: number, unit: string | null = null, bytes = 1
   createdAt: id,
 });
 
-/** A rewrite budget of `objects` objects and `bytes` bytes (sources as the policy has them). */
 const budget = (objects: number, bytes = Number.MAX_SAFE_INTEGER) => ({
   maxRewriteSources: MAINTENANCE_DEFAULTS.maxRewriteSources,
   maxRewriteObjects: objects,
@@ -118,6 +117,7 @@ describe("batchOf within the rewrite budget", () => {
       seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
       return seed % n;
     };
+    let chosen = 0;
     for (let round = 0; round < 500; round++) {
       const view = Array.from({ length: 2 + next(40) }, (_, i) =>
         pack(i + 1, next(300), next(4) === 0 ? `u${next(5)}` : null, 1 + next(1000)),
@@ -131,10 +131,12 @@ describe("batchOf within the rewrite budget", () => {
       };
       const batch = batchOf(view, limits);
       if (batch.length === 0) continue;
+      chosen++;
       const objects = batch.reduce((n, p) => n + (p.objectCount ?? 0), 0);
       const bytes = batch.reduce((n, p) => n + p.bytes, 0);
       expect(overRewriteBudget(limits, batch.length, objects, bytes)).toBeUndefined();
     }
+    expect(chosen).toBeGreaterThan(100);
   });
 });
 
