@@ -461,6 +461,19 @@ describe("RepoActions", () => {
   });
 });
 
+describe("RepoHeader's owner", () => {
+  const owner = (html: string) => /<a class="repo-owner" href="([^"]*)"/.exec(html)?.[1];
+
+  it("links an organization to its overview, and any other owner to the home page", () => {
+    const org = { owner: "acme", name: "demo", visibility: "public", owner_type: "Organization" };
+    expect(owner(withRouter(<RepoHeader repo={org as Repo} active="code" />))).toBe("/acme");
+    const user = { ...org, owner: "ada", owner_type: "User" };
+    expect(owner(withRouter(<RepoHeader repo={user as Repo} active="code" />))).toBe("/");
+    const unknown = { owner: "ada", name: "demo", visibility: null };
+    expect(owner(withRouter(<RepoHeader repo={unknown} active="code" />))).toBe("/");
+  });
+});
+
 describe("RepoHeader without a visibility", () => {
   it("names the repository and claims no visibility it could not read", () => {
     const html = withRouter(
@@ -489,6 +502,14 @@ describe("readRepoHeading", () => {
       defaultBranch: "trunk",
     });
     expect(await read(() => json(repo))).toEqual({ ...repo, defaultBranch: null });
+  });
+
+  it("keeps what kind of account owns it, when the API says one it knows", async () => {
+    const repo = { owner: "acme", name: "demo", visibility: "public" };
+    expect(await read(() => json({ ...repo, owner_type: "Organization" }))).toMatchObject({
+      owner_type: "Organization",
+    });
+    expect(await read(() => json({ ...repo, owner_type: "Bot" }))).not.toHaveProperty("owner_type");
   });
 
   it.each([

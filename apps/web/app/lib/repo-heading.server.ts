@@ -40,6 +40,9 @@ export async function readRepoHeading(
       owner: repo.owner,
       name: repo.name,
       visibility: repo.visibility as Repo["visibility"],
+      ...((repo.owner_type === "Organization" || repo.owner_type === "User") && {
+        owner_type: repo.owner_type,
+      }),
       defaultBranch: typeof repo.default_branch === "string" ? repo.default_branch : null,
     };
   } catch {
