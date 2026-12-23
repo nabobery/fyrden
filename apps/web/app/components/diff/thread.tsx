@@ -319,14 +319,22 @@ function UnplacedLineDraft({
   );
 }
 
-function KeepRefused({ refused }: { refused: RefusedLineComment }) {
+function KeepRefused({
+  refused,
+  onKept,
+}: {
+  refused: RefusedLineComment;
+  onKept: (refused: RefusedLineComment) => void;
+}) {
   const [draft, setDraft] = useDraft(lineCommentKey(refused.path));
   const [, setRefusal] = useDraft(lineCommentRefusalKey(refused.path));
   // biome-ignore lint/correctness/useExhaustiveDependencies: kept once, as the answer arrives.
   useEffect(() => {
-    if (draft !== "") return;
-    setDraft(refused.body);
-    setRefusal(refused.error);
+    if (draft === "") {
+      setDraft(refused.body);
+      setRefusal(refused.error);
+    }
+    onKept(refused);
   }, [refused]);
   return null;
 }
@@ -342,8 +350,10 @@ export function UnplacedLineDrafts({
   const kept = useDraftsUnder(LINE_COMMENT);
   const shown = new Set(paths);
   const listed = kept.filter(([path]) => !shown.has(path));
-  if (refused && !shown.has(refused.path) && !listed.some(([path]) => path === refused.path))
-    listed.push([refused.path, refused.body]);
+  const [taken, setTaken] = useState<RefusedLineComment | null>(null);
+  const pending = refused !== undefined && refused !== taken ? refused : undefined;
+  if (pending && !shown.has(pending.path) && !listed.some(([path]) => path === pending.path))
+    listed.push([pending.path, pending.body]);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const note = useRef<HTMLDivElement>(null);
   const [discarded, setDiscarded] = useState<string | null>(null);
@@ -356,7 +366,7 @@ export function UnplacedLineDrafts({
   });
   return (
     <>
-      {refused && <KeepRefused refused={refused} />}
+      {pending && <KeepRefused refused={pending} onKept={setTaken} />}
       {discarded !== null && (
         <div ref={note} tabIndex={-1}>
           <Message tone="info">{`The comment on ${discarded} is discarded.`}</Message>
@@ -367,7 +377,7 @@ export function UnplacedLineDrafts({
           key={path}
           path={path}
           text={text}
-          refused={refused?.path === path ? refused.error : undefined}
+          refused={pending?.path === path ? pending.error : undefined}
           discardRef={(button) => {
             if (button) buttons.current.set(path, button);
             else buttons.current.delete(path);
