@@ -1279,33 +1279,39 @@ describe("the base's view", () => {
           .one().n,
     );
 
-  it("refuses a revision whose packs no compaction could make room for, keeping the last one", async () => {
-    const stub = env.REPO.getByName(base.id);
-    // Room for two borrowed packs, and no two of the fork's packs fit one compaction.
-    await inRepo(stub, (r: RepoDO) => {
-      r.packCap = { ...r.packCap, cap: 30 };
-      r.maintenance = { ...r.maintenance, maxRewriteObjects: 1 };
-    });
-    await open(contributor, `${contributor.handle}:main`);
-    const kept = await commitOn(contributor, fork.path, "main", [
-      { path: "c.txt", content: "c\n" },
-    ]);
-    await sync();
-    expect((await pull()).head.sha).toBe(kept);
-    expect(await borrowedLive(stub)).toBe(2);
-    // A third pack: the import is given up, the pull request keeps its revision.
-    const refused = await commitOn(contributor, fork.path, "main", [
-      { path: "d.txt", content: "d\n" },
-    ]);
-    await sync();
-    expect((await pull()).head.sha).toBe(kept);
-    expect(await borrowedLive(stub)).toBe(2);
-    // Opening another pull request on it is refused, with nothing borrowed.
-    await moveForkBranch("topic", ZERO, refused);
-    const opened = await open(contributor, `${contributor.handle}:topic`);
-    expect(opened).toMatchObject({ status: 422, body: { code: "view_full" } });
-    expect(await borrowedLive(stub)).toBe(2);
-  });
+  it.each([
+    ["objects", { maxRewriteObjects: 1 }],
+    ["source bytes", { maxRewriteSourceBytes: 1 }],
+  ] as const)(
+    "refuses a revision whose packs no compaction could make room for by %s, keeping the last one",
+    async (_, budget) => {
+      const stub = env.REPO.getByName(base.id);
+      // Room for two borrowed packs, and no two of the fork's packs fit one compaction.
+      await inRepo(stub, (r: RepoDO) => {
+        r.packCap = { ...r.packCap, cap: 30 };
+        r.maintenance = { ...r.maintenance, ...budget };
+      });
+      await open(contributor, `${contributor.handle}:main`);
+      const kept = await commitOn(contributor, fork.path, "main", [
+        { path: "c.txt", content: "c\n" },
+      ]);
+      await sync();
+      expect((await pull()).head.sha).toBe(kept);
+      expect(await borrowedLive(stub)).toBe(2);
+      // A third pack: the import is given up, the pull request keeps its revision.
+      const refused = await commitOn(contributor, fork.path, "main", [
+        { path: "d.txt", content: "d\n" },
+      ]);
+      await sync();
+      expect((await pull()).head.sha).toBe(kept);
+      expect(await borrowedLive(stub)).toBe(2);
+      // Opening another pull request on it is refused, with nothing borrowed.
+      await moveForkBranch("topic", ZERO, refused);
+      const opened = await open(contributor, `${contributor.handle}:topic`);
+      expect(opened).toMatchObject({ status: 422, body: { code: "view_full" } });
+      expect(await borrowedLive(stub)).toBe(2);
+    },
+  );
 
   it("refuses to take back packs at publication that the view could no longer hold", async () => {
     const stub = env.REPO.getByName(base.id);
@@ -1426,6 +1432,7 @@ describe("the base's view", () => {
           sources,
           output: { packId: "run-output", createdAt: now },
           objects: 100,
+          bytes: 1,
         });
       });
       // A third pack: chosen afresh, the three would merge; after the run, it pairs with nothing.
@@ -2194,7 +2201,7 @@ describe("the base's view", () => {
         env,
         repoId: () => base.id,
         ownCap: () => r.packCap.cap,
-        rewriteObjects: () => r.maintenance.maxRewriteObjects,
+        rewriteBudget: () => r.maintenance,
         log: () => testLog,
       };
       // Shared before a claim was given up, each time it comes to adopt (one invocation's budget).

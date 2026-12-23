@@ -28,14 +28,20 @@ export class WindowReader {
     this.#memory = memory;
   }
 
+  /** Whether `bytes` would serve this read from the window, without a range read. */
+  holds(packId: PackId, offset: number, length: number): boolean {
+    const at = offset - this.#start;
+    return packId === this.#packId && at >= 0 && at + length <= this.#bytes.length;
+  }
+
   /**
    * `length` bytes at `offset`, as a view into the window (valid until the
    * next call). A new window starts at `offset` and never extends past
    * `limit`.
    */
   async bytes(packId: PackId, offset: number, length: number, limit: number): Promise<Uint8Array> {
-    const at = offset - this.#start;
-    if (packId === this.#packId && at >= 0 && at + length <= this.#bytes.length) {
+    if (this.holds(packId, offset, length)) {
+      const at = offset - this.#start;
       return this.#bytes.subarray(at, at + length);
     }
     const size = Math.min(Math.max(this.#windowBytes, length), limit - offset);

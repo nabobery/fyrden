@@ -49,7 +49,9 @@ export type { CompactionSource } from "./compaction-plan.js";
  * `checkpoint` saves the writer, and `Compaction.resume` continues on the
  * same sources. Planning reads the header of every entry not left out;
  * `savePlan` returns what it found, and a resume given it reads no source
- * before copying. Without it, the plan is computed again.
+ * before copying. Without it, the plan is computed again. A caller that
+ * must bound the reads of planning makes the plan in steps
+ * (`CompactionPlanning`) and starts with it (`plan`).
  *
  * The previous release saved checkpoints in the same format, without a
  * plan, but copied as deltas the entries this one writes whole. `resume`
@@ -97,6 +99,13 @@ export interface CompactionStartOptions extends CompactionOptions {
    * be checkpointed. Default false.
    */
   readonly keepDeltas?: boolean;
+  /**
+   * A finished plan for these sources (`CompactionPlanning.finish`, or
+   * `savePlan`): the compaction reads no source to plan. Not with
+   * `keepDeltas`. One for other sources, or damaged, is refused
+   * (`bad-checkpoint`).
+   */
+  readonly plan?: Uint8Array;
 }
 
 export interface CompactionResumeOptions extends CompactionOptions {
@@ -149,12 +158,17 @@ export class Compaction {
     sources: readonly CompactionSource[],
     options: CompactionStartOptions,
   ): Promise<Compaction> {
+    if (options.plan !== undefined && options.keepDeltas)
+      throw new RangeError("a saved plan cannot be used with keepDeltas");
     const reader = newReader(options);
     let plan: CompactionPlan | undefined;
     // Planning reads through the window, so it is inside the guard: a caller
     // that gets no compaction cannot release it.
     try {
-      plan = await CompactionPlan.build(sources, reader, options.memory, options.keepDeltas);
+      plan =
+        options.plan === undefined
+          ? await CompactionPlan.build(sources, reader, options.memory, options.keepDeltas)
+          : await CompactionPlan.restore(sources, options.plan, options.memory);
       const builder = await PackBuilder.start(plan.objectCount, {
         sink: options.sink,
         zlib: options.zlib,

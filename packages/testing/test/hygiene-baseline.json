@@ -2934,10 +2934,6 @@
     },
     {
       "path": "packages/git-core/src/pack-write/compaction-plan.ts",
-      "snippet": "async #readHeaders(reader: WindowReader, links: Uint32Array): Promise<void> {"
-    },
-    {
-      "path": "packages/git-core/src/pack-write/compaction-plan.ts",
       "snippet": "#cut(links: Uint32Array): void {"
     },
     {

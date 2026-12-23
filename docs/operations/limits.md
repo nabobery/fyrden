@@ -128,26 +128,40 @@ members (no byte is copied): a fork its parent's, a pull request's base its
 head's. Its view holds at most 32 packs, its own and borrowed, so it may
 borrow at most 32 less `GIT_PACK_CAP` (16 by default). Past that, a
 background job merges its oldest borrowed packs into one, at most 16 packs
-and 500,000 objects (the rewrite budget) a run. Importing a pull request's
+a run, within the rewrite budget (500,000 objects and 16 GiB of source
+packs, see Maintenance and retention). Importing a pull request's
 head from a fork, or the base tip into a fork's head branch, adds its packs
 only when such merges (the one under way first) bring the view within the
-cap even were no object shared between merged packs (a merged pack's size
-is known once written). When even packs sharing every object they could
-would not fit, it is refused: opening the pull request, or the write to the
-head branch, answers 422 `view_full`, and a later revision of an open pull
-request's head is not imported (the pull request keeps its last one). In
-between (only shared objects would make room), the merge job is asked for
-and the import waits for the real sizes: 409 `busy` (try again), or the
-revision is imported once the merges are done; it is refused when the
-merges leave nothing more to tell. A pack already merged counts as nothing
-new: a later import naming it again reads it through the merged pack, and
-borrows it again only once the merged pack has left the view (dropped by
-the repository's collection). Each merged pack remembers at most the 256
-packs most recently merged into it (merging it again moves them to the new
-one, so a merge moves at most 256 for each pack it takes); an older one is
-borrowed again when an import names it. A view over its cap all the same
-(the budget lowered since) leaves the merge job failing, tried again in
-case a collection drops packs.
+cap even were no object shared between merged packs (a merged pack is
+taken to hold every object and byte of its sources until it is written,
+then counted at its size). When even packs sharing every object they could
+would not fit (a merged pack not yet written taken to hold the objects of
+its largest source and no bytes, since it keeps one copy of each object,
+which can be smaller than any source's), it is refused: opening the pull
+request, or the write to the head branch, answers 422 `view_full`, and a
+later revision of an open pull request's head is not imported (the pull
+request keeps its last one). In between (only shared objects would make
+room), the merge job is asked for and the import waits for the real sizes:
+409 `busy` (try again), or the revision is imported once the merges are
+done; it is refused when the merges leave nothing more to tell. A pack
+already merged counts as nothing new: a later import naming it again reads
+it through the merged pack, and borrows it again only once the merged pack
+has left the view (dropped by the repository's collection). Each merged
+pack remembers at most the 256 packs most recently merged into it (merging
+it again moves them to the new one, so a merge moves at most 256 for each
+pack it takes); an older one is borrowed again when an import names it. A
+merged pack can be larger than its sources together: a delta it cannot
+keep (one whose chain would pass the depth limit, whose base no source
+holds, or that would close a delta cycle) is written whole, and its whole
+object can take far more bytes than the delta did. How much larger merged
+packs grow is not measured. Such a pack can leave the view's later merges
+over the rewrite budget. A view over its cap all the same (that, or the
+budget lowered since) fails the merge job, which is tried again in case a
+collection drops packs, up to the job's attempt limit (10 by default).
+Once those are spent the job stays failed: a collection does not ask for
+it again, and only an import that adds packs to the view or takes some
+back does. Until then, an import adding packs to it is refused as above,
+and reads go on through every pack.
 
 A repository gives up its claim on a pack of the network as its retire job
 drops the pack's row. The network is told at the end of that pass, at most
@@ -704,6 +718,63 @@ alarm. These periods are defaults and are not configurable in this version:
 
 A repack that replaces packs a clone is reading waits up to 1 hour for that
 clone before it switches; the old packs stay readable either way.
+
+A repack, a collection, and a merge of borrowed packs each rewrite their
+source packs into one new pack, across as many alarm slices as needed. Each
+slice stops at 500 counted R2 calls (`sliceR2Calls`: index, range and
+scratch reads, scratch writes and deletes) and then saves its place. The
+calls that upload the new pack's bytes are not counted toward it. The copy
+checks the count between copy steps (up to 256 entries each, no more than
+the calls left), not inside an entry: an entry whose delta base must be
+read whole can make several calls (the indexes of its sources' unit
+siblings, and reads along its base's delta chain), so a slice can pass
+the calls it had left.
+Before it can copy anything, a rewrite reads the header of every source
+entry it keeps. That is about one R2 range read per 8 MiB of source. This
+planning runs across slices too. A slice stops before the read that would
+leave it too few calls to save its place, and saves what it has read. The
+next slice continues from there without reading those headers again. The
+slice that finishes planning saves the plan, which the later slices reuse.
+A rewrite begun before plans were saved must plan again in one slice. Its
+next slice saves that plan, so the slices after it do not plan again.
+
+A rewrite is refused before it reads any pack index or allocates an output
+if it would pass any of these limits. Each value is Proposed, the same on
+every plan, and not measured:
+
+| Limit | Value |
+|---|---|
+| Source packs | 128 (`maxRewriteSources`): every slice reads each source's index, one R2 call each |
+| Objects in the source packs | 500,000 (`maxRewriteObjects`). A pack without a recorded object count is counted once its index is read, before any output is allocated |
+| Bytes of the source packs | 16 GiB (`maxRewriteSourceBytes`) |
+| R2 calls a slice needs before it can save its place | 500 (`sliceR2Calls`): one per source index, the lookup of its saved plan, reading its saved place and deleting the one before, one read, and the two saves. A rewrite begun before plans were saved needs about two reads more per 8 MiB of source |
+
+A refused rewrite discards the output it was writing and its saved state.
+A refused repack, collection or merge of borrowed packs ends its job
+`failed` at once, unless deleting what it wrote fails: that storage error
+ends the attempt instead, the job is tried again, and the retry, which
+cleans up again, is refused for the same limit (one refused for R2 calls
+may start a new output instead, as its recovery below does). A job
+refused this way has a `last_error` that starts with `rewrite_refused:`
+and names the limit, what the rewrite needed and the limit's value. If
+the deletes keep failing until the job's attempts are spent, it stays
+`failed` with the storage error as its `last_error` instead. A repack or collection also logs
+the warning `maintenance rewrite refused` with the fields `job`, `code`,
+`limit`, `needed` and `allowed`. The source
+packs stay live and readable, and pushes go on merging small packs (see
+Pack count).
+
+A failed job stays failed until its next run is scheduled or requested
+(a repack by a push, a collection on its schedule). Recovery then depends
+on the limit. A rewrite begun before plans were saved that was refused for
+R2 calls recovers on that run, which starts a new output that plans across
+slices. For the other limits, the next run is refused the same way while
+the packs stay over the limit.
+These limits are not configurable in this version. To raise one, change
+`MAINTENANCE_DEFAULTS` in `apps/api/src/git/maintenance/policy.ts` and
+redeploy. Keep `maxRewriteSources` at least 7 below `sliceR2Calls`, and
+keep `sliceR2Calls` within the per-invocation call budget (see Subrequest
+budgets).
 
 A fork network (a repository and its forks) is also collected as a whole,
 daily while it has more than one member, in the network's own Durable Object
