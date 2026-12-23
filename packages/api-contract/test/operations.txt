@@ -152,6 +152,10 @@ pulls.status.get  GET /repos/{owner}/{repo}/pulls/{pull_number}/status  200  pul
 pulls.branch.update  PUT /repos/{owner}/{repo}/pulls/{pull_number}/update-branch  202  contents:write  user,agent
 pulls.files.list  GET /repos/{owner}/{repo}/pulls/{pull_number}/files  200  pull_requests:read  user,agent
 pulls.commits.list  GET /repos/{owner}/{repo}/pulls/{pull_number}/commits  200  pull_requests:read  user,agent
+stacks.get  GET /repos/{owner}/{repo}/pulls/{pull_number}/stack  200  pull_requests:read  user,agent
+stacks.land  POST /repos/{owner}/{repo}/pulls/{pull_number}/stack/land  200  contents:write  user,agent
+stacks.land.get  GET /repos/{owner}/{repo}/pulls/{pull_number}/stack/land  200  pull_requests:read  user,agent
+stacks.land.abort  POST /repos/{owner}/{repo}/pulls/{pull_number}/stack/land/abort  200  contents:write  user,agent
 pulls.comments.list  GET /repos/{owner}/{repo}/pulls/{pull_number}/comments  200  pull_requests:read  user,agent
 pulls.comments.create  POST /repos/{owner}/{repo}/pulls/{pull_number}/comments  201  pull_requests:write  user,agent
 pulls.comments.get  GET /repos/{owner}/{repo}/pulls/comments/{comment_id}  200  pull_requests:read  user,agent

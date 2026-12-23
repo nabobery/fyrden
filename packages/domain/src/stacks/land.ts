@@ -83,6 +83,12 @@ export type StackLandPause =
       readonly resumeAt: "rebase_next";
     }
   | {
+      readonly reason: "rebase_refused";
+      readonly number: number;
+      readonly resumeAt: "rebase_next";
+      readonly refusal: string;
+    }
+  | {
       readonly reason: "checks_failed";
       readonly number: number;
       readonly resumeAt: "await_checks";
@@ -193,6 +199,7 @@ export type StackLandEvent =
   | (Issued & { readonly type: "retarget_refused"; readonly refusal: string })
   | (Issued & { readonly type: "rebased"; readonly headSha: string })
   | (Issued & { readonly type: "rebase_conflicted" })
+  | (Issued & { readonly type: "rebase_refused"; readonly refusal: string })
   | (Issued & { readonly type: "rebase_head_moved"; readonly observedHeadSha: string | null })
   | (Issued & {
       readonly type: "checks_settled";
@@ -424,6 +431,12 @@ export const StackLandStateSchema = z
           resumeAt: z.literal("rebase_next"),
         }),
         z.strictObject({
+          reason: z.literal("rebase_refused"),
+          number: pullNumber,
+          resumeAt: z.literal("rebase_next"),
+          refusal: z.string(),
+        }),
+        z.strictObject({
           reason: z.literal("checks_failed"),
           number: pullNumber,
           resumeAt: z.literal("await_checks"),
@@ -611,6 +624,13 @@ function advanceRunning(
           reason: "rebase_conflicted",
           number: target.number,
           resumeAt: "rebase_next",
+        });
+      if (event.type === "rebase_refused")
+        return paused(state, {
+          reason: "rebase_refused",
+          number: target.number,
+          resumeAt: "rebase_next",
+          refusal: event.refusal,
         });
       if (event.type === "rebase_head_moved")
         return headDrift(state, target, "rebase_next", event.observedHeadSha);

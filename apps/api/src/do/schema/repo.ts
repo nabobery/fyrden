@@ -2131,4 +2131,37 @@ export const repoSchema: readonly DoMigration[] = [
       ALTER TABLE detach_intent ADD COLUMN swapped_at INTEGER;
     `,
   },
+  {
+    version: 63,
+    // Stacked pull request lands (src/do/repo/stack-lands.ts): the pull
+    // requests each holds while active, who asked and the commit identities
+    // its merges use, the domain's land state (null while its first open
+    // layer is prepared), a head-branch rebase under way, and why it last
+    // stopped. `version` is bumped by every write, each a compare-and-set on
+    // it. A rebase's new objects are kept in merge_saga_objects under the
+    // rebase's id.
+    name: "stack_lands",
+    sql: `
+      CREATE TABLE stack_lands (
+        land_id TEXT PRIMARY KEY,
+        state TEXT NOT NULL
+          CHECK (state IN ('preparing', 'running', 'paused', 'completed', 'aborted', 'failed')),
+        version INTEGER NOT NULL,
+        numbers TEXT NOT NULL CHECK (json_valid(numbers)),
+        trunk TEXT NOT NULL,
+        options_json TEXT NOT NULL CHECK (json_valid(options_json)),
+        actor_json TEXT NOT NULL CHECK (json_valid(actor_json)),
+        identities_json TEXT NOT NULL CHECK (json_valid(identities_json)),
+        prepare_json TEXT CHECK (prepare_json IS NULL OR json_valid(prepare_json)),
+        land_json TEXT CHECK (land_json IS NULL OR json_valid(land_json)),
+        rebase_json TEXT CHECK (rebase_json IS NULL OR json_valid(rebase_json)),
+        detail_json TEXT CHECK (detail_json IS NULL OR json_valid(detail_json)),
+        waiting_since INTEGER,
+        failures INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX stack_lands_state ON stack_lands (state, created_at);
+    `,
+  },
 ];

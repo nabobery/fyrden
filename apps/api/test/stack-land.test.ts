@@ -1,0 +1,355 @@
+import { env } from "cloudflare:workers";
+import { uniqueId } from "@fyrden/testing";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { RepoDO } from "../src/do/RepoDO.js";
+import { STACK_LAND_POLICY } from "../src/do/repo/stack-lands.js";
+import { api, json, user, type Who } from "./helpers/api.js";
+import { inRepo } from "./helpers/repo-git.js";
+
+type Layer = { number: number; status: string; base_ref: string; head_sha: string };
+type Stack = {
+  kind: string;
+  trunk: string | null;
+  layers: Layer[];
+  landable_up_to: number | null;
+  blocking_layer: number | null;
+  can_land_all: boolean;
+  land: Land | null;
+};
+type Land = {
+  land_id: string;
+  state: string;
+  trunk: string;
+  layers: number[];
+  above: number | null;
+  merged: { number: number; merge_commit_sha: string | null }[];
+  current: { number: number; step: string } | null;
+  pause: {
+    reason: string;
+    number: number;
+    resume_at: string;
+    observed_head_sha: string | null;
+  } | null;
+  abort: { reason: string } | null;
+  detail: { code: string; message: string } | null;
+};
+type Landed = {
+  dry_run: boolean;
+  preview: { step: string; number: number }[] | null;
+  land: Land | null;
+  code?: string;
+};
+type Pull = {
+  state: string;
+  merged: boolean;
+  base: { ref: string };
+  head: { ref: string; sha: string };
+  merge_commit_sha: string | null;
+};
+type Commit = { sha: string; parents: { sha: string }[]; commit: { message: string } };
+
+let owner: Who;
+let repo: { id: string; name: string };
+let path: string;
+
+const stub = () => env.REPO.getByName(repo.id);
+const commitOn = async (branch: string, changes: Record<string, unknown>[], message: string) => {
+  const made = await json<{ commit: { sha: string } }>(
+    api("POST", `${path}/file-commits`, owner.token, { branch, message, changes }),
+  );
+  expect(made.status).toBe(201);
+  return made.body.commit.sha;
+};
+const branch = async (name: string, from: string) => {
+  const made = await json(
+    api("POST", `${path}/git/refs`, owner.token, { ref: `refs/heads/${name}`, sha: from }),
+  );
+  expect(made.status).toBe(201);
+};
+const open = async (head: string, base: string) => {
+  const opened = await json<{ number: number }>(
+    api("POST", `${path}/pulls`, owner.token, { title: `Layer ${head}`, head, base }),
+  );
+  expect(opened.status).toBe(201);
+  return opened.body.number;
+};
+const pull = async (number: number) =>
+  (await json<Pull>(api("GET", `${path}/pulls/${number}`, owner.token))).body;
+const commitAt = async (ref: string) =>
+  (await json<Commit>(api("GET", `${path}/commits/${ref}`, owner.token))).body;
+const file = async (name: string, ref = "main") => {
+  const got = await json<{ content?: string }>(
+    api("GET", `${path}/contents/${name}?ref=${ref}`, owner.token),
+  );
+  return got.body.content === undefined ? undefined : atob(got.body.content.replace(/\n/g, ""));
+};
+const stack = async (number: number) =>
+  json<Stack>(api("GET", `${path}/pulls/${number}/stack`, owner.token));
+const land = (number: number, body: Record<string, unknown> = {}, who: Who = owner) =>
+  json<Landed>(api("POST", `${path}/pulls/${number}/stack/land`, who.token, body));
+const landOf = async (number: number) =>
+  (await json<Land>(api("GET", `${path}/pulls/${number}/stack/land`, owner.token))).body;
+
+/** Runs the repository's alarm, its jobs made due, until the land holding `number` stops. */
+async function drive(number: number): Promise<Land> {
+  for (let i = 0; i < 80; i++) {
+    const now = await landOf(number);
+    if (now.state !== "running" && now.state !== "preparing") return now;
+    await inRepo(stub(), async (r: RepoDO) => {
+      r.git.context.storage.sql.exec(
+        "UPDATE jobs SET next_run_at = ? WHERE state = 'queued'",
+        r.git.context.now(),
+      );
+      await r.alarm();
+    });
+  }
+  throw new Error("the land did not stop");
+}
+
+/** Lands are driven only by `drive`: a request plans and stores, nothing more. */
+const undriven = () =>
+  inRepo(stub(), (r: RepoDO) => {
+    r.stackLandPolicy = { ...STACK_LAND_POLICY, requestMs: 0 };
+  });
+
+let base: string;
+beforeEach(async () => {
+  owner = await user();
+  repo = (
+    await json<{ id: string; name: string }>(
+      api("POST", "/user/repos", owner.token, { name: uniqueId("r") }),
+    )
+  ).body;
+  path = `/repos/${owner.handle}/${repo.name}`;
+  base = await commitOn("main", [{ path: "base.txt", content: "base\n" }], "base");
+});
+
+/** Three layers: a on main, b on a, c on b, each adding its own file. */
+async function threeLayers() {
+  await branch("a", base);
+  await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");
+  const aTip = (await commitAt("a")).sha;
+  await branch("b", aTip);
+  await commitOn("b", [{ path: "b.txt", content: "b\n" }], "Add b");
+  const bTip = (await commitAt("b")).sha;
+  await branch("c", bTip);
+  await commitOn("c", [{ path: "c.txt", content: "c\n" }], "Add c");
+  return [await open("a", "main"), await open("b", "a"), await open("c", "b")] as const;
+}
+
+describe("stacks", () => {
+  it("reads a stack bottom first, each layer's readiness, from any layer", async () => {
+    const [one, two, three] = await threeLayers();
+    await inRepo(stub(), async (r: RepoDO) => {
+      r.git.context.storage.sql.exec(
+        "UPDATE jobs SET next_run_at = ? WHERE state = 'queued'",
+        r.git.context.now(),
+      );
+      await r.alarm();
+    });
+    const got = await stack(two);
+    expect(got.status).toBe(200);
+    expect(got.body).toMatchObject({
+      kind: "stack",
+      trunk: "main",
+      landable_up_to: three,
+      blocking_layer: null,
+      can_land_all: true,
+      land: null,
+    });
+    expect(got.body.layers.map((l) => [l.number, l.base_ref, l.status])).toEqual([
+      [one, "main", "ready"],
+      [two, "a", "ready"],
+      [three, "b", "ready"],
+    ]);
+    await json(api("PATCH", `${path}/pulls/${one}`, owner.token, { draft: true }));
+    const drafted = await stack(three);
+    expect(drafted.body.layers.map((l) => l.status)).toEqual([
+      "draft",
+      "blocked_downstack",
+      "blocked_downstack",
+    ]);
+    expect(drafted.body).toMatchObject({ blocking_layer: one, can_land_all: false });
+  });
+
+  it("answers a dry run's steps and changes nothing", async () => {
+    const [one, two, three] = await threeLayers();
+    const planned = await land(two, { dry_run: true, up_to_pull: two });
+    expect(planned.status).toBe(200);
+    expect(planned.body.land).toBeNull();
+    expect(planned.body.preview).toEqual([
+      { step: "verify_head", number: one },
+      { step: "merge_layer", number: one },
+      { step: "retarget_next", number: two },
+      { step: "rebase_next", number: two },
+      { step: "await_checks", number: two },
+      { step: "verify_head", number: two },
+      { step: "merge_layer", number: two },
+      { step: "retarget_next", number: three },
+      { step: "rebase_next", number: three },
+    ]);
+    expect((await json(api("GET", `${path}/pulls/${one}/stack/land`, owner.token))).status).toBe(
+      404,
+    );
+    expect((await pull(one)).merged).toBe(false);
+  });
+
+  it("lands every layer bottom first, each above retargeted and rebased onto the trunk", async () => {
+    const [one, two, three] = await threeLayers();
+    await undriven();
+    const started = await land(one, { merge_method: "squash" });
+    expect(started.status).toBe(200);
+    expect(started.body.land).toMatchObject({ state: "running", layers: [one, two, three] });
+    const done = await drive(one);
+    expect(done).toMatchObject({ state: "completed", pause: null, detail: null });
+    expect(done.merged.map((m) => m.number)).toEqual([one, two, three]);
+    for (const n of [one, two, three]) expect((await pull(n)).merged).toBe(true);
+    expect((await pull(two)).base.ref).toBe("main");
+    expect((await pull(three)).base.ref).toBe("main");
+    for (const name of ["a.txt", "b.txt", "c.txt"]) expect(await file(name)).toBeDefined();
+    const tip = await commitAt("main");
+    expect(tip.sha).toBe(done.merged[2]?.merge_commit_sha);
+    expect(tip.commit.message).toContain(`(#${three})`);
+    const below = await commitAt(tip.parents[0]?.sha as string);
+    expect(below.sha).toBe(done.merged[1]?.merge_commit_sha);
+  });
+
+  it("stops after up_to_pull, with the layer above rebased onto the trunk", async () => {
+    const [one, two, three] = await threeLayers();
+    await undriven();
+    await land(one, { up_to_pull: one });
+    expect(await drive(one)).toMatchObject({ state: "completed", above: two });
+    expect((await pull(one)).merged).toBe(true);
+    const above = await pull(two);
+    expect(above).toMatchObject({ merged: false, base: { ref: "main" } });
+    const rebased = await commitAt(above.head.sha);
+    expect(rebased.commit.message).toBe("Add b");
+    expect(rebased.parents[0]?.sha).toBe((await commitAt("main")).sha);
+    expect(await file("b.txt", "b")).toBe("b\n");
+    expect((await pull(three)).base.ref).toBe("b");
+  });
+
+  it("pauses before stop_on_layer once, and goes on when resumed", async () => {
+    const [one, two, three] = await threeLayers();
+    await undriven();
+    await land(one, { stop_on_layer: two });
+    const stopped = await drive(one);
+    expect(stopped).toMatchObject({
+      state: "paused",
+      pause: { reason: "stop_on_layer", number: two, resume_at: "verify_head" },
+      current: { number: two, step: "verify_head" },
+    });
+    expect((await pull(one)).merged).toBe(true);
+    expect((await pull(two)).merged).toBe(false);
+    const resumed = await land(three, { resume: true });
+    expect(resumed.status).toBe(200);
+    expect(await drive(one)).toMatchObject({ state: "completed" });
+    expect((await pull(three)).merged).toBe(true);
+  });
+
+  it("pauses on a conflicting rebase with its paths as data, and aborts", async () => {
+    await branch("a", base);
+    await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");
+    await branch("b", (await commitAt("a")).sha);
+    await commitOn("b", [{ path: "base.txt", content: "from b\n" }], "Change base in b");
+    const one = await open("a", "main");
+    const two = await open("b", "a");
+    await commitOn("main", [{ path: "base.txt", content: "from main\n" }], "Change base");
+    await undriven();
+    await land(one);
+    const paused = await drive(one);
+    expect(paused).toMatchObject({
+      state: "paused",
+      pause: { reason: "rebase_conflicted", number: two, resume_at: "rebase_next" },
+      detail: { code: "merge_conflict" },
+    });
+    expect(paused.detail?.message).toContain("base.txt");
+    expect((await pull(one)).merged).toBe(true);
+    expect((await pull(two)).base.ref).toBe("main");
+    const again = await land(two);
+    expect(again).toMatchObject({ status: 409, body: { code: "land_in_progress" } });
+    const aborted = await json<Land>(
+      api("POST", `${path}/pulls/${two}/stack/land/abort`, owner.token, {}),
+    );
+    expect(aborted.body).toMatchObject({ state: "aborted", abort: { reason: "requested" } });
+    expect(
+      await inRepo(
+        stub(),
+        (r: RepoDO) =>
+          r.git.context.storage.sql
+            .exec<{ n: number }>("SELECT count(*) AS n FROM merge_saga_objects")
+            .one().n,
+      ),
+    ).toBe(0);
+  });
+
+  it("pauses on a moved head, and goes on from it once accepted", async () => {
+    const [one, two, three] = await threeLayers();
+    await undriven();
+    await land(one, { stop_on_layer: two });
+    expect(await drive(one)).toMatchObject({ state: "paused" });
+    const moved = await commitOn("b", [{ path: "b2.txt", content: "more\n" }], "More b");
+    await land(one, { resume: true });
+    const drifted = await drive(one);
+    expect(drifted).toMatchObject({
+      state: "paused",
+      pause: { reason: "head_drift", number: two, observed_head_sha: moved },
+    });
+    expect((await pull(two)).merged).toBe(false);
+    await land(one, { resume: true, accept_head_sha: moved });
+    expect(await drive(one)).toMatchObject({ state: "completed" });
+    expect(await file("b2.txt")).toBe("more\n");
+    expect((await pull(three)).merged).toBe(true);
+  });
+
+  it("recovers a merge made but not recorded, from the layer found merged at its head", async () => {
+    const [one, two] = await threeLayers();
+    await undriven();
+    await land(one, { up_to_pull: one });
+    const merged = await json<{ sha: string }>(
+      api("PUT", `${path}/pulls/${one}/merge`, owner.token, {}),
+    );
+    expect(merged.status).toBe(200);
+    const done = await drive(one);
+    expect(done).toMatchObject({ state: "completed", merged: [{ number: one }] });
+    expect((await pull(two)).base.ref).toBe("main");
+  });
+
+  it("prepares a bottom layer still on a merged layer's branch, then lands it", async () => {
+    const [one, two, three] = await threeLayers();
+    const squashed = await json<{ sha: string }>(
+      api("PUT", `${path}/pulls/${one}/merge`, owner.token, { merge_method: "squash" }),
+    );
+    expect(squashed.status).toBe(200);
+    const got = await stack(two);
+    expect(got.body).toMatchObject({ kind: "stack", trunk: "main" });
+    expect(got.body.layers.map((l) => [l.number, l.status])).toEqual([
+      [one, "already_merged"],
+      [two, expect.any(String)],
+      [three, expect.any(String)],
+    ]);
+    const planned = await land(two, { dry_run: true });
+    expect(planned.body.preview?.slice(0, 3)).toEqual([
+      { step: "retarget_next", number: two },
+      { step: "rebase_next", number: two },
+      { step: "verify_head", number: two },
+    ]);
+    await undriven();
+    const started = await land(two);
+    expect(started.body.land).toMatchObject({ state: "preparing" });
+    const done = await drive(two);
+    expect(done).toMatchObject({ state: "completed", detail: null });
+    expect(done.merged.map((m) => m.number)).toEqual([two, three]);
+    const rebased = await commitAt((await pull(two)).head.sha);
+    expect(rebased.commit.message).toBe("Add b");
+    expect(rebased.parents.map((p) => p.sha)).toEqual([squashed.body.sha]);
+    for (const name of ["a.txt", "b.txt", "c.txt"]) expect(await file(name)).toBeDefined();
+  });
+
+  it("refuses a land without write access, and an unknown pull request", async () => {
+    const [one] = await threeLayers();
+    const stranger = await user();
+    expect((await land(one, {}, stranger)).status).toBe(404);
+    expect(await land(999)).toMatchObject({ status: 404, body: { code: "pull_not_found" } });
+  });
+});

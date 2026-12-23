@@ -385,6 +385,24 @@ describe("advanceStackLand", () => {
     });
     const again = resumeStackLand(conflicted.state, { acceptHeadSha: null });
     expect(again.ok && again.action).toStrictEqual(reissued(rebase, again));
+    if (!again.ok) throw new Error(again.refusal);
+
+    const refusedRebase = step(again.state, {
+      revision: again.state.revision,
+      type: "rebase_refused",
+      number: 2,
+      refusal: "too_expensive",
+    });
+    expect(refusedRebase.action).toBeNull();
+    expect(refusedRebase.state.pause).toStrictEqual({
+      reason: "rebase_refused",
+      number: 2,
+      resumeAt: "rebase_next",
+      refusal: "too_expensive",
+    });
+    expect(StackLandStateSchema.parse(refusedRebase.state)).toStrictEqual(refusedRebase.state);
+    const retriedRebase = resumeStackLand(refusedRebase.state, { acceptHeadSha: null });
+    expect(retriedRebase.ok && retriedRebase.action).toStrictEqual(reissued(rebase, retriedRebase));
   });
 
   it("stops before verifying stop_on_layer, once", () => {

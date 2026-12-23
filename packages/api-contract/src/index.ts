@@ -42,6 +42,7 @@ export * from "../ops/rulesets.js";
 export * from "../ops/runners.js";
 export * from "../ops/search.js";
 export * from "../ops/signing-keys.js";
+export * from "../ops/stacks.js";
 export * from "../ops/stars.js";
 export * from "../ops/statuses.js";
 export * from "../ops/subject-meta.js";

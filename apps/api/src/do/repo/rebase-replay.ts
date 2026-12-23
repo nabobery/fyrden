@@ -283,19 +283,19 @@ function overlay(
 }
 
 /**
- * The commits a rebase of `head` onto `baseTip` replays, oldest first: the
- * head's commits the base tip does not reach, one chain of single-parent
- * commits.
+ * The commits a rebase of `head` replays, oldest first: the head's commits
+ * none of `excluded` (the tip it goes onto, and any other boundary) reaches,
+ * one chain of single-parent commits.
  */
 export async function rebaseCommits(
   graph: FileWriteDeps["git"]["commitGraph"],
-  baseTip: Oid,
+  excluded: readonly Oid[],
   head: Oid,
   policy: { readonly maxCommits: number; readonly maxWalk: number },
 ): Promise<Browsed<Oid[]>> {
   let ahead: Set<string>;
   try {
-    const found = await reachableCommits(graph, "verified", [head], [baseTip], {
+    const found = await reachableCommits(graph, "verified", [head], [...excluded], {
       maxCommits: policy.maxWalk,
     });
     ahead = new Set([...found].map(oidToHex));

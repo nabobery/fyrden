@@ -361,6 +361,15 @@ import {
   validRunNews,
   validRunReport,
 } from "./repo/run-history.js";
+import {
+  STACK_LAND_POLICY,
+  type StackLandAnswer,
+  type StackLandInput,
+  type StackLandPolicy,
+  StackLands,
+  type StackLandView,
+  type StackView,
+} from "./repo/stack-lands.js";
 import { StorageCharges } from "./repo/storage-charges.js";
 import {
   type Assignee,
@@ -523,6 +532,8 @@ export class RepoDO extends MigratingDO {
   readonly #codeOwnerRequests: CodeOwnerRequests;
 
   readonly #merging: PullMerging;
+
+  readonly #stackLands: StackLands;
 
   readonly #headWrites: HeadBranchWrites;
 
@@ -1253,6 +1264,45 @@ export class RepoDO extends MigratingDO {
       reviewers,
       hooks: () => this.mergeHooks,
     });
+    this.#stackLands = new StackLands({
+      git: this.git,
+      pulls: this.pulls,
+      writeDeps: () => this.#writeDeps(),
+      repoId: () => this.#repoId(),
+      checkEpoch: () => this.checkEpoch(),
+      writeRefusal: () => this.#captureRefusal(),
+      role: async (actor) =>
+        this.#authority.roleNow(
+          actor.principal,
+          await this.#authority.rolesPulled(actor.principal, actor.grantId ?? null),
+        ),
+      merge: async (input, actor) => {
+        await this.references.prepare([this.pulls.get(input.number)?.body]);
+        return this.#merging.merge(input, actor);
+      },
+      retarget: async (number, base, actor) => {
+        const changed = await this.#pullChange("stackRetarget", actor, (caller) =>
+          this.pulls.change(number, { base }, caller),
+        );
+        if (changed.ok) return { ok: true };
+        return {
+          ok: false,
+          code:
+            changed.code === "version-conflict" || changed.code === "frozen"
+              ? "busy"
+              : changed.code,
+        };
+      },
+      status: (number, sections) => this.#pullStatus.read(number, sections),
+      requiredChecks: (pull) => this.#authority.pullRequiredChecks(pull),
+      internalCalls: () => currentInvocation()?.tally.internal ?? 0,
+      committed: () => {
+        this.#armOutbox();
+        this.#ensureAuditArchive();
+      },
+      policy: () => this.stackLandPolicy,
+      rebasePolicy: () => this.rebasePolicy,
+    });
     this.#headWrites = new HeadBranchWrites({
       ...writes,
       reviewComments: this.reviewComments,
@@ -1885,6 +1935,30 @@ export class RepoDO extends MigratingDO {
       await this.references.prepare([this.pulls.get(input.number)?.body]);
       return this.#merging.merge(input, actor);
     });
+  }
+
+  /** The stack pull request `number` is in, with readiness; undefined without it, null once the repository is gone. */
+  stackOf(number: number, sections: PullStatusSections): Promise<StackView | undefined | null> {
+    return this.#measured("stackOf", async () =>
+      this.#refusesReads() ? null : this.#stackLands.stack(number, sections),
+    );
+  }
+
+  /** The latest land holding pull request `number`; null when none, undefined once the repository is gone. */
+  stackLand(number: number): Promise<StackLandView | null | undefined> {
+    return this.#measured("stackLand", async () =>
+      this.#refusesReads() ? undefined : this.#stackLands.latest(number),
+    );
+  }
+
+  /** Lands (or dry-runs, or resumes) the stack pull request `number` is in. */
+  landStack(input: StackLandInput, actor: RefActor): Promise<Browsed<StackLandAnswer>> {
+    return this.#measured("landStack", () => this.#stackLands.land(input, actor));
+  }
+
+  /** Aborts the land under way that holds pull request `number`. */
+  abortStackLand(number: number, actor: RefActor): Promise<Browsed<StackLandView>> {
+    return this.#measured("abortStackLand", () => this.#stackLands.abort(number, actor));
   }
 
   listPullFiles(number: number, from: ListingCursor | null, limit: number) {
@@ -4690,6 +4764,7 @@ export class RepoDO extends MigratingDO {
       code_owners: this.codeOwners.handler(),
       code_owner_requests: this.#codeOwnerRequests.handler(),
       merge_saga: this.rebases.handler("alarm"),
+      stack_land: this.#stackLands.handler(),
       pull_notices: this.pullSource.noticesHandler(),
       revision_import: this.pullImports.handler(),
       pull_follow: this.#forkPulls.followHandler(),
@@ -4889,6 +4964,7 @@ export class RepoDO extends MigratingDO {
 
   /** A rebase merge's budgets. Tests may replace them. */
   rebasePolicy: RebasePolicy = REBASE_POLICY;
+  stackLandPolicy: StackLandPolicy = STACK_LAND_POLICY;
 
   rebaseHooks: {
     beforeFinish?: (queries: number) => void;

@@ -32,7 +32,7 @@ const TOOLS_LIST_BUDGET_BYTES = {
   userReadOnly: 360_000,
   delegatedRead: 300_000,
   userCode: 90_000,
-  userPulls: 180_000,
+  userPulls: 210_000,
 };
 type Credential = keyof typeof TOOLS_LIST_BUDGET_BYTES;
 
