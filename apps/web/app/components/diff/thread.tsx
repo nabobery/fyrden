@@ -244,27 +244,54 @@ const LINE_COMMENT = "line-comment:";
 const lineCommentKey = (path: string) => `${LINE_COMMENT}${path}`;
 
 const lineCommentSentKey = (path: string) => `line-comment-sent:${path}`;
+const lineCommentRefusalKey = (path: string) => `line-comment-refused:${path}`;
 
 function useLineCommentSend(path: string) {
   const fetcher = useFetcher<Answer>({ key: useScopedKey(lineCommentKey(path)) });
   const [draft, setDraft] = useDraft(lineCommentKey(path));
   const [sent, setSent] = useDraft(lineCommentSentKey(path));
-  const submitted = fetcher.state === "submitting" ? fetcher.formData?.get("body") : null;
+  const [, setRefusal] = useDraft(lineCommentRefusalKey(path));
+  const submitted = fetcher.state !== "idle" ? fetcher.formData?.get("body") : undefined;
   useEffect(() => {
-    if (typeof submitted === "string") setSent(submitted);
-    else if (fetcher.state === "idle" && sent !== "") {
-      if (fetcher.data?.ok && draft === sent) setDraft("");
-      setSent("");
+    const body = sent || (typeof submitted === "string" ? submitted : "");
+    if (fetcher.state === "submitting") {
+      if (body !== sent) setSent(body);
+      setRefusal("");
+      return;
     }
-  }, [submitted, fetcher.state, fetcher.data, draft, sent, setDraft, setSent]);
-  return fetcher;
+    if (body === "") return;
+    const answer = fetcher.data;
+    if (answer?.ok) {
+      if (draft === body) setDraft("");
+      setRefusal("");
+    } else if (answer?.error) setRefusal(answer.error);
+    else if (fetcher.state !== "idle") {
+      if (body !== sent) setSent(body);
+      return;
+    }
+    setSent("");
+  }, [submitted, fetcher.state, fetcher.data, draft, sent, setDraft, setSent, setRefusal]);
+  return { fetcher, setRefusal };
 }
 
-function UnplacedLineDraft({ path, text }: { path: string; text: string }) {
-  const fetcher = useLineCommentSend(path);
+function UnplacedLineDraft({
+  path,
+  text,
+  refused,
+  discardRef,
+  onDiscard,
+}: {
+  path: string;
+  text: string;
+  refused: string | undefined;
+  discardRef: (button: HTMLButtonElement | null) => void;
+  onDiscard: () => void;
+}) {
+  useLineCommentSend(path);
   const [, setDraft] = useDraft(lineCommentKey(path));
+  const [stored, setRefusal] = useDraft(lineCommentRefusalKey(path));
   const id = useId();
-  const refusal = fetcher.state === "idle" ? fetcher.data?.error : undefined;
+  const refusal = stored || refused;
   return (
     <Message tone={refusal ? "error" : "warning"} announce={refusal !== undefined}>
       {refusal && <p>{refusal}</p>}
@@ -276,7 +303,15 @@ function UnplacedLineDraft({ path, text }: { path: string; text: string }) {
       <label htmlFor={`${id}-text`}>{`Your unsent comment on ${path}`}</label>
       <textarea id={`${id}-text`} className="short" readOnly value={text} />
       <p>
-        <button type="button" onClick={() => setDraft("")}>
+        <button
+          type="button"
+          ref={discardRef}
+          onClick={() => {
+            onDiscard();
+            setRefusal("");
+            setDraft("");
+          }}
+        >
           Discard<span className="visually-hidden">{` the comment on ${path}`}</span>
         </button>
       </p>
@@ -284,12 +319,67 @@ function UnplacedLineDraft({ path, text }: { path: string; text: string }) {
   );
 }
 
-export function UnplacedLineDrafts({ paths }: { paths: readonly string[] }) {
+function KeepRefused({ refused }: { refused: RefusedLineComment }) {
+  const [draft, setDraft] = useDraft(lineCommentKey(refused.path));
+  const [, setRefusal] = useDraft(lineCommentRefusalKey(refused.path));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: kept once, as the answer arrives.
+  useEffect(() => {
+    if (draft !== "") return;
+    setDraft(refused.body);
+    setRefusal(refused.error);
+  }, [refused]);
+  return null;
+}
+
+export function UnplacedLineDrafts({
+  paths,
+  refused,
+}: {
+  paths: readonly string[];
+  /** Refused when sent without a script, on a file not among `paths`. */
+  refused?: RefusedLineComment | undefined;
+}) {
   const kept = useDraftsUnder(LINE_COMMENT);
   const shown = new Set(paths);
-  return kept
-    .filter(([path]) => !shown.has(path))
-    .map(([path, text]) => <UnplacedLineDraft key={path} path={path} text={text} />);
+  const listed = kept.filter(([path]) => !shown.has(path));
+  if (refused && !shown.has(refused.path) && !listed.some(([path]) => path === refused.path))
+    listed.push([refused.path, refused.body]);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const note = useRef<HTMLDivElement>(null);
+  const [discarded, setDiscarded] = useState<string | null>(null);
+  const focusNext = useRef<string | null>(null);
+  useEffect(() => {
+    if (focusNext.current === null) return;
+    const next = focusNext.current;
+    focusNext.current = null;
+    (buttons.current.get(next) ?? note.current)?.focus();
+  });
+  return (
+    <>
+      {refused && <KeepRefused refused={refused} />}
+      {discarded !== null && (
+        <div ref={note} tabIndex={-1}>
+          <Message tone="info">{`The comment on ${discarded} is discarded.`}</Message>
+        </div>
+      )}
+      {listed.map(([path, text], at) => (
+        <UnplacedLineDraft
+          key={path}
+          path={path}
+          text={text}
+          refused={refused?.path === path ? refused.error : undefined}
+          discardRef={(button) => {
+            if (button) buttons.current.set(path, button);
+            else buttons.current.delete(path);
+          }}
+          onDiscard={() => {
+            focusNext.current = (listed[at + 1] ?? listed[at - 1])?.[0] ?? "";
+            setDiscarded(path);
+          }}
+        />
+      ))}
+    </>
+  );
 }
 
 /** The lines the fields name, as a phrase; null while they don't name any that could be sent. */
@@ -329,7 +419,7 @@ export function LineCommentForm({
   /** Refused when sent without a script: its fields and error, shown again. */
   refused?: RefusedLineComment | undefined;
 }) {
-  const fetcher = useLineCommentSend(path);
+  const { fetcher, setRefusal } = useLineCommentSend(path);
   const [draft, setBody] = useDraft(lineCommentKey(path));
   const id = useId();
   const bodyField = useRef<HTMLTextAreaElement>(null);
@@ -510,7 +600,10 @@ export function LineCommentForm({
           required
           ref={bodyField}
           value={body}
-          onChange={(e) => setBody(e.currentTarget.value)}
+          onChange={(e) => {
+            setBody(e.currentTarget.value);
+            setRefusal("");
+          }}
         />
         <p>
           <button type="submit" className="primary" disabled={fetcher.state !== "idle"}>

@@ -838,7 +838,8 @@ describe("diff comments", () => {
     const elsewhere = [{ ...file("other.ts"), patch: undefined, hasPatch: true }];
     const gone = pageOf(outcome, elsewhere);
     expect(gone).toContain("Line 99 is not in the diff.");
-    expect(gone).toContain("dir/a b.ts is not among the files shown here");
+    expect(gone).toContain("<code>dir/a b.ts</code> is kept here");
+    expect(gone.match(/>nit<\/textarea>/g)).toHaveLength(1);
     expect(gone).toMatch(/<textarea[^>]*readOnly=""[^>]*>nit<\/textarea>/);
     const goneAll = pageOf(outcome, []);
     expect(goneAll).toContain("Line 99 is not in the diff.");

@@ -395,19 +395,6 @@ function FileSection({
   );
 }
 
-function UnplacedLineComment({ comment }: { comment: RefusedLineComment }) {
-  return (
-    <Message tone="error">
-      <p>{comment.error}</p>
-      <p>
-        {comment.path} is not among the files shown here now: copy your comment to send it again.
-      </p>
-      <label htmlFor="unplaced-line-comment">Your unsent comment</label>
-      <textarea id="unplaced-line-comment" className="short" readOnly defaultValue={comment.body} />
-    </Message>
-  );
-}
-
 export default function PullFiles({ loaderData }: Route.ComponentProps) {
   const answer = useActionData<typeof action>();
   // The viewer as last known: a session that could not be checked keeps it (and its drafts).
@@ -494,7 +481,6 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
       {answer?.error !== undefined && answer.lineComment === undefined && (
         <Message tone="error">{answer.error}</Message>
       )}
-      {unplaced && <UnplacedLineComment comment={unplaced} />}
       {truncated && (
         <Message tone="warning" announce={false}>
           More than 3,000 files changed: only the first 3,000 are listed.
@@ -515,7 +501,7 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
       <Pager links={threadPages} label="Review comment" />
       {/* Drawn anew for another viewer: one account's unsent comments never go as another's. */}
       <Drafts key={viewer ?? ""} viewer={viewer} page={page}>
-        <UnplacedLineDrafts paths={unplaced ? [...paths, unplaced.path] : paths} />
+        <UnplacedLineDrafts paths={paths} refused={unplaced} />
         {files.length === 0 ? (
           <p className="muted">No files changed.</p>
         ) : (

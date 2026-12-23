@@ -10,6 +10,14 @@ import { DraftStore, Drafts, draftsFor, useDraft, useScopedKey } from "../app/co
 import { useDrafts } from "../app/components/kept-drafts.js";
 
 const PAGE = "/ada/demo/pull/7";
+const REFUSED = {
+  side: "RIGHT",
+  start: "",
+  line: "9",
+  head: "a".repeat(40),
+  base: "b".repeat(40),
+  viewer: "usr_a",
+} as const;
 
 function Key({ name }: { name: string }) {
   return <>{useScopedKey(name)}</>;
@@ -71,6 +79,26 @@ describe("line comments kept for files the page no longer shows", () => {
     expect(html).not.toContain("A reply.");
     expect(html).toContain("Discard");
     expect(drawn(["here.ts", "gone.ts"])).not.toContain("is kept here");
+  });
+
+  it("take in a comment refused without a script on a file no longer shown", () => {
+    const Stub = createRoutesStub([
+      {
+        path: "/",
+        Component: () => (
+          <Drafts viewer="usr_a" page={PAGE}>
+            <UnplacedLineDrafts
+              paths={["here.ts"]}
+              refused={{ ...REFUSED, path: "gone.ts", body: "Refused.", error: "Line 9 is gone." }}
+            />
+          </Drafts>
+        ),
+      },
+    ]);
+    const html = renderToString(<Stub initialEntries={["/"]} />);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Line 9 is gone.");
+    expect(html).toMatch(/<textarea[^>]*readOnly=""[^>]*>Refused\.<\/textarea>/);
   });
 
   it("are found by their prefix in the store", () => {
