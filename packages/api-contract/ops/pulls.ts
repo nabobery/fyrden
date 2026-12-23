@@ -654,6 +654,7 @@ export const resolvePullConflicts = defineOperation({
     description:
       "Merge the base branch into a pull request's head with resolved contents for its conflicting files, as one merge commit on the head branch.",
     readOnly: false,
+    destructive: true,
   },
 });
 

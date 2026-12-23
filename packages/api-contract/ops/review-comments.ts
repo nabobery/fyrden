@@ -158,7 +158,12 @@ export const getReviewComment = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "get_review_comment",
+    title: "Get a review comment",
+    description: "Get one review comment on a pull request's diff by its id.",
+    readOnly: true,
+  },
 });
 
 export const updateReviewComment = defineOperation({
@@ -222,7 +227,13 @@ export const listReviewThreads = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "list_review_threads",
+    title: "List review threads",
+    description:
+      "List a pull request's review threads: where each sits in the diff, whether it is resolved, and how many comments it has (list_review_comments reads them).",
+    readOnly: true,
+  },
 });
 
 const resolution = (resolved: boolean) =>
@@ -308,5 +319,6 @@ export const applySuggestions = defineOperation({
     description:
       "Apply suggested changes from a pull request's diff comments to its head branch as one commit.",
     readOnly: false,
+    destructive: true,
   },
 });

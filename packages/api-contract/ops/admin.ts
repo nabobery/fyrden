@@ -207,6 +207,7 @@ export const repairEffects = defineOperation({
   principals: ["user"],
   rateLimit: "expensive",
   idempotency: "key",
+  dryRun: true,
   mcp: false,
 });
 

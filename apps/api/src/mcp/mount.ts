@@ -5,7 +5,6 @@ import {
   mcpAnnotations,
   mcpInput,
   type OperationDef,
-  registry,
 } from "@fyrden/api-contract";
 import {
   type AuthInfo,
@@ -33,9 +32,16 @@ import {
   rememberedRefusal,
 } from "../live/routes.js";
 import { type AuthVariables, requireAuth } from "../middleware/auth.js";
-import { executeOperation, type OpContext, type OpHandler, rateLimitKey } from "../ops/execute.js";
+import {
+  executeOperation,
+  type OpContext,
+  type OpHandler,
+  RATE_LIMIT_RETRY_AFTER_S,
+  rateLimitKey,
+} from "../ops/execute.js";
 import { API_VERSION, opContext, operationHandler } from "../rest/mount.js";
 import { clock, newId } from "../services.js";
+import { registerPrompts, serverInstructions } from "./guide.js";
 import {
   FEED_RESOURCE_TEMPLATE,
   feedResourceUri,
@@ -44,6 +50,7 @@ import {
   ListenStream,
   listenRequest,
 } from "./listen.js";
+import { listsTool, MCP_OPERATIONS, type McpOperation, requestedToolsets } from "./listing.js";
 
 export const MCP_PATH = "/mcp";
 
@@ -64,6 +71,7 @@ export async function runTool(
     const { input, key } = splitKey(op, args);
     return toolResult(
       await executeOperation(op, handler, ctx, input, {
+        name: op.mcp ? op.mcp.tool : op.id,
         ...(key !== undefined && { idempotencyKey: key }),
       }),
     );
@@ -104,9 +112,7 @@ export const FILE_RESOURCE_TEMPLATE = "fyrden://repos/{owner}/{repo}/files/{+pat
 export const FILE_AT_REF_RESOURCE_TEMPLATE =
   "fyrden://repos/{owner}/{repo}/refs/{ref}/files/{+path}";
 
-const getContentsOp = (registry as readonly OperationDef[]).find(
-  (op) => op.id === "repos.contents.get",
-);
+const getContentsOp = MCP_OPERATIONS.find((op) => op.id === "repos.contents.get");
 
 /** The bytes as text, when they are UTF-8 without NUL bytes (as git counts text). */
 function asText(bytes: Uint8Array): string | undefined {
@@ -133,16 +139,26 @@ async function readFileResource(
     return Array.isArray(value) ? value.join("/") : (value ?? "");
   };
   if (!getContentsOp) throw new Error("repos.contents.get is not registered");
-  const result = await executeOperation(getContentsOp, operationHandler(getContentsOp), ctx, {
-    owner: one("owner"),
-    repo: one("repo"),
-    path: decodeURIComponent(one("path")),
-    ...(one("ref") && { ref: decodeURIComponent(one("ref")) }),
-  });
+  const result = await executeOperation(
+    getContentsOp,
+    operationHandler(getContentsOp),
+    ctx,
+    {
+      owner: one("owner"),
+      repo: one("repo"),
+      path: decodeURIComponent(one("path")),
+      ...(one("ref") && { ref: decodeURIComponent(one("ref")) }),
+    },
+    { name: getContentsOp.mcp.tool },
+  );
   if (!result.ok) {
     // Missing and not visible look the same, as over REST.
     if (result.problem.status === 404) throw new ResourceNotFoundError(uri.href);
-    throw new ProtocolError(-32603, result.problem.detail ?? "The resource could not be read.");
+    throw new ProtocolError(
+      -32603,
+      result.problem.detail ?? "The resource could not be read.",
+      result.problem,
+    );
   }
   const contents = result.output as
     | { type: "file"; encoding: "base64" | "none"; content: string; download_url: string }
@@ -201,7 +217,7 @@ async function readResource(
   }
 }
 
-const syncFeedOp = (registry as readonly OperationDef[]).find((op) => op.id === "feed.sync");
+const syncFeedOp = MCP_OPERATIONS.find((op) => op.id === "feed.sync");
 
 /**
  * Reads the caller's feed resource: a sync of it (`feed.sync`, authorized
@@ -218,9 +234,19 @@ async function readFeedResource(
   )
     throw new ResourceNotFoundError(uri.href);
   if (!syncFeedOp) throw new Error("feed.sync is not registered");
-  const result = await executeOperation(syncFeedOp, operationHandler(syncFeedOp), ctx, {});
+  const result = await executeOperation(
+    syncFeedOp,
+    operationHandler(syncFeedOp),
+    ctx,
+    {},
+    { name: syncFeedOp.mcp.tool },
+  );
   if (!result.ok)
-    throw new ProtocolError(-32603, result.problem.detail ?? "The feed could not be read.");
+    throw new ProtocolError(
+      -32603,
+      result.problem.detail ?? "The feed could not be read.",
+      result.problem,
+    );
   return {
     contents: [
       { uri: uri.href, mimeType: "application/json", text: JSON.stringify(result.output) },
@@ -244,7 +270,10 @@ function deepFreeze<T>(value: T): T {
  * `schema` with its JSON Schema converted once per isolate. The SDK converts
  * every tool's schemas again for each request (one server per request), which
  * made `tools/list` cost 50-160 ms of CPU on Workers; validation is still
- * the schema's own. The shared result is frozen: nothing may change it.
+ * the schema's own, but a valid value is passed on as the caller sent it,
+ * not as the schema transforms it: the executor parses a tool's arguments
+ * once, as REST's, and a transform need not take its own output. The shared
+ * result is frozen: nothing may change it.
  */
 export function withConvertedJsonSchema(schema: StandardSchemaWithJSON): StandardSchemaWithJSON {
   const known = convertedOnce.get(schema);
@@ -262,9 +291,16 @@ export function withConvertedJsonSchema(schema: StandardSchemaWithJSON): Standar
       return result;
     };
   };
+  type Validated = Awaited<ReturnType<typeof standard.validate>>;
+  const asSent =
+    (value: unknown) =>
+    (result: Validated): Validated =>
+      result.issues ? result : { value };
   const wrapped: StandardSchemaWithJSON = {
     "~standard": {
       ...standard,
+      validate: async (value, ...options) =>
+        asSent(value)(await standard.validate(value, ...options)),
       jsonSchema: {
         input: once(standard.jsonSchema.input),
         output: once(standard.jsonSchema.output),
@@ -277,19 +313,28 @@ export function withConvertedJsonSchema(schema: StandardSchemaWithJSON): Standar
 
 /**
  * One MCP server per request (stateless Streamable HTTP), with a tool per
- * registry operation. Resources are subscribed to only on 2026-07-28 (its
- * `subscriptions/listen`; the 2025 revisions' subscriptions need a session)
- * and while the deployment sends live hints.
+ * operation in `tools`. Resources are subscribed to only on 2026-07-28 (its
+ * `subscriptions/listen`; the 2025 revisions' subscriptions need a session),
+ * while the deployment sends live hints, and by a caller listening may admit:
+ * never a delegated token.
  */
-function buildServer(ctx: OpContext, era: "modern" | "legacy"): McpServer {
+function buildServer(
+  ctx: OpContext,
+  era: "modern" | "legacy",
+  tools: readonly McpOperation[],
+): McpServer {
   // The tools and resources are the registry's: they never change while a client is connected.
-  const subscribe = era === "modern" && liveAllowance(ctx.env) !== null;
+  const subscribe =
+    era === "modern" && liveAllowance(ctx.env) !== null && ctx.auth.grantId === null;
   const server = new McpServer(SERVER_INFO, {
+    instructions: serverInstructions({ listen: subscribe }),
     capabilities: {
       tools: { listChanged: false },
       resources: { listChanged: false, ...(subscribe && { subscribe: true }) },
+      prompts: { listChanged: false },
     },
   });
+  registerPrompts(server);
   // Repository files as resources (not enumerable: a client names the file it wants).
   server.registerResource(
     "repository-file",
@@ -322,14 +367,14 @@ function buildServer(ctx: OpContext, era: "modern" | "legacy"): McpServer {
     }),
     {
       title: "Activity feed",
-      description:
-        "Your activity feed (fyrden://feed/{your principal id}), read as sync_feed answers. Listen to it with subscriptions/listen: subscribe first, then read it, and read it again (or get_feed with the cursor) on each notifications/resources/updated.",
+      description: subscribe
+        ? "Your activity feed (fyrden://feed/{your principal id}), read as sync_feed answers. Listen to it with subscriptions/listen: subscribe first, then read it, and read it again (or get_feed with the cursor) on each notifications/resources/updated."
+        : "Your activity feed (fyrden://feed/{your principal id}), read as sync_feed answers: go on from its head_cursor by polling get_feed with since set to the last next_cursor, waiting poll_after_ms between calls; on cursor_expired, read it again.",
       mimeType: "application/json",
     },
     (uri, variables) => readResource(readFeedResource, "feed.sync", ctx, uri, variables),
   );
-  for (const op of registry as readonly OperationDef[]) {
-    if (!op.mcp) continue;
+  for (const op of tools) {
     server.registerTool(
       op.mcp.tool,
       {
@@ -344,6 +389,18 @@ function buildServer(ctx: OpContext, era: "modern" | "legacy"): McpServer {
   }
   return server;
 }
+
+/**
+ * Whether a request body is one `tools/list` request: the only request whose
+ * server registers just the tools listed to its caller. Every other request
+ * (a batch included) registers them all, so a tool left out of a list still
+ * dispatches and the executor answers it.
+ */
+const listsTools = (parsed: unknown): boolean =>
+  typeof parsed === "object" &&
+  parsed !== null &&
+  !Array.isArray(parsed) &&
+  (parsed as { method?: unknown }).method === "tools/list";
 
 function parseJson(body: Uint8Array | ArrayBuffer | string): unknown {
   try {
@@ -410,10 +467,13 @@ async function serveListen(
 ): Promise<Response> {
   const options = { maxRequestBodySize: MAX_JSON_BODY_BYTES };
   if (await isLegacyRequest(request, parsed))
-    return createMcpHandler(({ era }) => buildServer(ctx, era), options).fetch(request, {
-      authInfo,
-      parsedBody: parsed,
-    });
+    return createMcpHandler(({ era }) => buildServer(ctx, era, MCP_OPERATIONS), options).fetch(
+      request,
+      {
+        authInfo,
+        parsedBody: parsed,
+      },
+    );
   const probe = await createMcpHandler(listenServer, { ...options, keepAliveMs: 0 }).fetch(
     request,
     { authInfo, parsedBody: parsed },
@@ -441,7 +501,7 @@ async function serveListen(
       429,
       "rate_limited",
       "Too many requests for this token.",
-      60,
+      RATE_LIMIT_RETRY_AFTER_S,
     );
   if (ctx.auth.grantId !== null)
     return listenRefusal(
@@ -449,7 +509,7 @@ async function serveListen(
       listen.id,
       403,
       "delegated_listing",
-      "Listen with the user's own credentials.",
+      "A delegated token cannot listen: start from sync_feed's head_cursor, then poll get_feed with since set to the last next_cursor, waiting poll_after_ms between calls; on cursor_expired, call sync_feed again.",
     );
   const refuse = (refused: LiveRefusal) => {
     if (refused.gate) noteLiveRefusal(ctx.metrics, ctx.log, "listen", refused.gate);
@@ -564,6 +624,8 @@ export function mountMcp(app: Hono<{ Bindings: Env; Variables: AuthVariables }>)
   app.all(MCP_PATH, requireAuth("read", "mcp"), async (c) => {
     const ctx = opContext(c);
     const auth = c.get("auth");
+    const asked = requestedToolsets(new URL(c.req.url));
+    if (!asked.ok) return problem(c, 400, "invalid_toolset", asked.detail);
     // The SDK buffers and parses the whole body: bound it first, as REST does.
     const body = await readBoundedBody(c.req.raw, MAX_JSON_BODY_BYTES);
     if (!body)
@@ -584,9 +646,12 @@ export function mountMcp(app: Hono<{ Bindings: Env; Variables: AuthVariables }>)
       expiresAt: Math.floor(auth.expiresAt / 1000),
     };
     const parsed = c.req.method === "POST" ? parseJson(body) : undefined;
+    const tools = listsTools(parsed)
+      ? MCP_OPERATIONS.filter((op) => listsTool(op, auth, asked.toolsets))
+      : MCP_OPERATIONS;
     const answer = listenRequest(parsed)
       ? await serveListen(c, ctx, request, parsed, authInfo)
-      : await createMcpHandler(({ era }) => buildServer(ctx, era), {
+      : await createMcpHandler(({ era }) => buildServer(ctx, era, tools), {
           maxRequestBodySize: MAX_JSON_BODY_BYTES,
         }).fetch(request, { authInfo });
     // Any answer may hold a secret (a git token) or private content: no cache keeps one.

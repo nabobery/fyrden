@@ -135,7 +135,12 @@ export const getReview = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "get_review",
+    title: "Get a review",
+    description: "Get one review of a pull request by its id.",
+    readOnly: true,
+  },
 });
 
 export const createReview = defineOperation({
@@ -209,7 +214,12 @@ export const listRequestedReviewers = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "list_requested_reviewers",
+    title: "List requested reviewers",
+    description: "List the users and teams asked to review a pull request.",
+    readOnly: true,
+  },
 });
 
 export const getPullCodeOwners = defineOperation({

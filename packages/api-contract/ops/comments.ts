@@ -115,7 +115,12 @@ export const getComment = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "get_comment",
+    title: "Get a comment",
+    description: "Get one comment on an issue or pull request by its id.",
+    readOnly: true,
+  },
 });
 
 export const updateComment = defineOperation({

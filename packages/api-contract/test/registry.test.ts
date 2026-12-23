@@ -16,6 +16,7 @@ import {
   type Registry,
   RegistryError,
   successStatusesOf,
+  toolsetOf,
 } from "../src/op.js";
 import { openApiDocument } from "../src/openapi.js";
 import { registry } from "../src/registry.js";
@@ -31,7 +32,13 @@ const base = {
   principals: ["user"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: { tool: "get_repo", title: "Get repo", description: "Get a repo.", readOnly: true },
+  mcp: {
+    tool: "get_repo",
+    title: "Get repo",
+    description: "Get a repo.",
+    readOnly: true,
+    toolset: "repos",
+  },
 } satisfies OperationDef;
 
 describe("defineOperation", () => {
@@ -112,6 +119,142 @@ describe("defineOperation", () => {
     ],
   ])("rejects %s", (_, change, message) => {
     expect(() => defineOperation({ ...base, ...change } as OperationDef)).toThrow(message);
+  });
+});
+
+describe("operation metadata", () => {
+  const write = {
+    ...base,
+    id: "repo.repair",
+    method: "POST",
+    path: "/repos/{owner}/{repo}/repair",
+    permission: "administration:write",
+    idempotency: "key",
+    input: z.object({ owner: z.string(), repo: z.string(), dry_run: z.boolean().default(true) }),
+    dryRun: true,
+    mcp: { ...base.mcp, tool: "repair_repo", readOnly: false },
+  } satisfies OperationDef;
+
+  it("accepts a public read of one repository, a dry run, and a delegated refusal", () => {
+    expect(defineOperation({ ...base, publicRead: true }).publicRead).toBe(true);
+    expect(defineOperation(write).dryRun).toBe(true);
+    expect(
+      defineOperation({ ...base, principals: ["user", "agent"], refusesDelegated: true })
+        .refusesDelegated,
+    ).toBe(true);
+  });
+
+  it.each([
+    ["a public read that writes", { ...write, publicRead: true }, /public read is a GET/],
+    [
+      "a public read of no repository",
+      { publicRead: true, path: "/user/repos", input: z.object({}) },
+      /reads one repository/,
+    ],
+    [
+      "a public read under an instance permission",
+      { publicRead: true, permission: "instance:read" },
+      /repository permission/,
+    ],
+    ["a public read with fresh auth", { publicRead: true, freshAuth: true }, /fresh auth/],
+    [
+      "a public read only an administrator could make",
+      { publicRead: true, permission: "administration:read" },
+      /permission its readers hold/,
+    ],
+    ["a dry run that reads", { dryRun: true }, /previews a write/],
+    [
+      "a dry run without its input",
+      { ...write, input: z.object({ owner: z.string(), repo: z.string() }) },
+      /boolean dry_run input/,
+    ],
+    [
+      "a dry run whose input is no boolean",
+      { ...write, input: z.object({ owner: z.string(), repo: z.string(), dry_run: z.string() }) },
+      /boolean dry_run input/,
+    ],
+    [
+      "a dry run whose input does not keep the value asked for",
+      {
+        ...write,
+        input: z.object({
+          owner: z.string(),
+          repo: z.string(),
+          dry_run: z.boolean().transform((value) => !value),
+        }),
+      },
+      /boolean dry_run input/,
+    ],
+    [
+      "a dry_run input the operation does not declare",
+      { ...write, dryRun: undefined },
+      /declares dryRun/,
+    ],
+    [
+      "a delegated refusal no agent could meet",
+      { refusesDelegated: true },
+      /only an operation an agent may call/,
+    ],
+    [
+      "a destructive hint on a read-only tool",
+      { mcp: { ...base.mcp, destructive: true } },
+      /no destructive hint/,
+    ],
+    ["an MCP tool with no toolset", { mcp: { ...base.mcp, toolset: undefined } }, /toolset/],
+    [
+      "an unknown toolset",
+      { mcp: { ...base.mcp, toolset: "everything" } },
+      /unknown toolset everything/,
+    ],
+    [
+      "a toolset its area already gives",
+      { id: "repos.thing", mcp: { ...base.mcp, toolset: "repos" } },
+      /already gives/,
+    ],
+  ])("rejects %s", (_, change, message) => {
+    expect(() => defineOperation({ ...base, ...change } as OperationDef)).toThrow(message);
+  });
+
+  it("puts each tool in the toolset of its id's longest listed area", () => {
+    const { toolset: _, ...unnamed } = base.mcp;
+    const of = (id: string) => toolsetOf({ id, mcp: unnamed });
+    expect(of("repos.get")).toBe("repos");
+    expect(of("repos.contents.get")).toBe("code");
+    expect(of("repos.actions.runs.list")).toBe("ci");
+    expect(of("reactions.issue.create")).toBe("issues");
+    expect(of("reactions.review_comment.create")).toBe("pulls");
+    expect(of("unknown.area")).toBeUndefined();
+    expect(toolsetOf({ id: "repos.get", mcp: false })).toBeUndefined();
+  });
+
+  it("marks as public reads only reads of one repository's contents and releases", () => {
+    expect(
+      registry
+        .filter((op) => op.publicRead)
+        .map((op) => op.id)
+        .sort(),
+    ).toEqual(
+      [
+        "releases.get",
+        "releases.get_by_tag",
+        "releases.latest",
+        "releases.list",
+        "repos.branches.get",
+        "repos.branches.list",
+        "repos.commits.get",
+        "repos.commits.list",
+        "repos.contents.get",
+        "repos.contents.root",
+        "repos.get",
+        "repos.readme.get",
+        "repos.tags.list",
+        "repos.trees.get",
+      ].sort(),
+    );
+  });
+
+  it("marks as dry runs only the operations that take dry_run", () => {
+    expect(registry.filter((op) => op.dryRun).map((op) => op.id)).toEqual(["admin.effects.repair"]);
   });
 });
 
@@ -453,6 +596,40 @@ describe("MCP tool annotations", () => {
     for (const op of registry)
       if (op.mcp !== false && op.method === "POST" && !op.mcp.readOnly)
         expect(hints[op.id], op.id).toBe(false);
+  });
+  it("call a tool destructive when it sets, updates or removes, or says it may", () => {
+    const hints = Object.fromEntries(
+      mcpTools(registry).map((t) => [t.operationId, t.annotations.destructiveHint]),
+    );
+    expect(hints["repos.get"]).toBeUndefined();
+    expect(hints["repos.create"]).toBe(false);
+    expect(hints["repos.delete"]).toBe(true);
+    expect(hints["repos.update"]).toBe(true);
+    expect(hints["repos.contents.put"]).toBe(true);
+    for (const id of [
+      "repos.delete_many",
+      "repos.transfer",
+      "actions.runs.cancel",
+      "actions.runs.force_cancel",
+      "uploads.complete",
+    ])
+      expect([id, hints[id]]).toEqual([id, true]);
+  });
+
+  it("publish each tool's toolset and hints as reviewed", async () => {
+    const hint = (value: boolean | undefined, name: string) =>
+      value === undefined ? "-" : value ? name : `!${name}`;
+    const rows = mcpTools(registry).map((t) =>
+      [
+        t.name,
+        t.operationId,
+        t.toolset,
+        hint(t.annotations.readOnlyHint, "read"),
+        hint(t.annotations.idempotentHint, "idempotent"),
+        hint(t.annotations.destructiveHint, "destructive"),
+      ].join("  "),
+    );
+    await expect(`${rows.join("\n")}\n`).toMatchFileSnapshot("./mcp-tools.txt");
   });
 });
 

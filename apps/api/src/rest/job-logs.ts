@@ -4,7 +4,13 @@ import { LOG_PAGE_POLICY, type LogPageRow } from "../do/run/log-pages.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { problem, problemResponse } from "../http/problem.js";
 import { type AuthVariables, requireAuth } from "../middleware/auth.js";
-import { hasPermission, OperationError, rateLimiter, rateLimitKey } from "../ops/execute.js";
+import {
+  hasPermission,
+  OperationError,
+  RATE_LIMIT_RETRY_AFTER_S,
+  rateLimiter,
+  rateLimitKey,
+} from "../ops/execute.js";
 import { jobLogPage, logCursor, logPosition } from "../repos/run-logs.js";
 import { API_PREFIX, API_V3_PREFIX, opContext } from "./mount.js";
 
@@ -40,7 +46,7 @@ export function mountJobLogs(app: Hono<{ Bindings: Env; Variables: AuthVariables
           .success
       )
         return problem(c, 429, "rate_limited", "Too many requests for this token.", {
-          "Retry-After": "60",
+          "Retry-After": String(RATE_LIMIT_RETRY_AFTER_S),
         });
       if (ctx.auth.principalType !== "user" && ctx.auth.principalType !== "agent")
         return problem(

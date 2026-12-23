@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { answersNothing, type OperationDef, type Registry } from "./op.js";
+import { answersNothing, type OperationDef, type Registry, type Toolset, toolsetOf } from "./op.js";
 
 export interface McpToolDefinition {
   name: string;
@@ -10,11 +10,14 @@ export interface McpToolDefinition {
   outputSchema?: Record<string, unknown>;
   annotations: McpAnnotations;
   operationId: string;
+  toolset: Toolset;
 }
 
 export interface McpAnnotations {
   readOnlyHint: boolean;
   idempotentHint: boolean;
+  /** Absent for a read-only tool, where MCP ignores it. */
+  destructiveHint?: boolean;
 }
 
 /**
@@ -23,13 +26,21 @@ export interface McpAnnotations {
  * further effect) when it only reads, sets (PUT) or removes (DELETE); not
  * a create or an update, which is safe to retry only with the same
  * `idempotency_key` (`mcpInput`), and a call need not carry one.
+ * Destructive (MCP: it may change or remove what is there, not only add)
+ * when it sets, updates or removes, unless the operation says otherwise.
+ * Informational: clients must not rely on hints for safety.
  */
 export function mcpAnnotations(op: OperationDef): McpAnnotations {
   const readOnly = op.mcp !== false && op.mcp.readOnly;
   const derived = readOnly || op.method === "PUT" || op.method === "DELETE";
-  return {
+  const annotations = {
     readOnlyHint: readOnly,
     idempotentHint: (op.mcp !== false ? op.mcp.idempotent : undefined) ?? derived,
+  };
+  if (readOnly) return annotations;
+  return {
+    ...annotations,
+    destructiveHint: (op.mcp !== false ? op.mcp.destructive : undefined) ?? op.method !== "POST",
   };
 }
 
@@ -92,5 +103,6 @@ export function mcpTools(registry: Registry): McpToolDefinition[] {
       ...(!answersNothing(op) && { outputSchema: jsonSchema(op.output, "output") }),
       annotations: mcpAnnotations(op),
       operationId: op.id,
+      toolset: toolsetOf(op) as Toolset,
     }));
 }

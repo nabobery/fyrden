@@ -234,10 +234,10 @@ const graceful = (message: Message | null) =>
   });
 
 describe("the feed resource", () => {
-  it("is offered for subscription only on 2026-07-28 and only while live hints are on", async () => {
+  it("is offered for subscription only on 2026-07-28, only while live hints are on, and never to a delegated token", async () => {
     const who = await user();
-    const discover = async (vars: Record<string, string>) => {
-      const res = await call(rpc("server/discover", {}, bearer(who.token)), vars);
+    const discover = async (vars: Record<string, string>, token = who.token) => {
+      const res = await call(rpc("server/discover", {}, bearer(token)), vars);
       const text = await res.text();
       const data = text.startsWith("{")
         ? text
@@ -251,6 +251,16 @@ describe("the feed resource", () => {
     };
     expect(await discover(LIVE)).toMatchObject({ subscribe: true });
     expect((await discover({}))?.subscribe ?? false).toBe(false);
+    const agent = await agentFor(who, ["metadata:read"], undefined, MCP);
+    expect((await discover(LIVE, agent.delegated))?.subscribe ?? false).toBe(false);
+    const templates = (await (
+      await messages(
+        await call(rpc("resources/templates/list", {}, bearer(agent.delegated))),
+      ).next()
+    )?.result) as { resourceTemplates: { name: string; description: string }[] };
+    const feed = templates.resourceTemplates.find((t) => t.name === "feed");
+    expect(feed?.description).toContain("get_feed");
+    expect(feed?.description).not.toContain("subscriptions/listen");
   });
 
   it("lists the caller's own feed, and reads as a sync of it", async () => {
@@ -428,7 +438,10 @@ describe("a listen stream", () => {
     const owner = await user();
     const agent = await agentFor(owner, ["issues:read"], undefined, MCP);
     const delegated = await listen([feedUri(owner)], bearer(agent.delegated));
-    expect(await delegated.next()).toMatchObject({ error: { data: { status: 403 } } });
+    const refused = await delegated.next();
+    expect(refused).toMatchObject({ error: { data: { status: 403, code: "delegated_listing" } } });
+    expect(refused?.error?.message).toContain("get_feed");
+    expect(refused?.error?.message).toContain("sync_feed");
     const key = await dpopKey();
     const bound = await scopedToken(owner.principalId, []);
     await env.DIRECTORY.prepare("UPDATE tokens SET dpop_jkt = ? WHERE token_hash = ?")

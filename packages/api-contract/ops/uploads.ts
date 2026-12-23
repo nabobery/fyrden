@@ -141,6 +141,7 @@ export const completeUpload = defineOperation({
     description:
       "Assemble the uploaded parts, index the pack and apply the ref updates; call again while it answers indexing.",
     readOnly: false,
+    destructive: true,
   },
 });
 

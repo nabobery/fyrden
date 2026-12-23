@@ -1,11 +1,10 @@
 # Known failures of the MCP conformance suite (requirements 2026-07-28) against
 # fyrden-api: each needs the suite's own fixture tools, resources and prompts, a
-# feature Fyrden does not offer (prompts, completion, the tasks extension, tools
-# that ask for input), or a tool annotation none of its tools carries. One entry
-# per check, so every other check of a scenario still counts.
+# feature Fyrden does not offer (completion, the tasks extension, tools that ask
+# for input), or a tool annotation none of its tools carries. One entry per
+# check, so every other check of a scenario still counts.
 server:
   # a method Fyrden does not offer
-  - caching:sep-2549-prompts-list-caching-hints
   - completion-complete:completion-complete
   # no tool with x-mcp-header annotations
   - http-custom-header-server-validation:sep-2243-server-no-xmcp-tool
@@ -33,12 +32,11 @@ server:
   - input-required-result-tampered-state:sep-2322-reject-tampered-state
   # the suite's own fixture tools and resources
   - json-schema-2020-12:json-schema-2020-12-tool-found
-  # a method Fyrden does not offer
+  # the suite's own fixture prompts
   - prompts-get-embedded-resource:prompts-get-embedded-resource
   - prompts-get-simple:prompts-get-simple
   - prompts-get-with-args:prompts-get-with-args
   - prompts-get-with-image:prompts-get-with-image
-  - prompts-list:prompts-list
   # the suite's own fixture tools and resources
   - resources-read-binary:resources-read-binary
   - resources-read-text:resources-read-text

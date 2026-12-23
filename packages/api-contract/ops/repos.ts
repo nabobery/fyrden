@@ -145,6 +145,7 @@ export const getRepo = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_repo",
     title: "Get a repository",
@@ -288,6 +289,7 @@ export const deleteRepos = defineOperation({
     title: "Delete several repositories",
     description: "Delete up to 100 of your repositories by name in one call.",
     readOnly: false,
+    destructive: true,
   },
 });
 
@@ -433,6 +435,7 @@ export const transferRepo = defineOperation({
     title: "Transfer a repository",
     description: "Move a repository you administer to yourself or to an organization.",
     readOnly: false,
+    destructive: true,
   },
 });
 

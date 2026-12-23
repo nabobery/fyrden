@@ -9,6 +9,11 @@ declare module "*.sql?raw" {
   export default sql;
 }
 
+declare module "*.jsonc?raw" {
+  const sql: string;
+  export default sql;
+}
+
 // Vite's `import.meta.glob`, used by tests that read the API's own source as text, and
 // lazily by tests that check which test files exist (nothing is imported until called).
 interface ImportMeta {

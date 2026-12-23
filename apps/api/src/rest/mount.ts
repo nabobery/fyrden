@@ -172,8 +172,6 @@ async function respondWithEtag(c: AppContext, output: unknown, status: number): 
 
 function problemHeaders(c: AppContext, code: string): Record<string, string> {
   switch (code) {
-    case "rate_limited":
-      return { "Retry-After": "60" };
     case "idempotency_key_in_use":
       return { "Retry-After": "5" };
     case "invalid_token":

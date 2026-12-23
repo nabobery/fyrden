@@ -81,6 +81,7 @@ export const listBranches = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_branches",
     title: "List branches",
@@ -101,6 +102,7 @@ export const getBranch = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_branch",
     title: "Get a branch",
@@ -125,6 +127,7 @@ export const listTags = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_tags",
     title: "List tags",
@@ -152,6 +155,7 @@ export const listCommits = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_commits",
     title: "List commits",
@@ -173,6 +177,7 @@ export const getCommit = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_commit",
     title: "Get a commit",

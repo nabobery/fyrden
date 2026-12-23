@@ -157,5 +157,6 @@ export const createFileCommit = defineOperation({
     title: "Commit file changes",
     description: "Write and delete several files as one commit on a branch.",
     readOnly: false,
+    destructive: true,
   },
 });
