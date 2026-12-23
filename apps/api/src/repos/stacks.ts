@@ -196,6 +196,15 @@ export async function landStackOperation(
   input: Input<typeof landStack>,
 ): Promise<Output<typeof landStack>> {
   const entry = await repoFor(ctx, input.owner, input.repo, "contents:write");
+  // A land reads its pull requests, and retargets them.
+  const pulls = input.dry_run ? "pull_requests:read" : "pull_requests:write";
+  if (!(await mayRead(ctx, entry, pulls)))
+    throw new OperationError(
+      403,
+      "missing_permission",
+      `stacks.land needs the ${pulls} permission too.`,
+    );
+  const checks = await mayRead(ctx, entry, "statuses:read");
   const identities = await identitiesFor(
     ctx,
     entry,
@@ -213,6 +222,7 @@ export async function landStackOperation(
       resume: input.resume,
       acceptHeadSha: input.accept_head_sha ?? null,
       identities,
+      checks,
     },
     actorOf(ctx),
   );

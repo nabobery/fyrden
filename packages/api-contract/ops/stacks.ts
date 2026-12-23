@@ -142,7 +142,7 @@ export const getStack = defineOperation({
     kind: z
       .enum(["stack", "rejected", "fork", "not_open", "too_large"])
       .describe(
-        "`fork`: the pull request's head is in a fork (not landed as a stack yet); `not_open`: closed or merged; `too_large`: more than 50 layers with the merged ones.",
+        "`fork`: the pull request's head is in a fork (not landed as a stack yet); `not_open`: closed or merged; `too_large`: more than 50 layers with the merged ones, or more than 5,000 pull requests linked to it.",
       ),
     trunk: z.string().nullable(),
     layers: z.array(StackLayer),
@@ -180,7 +180,7 @@ export const landStack = defineOperation({
   path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land",
   summary: "Land a stack of pull requests",
   description:
-    "Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased (`preparing`). Write access; each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only. One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`.",
+    "Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased (`preparing`); the land fails (`stack_changed`) if its layers or their heads then differ from those planned. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`.",
   input: z.object({
     ...RepoInput,
     pull_number: PullNumber,
@@ -267,7 +267,7 @@ export const abortStackLand = defineOperation({
   path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land/abort",
   summary: "Abort the land of a pull request's stack",
   description:
-    "Fyrden: stops the land under way that holds the pull request. Layers merged so far stay merged; a rebase not published yet is dropped. Write access.",
+    "Fyrden: stops the land under way that holds the pull request. Layers merged so far stay merged; a rebase not published yet is dropped, and no merge, retarget or rebase of the land is made after it. While a rebase merge of the land's current layer is under way, answers 409 `merge_in_progress`: abort again once it ends. Write access.",
   input: z.object({ ...RepoInput, pull_number: PullNumber }),
   output: StackLand,
   permission: "contents:write",

@@ -2133,13 +2133,8 @@ export const repoSchema: readonly DoMigration[] = [
   },
   {
     version: 63,
-    // Stacked pull request lands (src/do/repo/stack-lands.ts): the pull
-    // requests each holds while active, who asked and the commit identities
-    // its merges use, the domain's land state (null while its first open
-    // layer is prepared), a head-branch rebase under way, and why it last
-    // stopped. `version` is bumped by every write, each a compare-and-set on
-    // it. A rebase's new objects are kept in merge_saga_objects under the
-    // rebase's id.
+    // A land's head-branch rebase keeps its new objects in merge_saga_objects
+    // under its own id (`stack:` first), never a merge saga's.
     name: "stack_lands",
     sql: `
       CREATE TABLE stack_lands (

@@ -1342,13 +1342,13 @@ every credential was listed all 275 tools, 805,281 bytes.
 
 | Credential | Tools | Bytes |
 |---|---|---|
-| Instance administrator's token (no scopes: all its rights) | 292 | 871,528 |
-| User's token (no scopes) | 285 | 861,815 |
-| Agent's own token (no scopes) | 254 | 803,237 |
-| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 93 | 352,717 |
+| Instance administrator's token (no scopes: all its rights) | 292 | 871,575 |
+| User's token (no scopes) | 285 | 861,862 |
+| Agent's own token (no scopes) | 254 | 803,284 |
+| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 93 | 352,764 |
 | Delegated token, grant of `metadata:read` and `contents:read` | 77 | 268,677 |
 | User's token, `?toolset=code` | 25 | 78,681 |
-| User's token, `?toolset=pulls` | 36 | 193,376 |
+| User's token, `?toolset=pulls` | 36 | 193,423 |
 
 | What | Value |
 |---|---|
@@ -1542,15 +1542,18 @@ MCP `get_stack_land`; `POST …/stack/land/abort`, MCP `abort_stack_land`).
 | Linking | Through open pull requests' head branches. A bottom layer based on the head branch of a merged pull request, a branch still at the head it was merged at, sits on that merged layer: the trunk is that pull request's base (walked down the same way) |
 | Rejected stacks | A cycle, several open children of one layer, a layer in a fork, two open pull requests from one head branch, a parent's head branch deleted, or too many layers: every reason is listed, and nothing is landed |
 | Forks | A stack with a layer whose head is in a fork is refused (`fork_stack`) |
-| Who | Write access (`contents:write`) to land, resume or abort; reading a stack and its land takes `pull_requests:read`, and required checks count in its readiness only with `statuses:read` |
+| Who | Write access (`contents:write`) to land, resume or abort, with `pull_requests:write` to land or resume (`pull_requests:read` for a dry run; else 403 `missing_permission`); reading a stack and its land takes `pull_requests:read`, and required checks count in its readiness only with `statuses:read`. A land's caller's token is checked again before each retarget (`pull_requests:write`) and with each merge and rebase |
 | Steps per layer | Verify (its head, base branch and readiness), merge at that head into the trunk (`merge`, `squash` or `rebase`, as `pulls.merge`), retarget the layer above to the trunk, rebase it (its own commits replayed onto the trunk's tip; the head branch moves only from the head it was planned at; the head branch's rulesets apply), await its required checks. Each is checked as its own request would be, as the land's caller (the last to resume it) |
-| Rebasing a layer | Replays the layer's commits that neither the trunk's tip, the planned head of the layer below nor that layer's merged head reach; at most 250 commits, none a merge commit, within a rebase merge's object budgets (see Rebase merges under Pull requests); a conflict pauses the land with the paths (`rebase_conflicted`), anything else it cannot do with its reason (`rebase_refused`) |
+| Retargeting a layer | Only from the branch it was planned on (the head branch of the layer below): retargeted elsewhere meanwhile, the land pauses (`retarget_refused`, `base_changed`) and leaves it |
+| Rebasing a layer | Replays the layer's commits that neither the trunk's tip, the planned head of the layer below nor that layer's merged head reach, and is published only while the trunk is still at the tip it replayed onto (replayed again when it moved first; `rebase_refused` when it moved during the commit); at most 250 commits, none a merge commit, within a rebase merge's object budgets (see Rebase merges under Pull requests); a conflict pauses the land with the paths (`rebase_conflicted`), anything else it cannot do with its reason (`rebase_refused`) |
 | Pauses | A moved head (`head_drift`; resume with `accept_head_sha` to go on from it), a retargeted layer, a layer not ready, a refused merge, retarget or rebase, a conflict, failed checks, and `stop_on_layer`; the land changes nothing past its pause |
 | Approvals | Retargeting a layer leaves its earlier approvals uncounted (see Merge refusals under Pull requests): where rulesets require approvals, the land pauses at each layer above the first as `layer_not_ready` until it is approved again, then goes on when resumed |
 | Waits | Verifying waits up to 10 minutes for a layer's mergeability and gates to be worked out, then reports them as they are; a rebased layer's required checks are awaited up to 6 hours, looked at every 30 seconds, then the land pauses as `checks_failed` (Proposed) |
+| Preparing | The first open layer, still on a merged layer's branch, is retargeted and rebased before the land is planned; the land fails (`stack_changed`) if the layers then planned, or their heads (the first layer's aside), differ from those planned when it was asked for, and (`failed`) on any refusal while preparing |
+| Aborting | No merge, retarget or rebase of the land is made after an abort answers; while a rebase merge of the current layer is under way, abort answers 409 `merge_in_progress` (abort again once it ends) |
 | Lands at once | One land holds a layer at a time (`land_in_progress`); 5 lands under way in one repository (Proposed) |
 | Failures | 3 unexpected errors in a row fail the land (Proposed) |
-| Finding a stack | Reads the repository's open pull requests and those below them, 5,000 at most (Proposed) |
+| Finding a stack | Reads only the pull requests linked to the one asked for: open ones above, below and sharing a head branch, and the latest merged one of each head branch below; more than 5,000 (Proposed) answers `too_large`, never a part of the stack |
 
 ## Issues
 

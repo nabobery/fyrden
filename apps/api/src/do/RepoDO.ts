@@ -1280,9 +1280,35 @@ export class RepoDO extends MigratingDO {
         await this.references.prepare([this.pulls.get(input.number)?.body]);
         return this.#merging.merge(input, actor);
       },
-      retarget: async (number, base, actor) => {
-        const changed = await this.#pullChange("stackRetarget", actor, (caller) =>
-          this.pulls.change(number, { base }, caller),
+      retarget: async (number, { from, to }, actor, guard) => {
+        const changed = await this.#pullChange(
+          "stackRetarget",
+          actor,
+          (caller, _: undefined, decision: PushDecision) => {
+            if (decision.refusal !== undefined) return { ok: false as const, code: "access_lost" };
+            if (!guard()) return { ok: false as const, code: "land_changed" };
+            const now = this.pulls.get(number);
+            if (now?.state !== "open") return { ok: false as const, code: "wrong_state" };
+            if (now.baseRef === to) return { ok: true as const };
+            if (now.baseRef !== from) return { ok: false as const, code: "base_changed" };
+            return this.pulls.change(number, { base: to }, caller);
+          },
+          undefined,
+          [],
+          async () => {
+            const deps = await this.#writeDeps();
+            return reauthorizeByToken(
+              deps.db,
+              {
+                tokenId: actor.tokenId ?? "",
+                principal: actor.principal,
+                repoId: this.#repoId(),
+                requestId: actor.requestId ?? null,
+              },
+              deps.writerRole,
+              { permission: "pull_requests:write" },
+            );
+          },
         );
         if (changed.ok) return { ok: true };
         return {
@@ -1294,6 +1320,7 @@ export class RepoDO extends MigratingDO {
         };
       },
       status: (number, sections) => this.#pullStatus.read(number, sections),
+      rebaseRunning: (number) => this.rebases.view(number)?.state === "running",
       requiredChecks: (pull) => this.#authority.pullRequiredChecks(pull),
       internalCalls: () => currentInvocation()?.tally.internal ?? 0,
       committed: () => {

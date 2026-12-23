@@ -48,11 +48,14 @@ import type { RebasePolicy } from "./rebase-replay.js";
 import type { WriteRefusal } from "./write-context.js";
 
 /*
- * Every write of a land is a compare-and-set on its row's version under
- * its job's claim, and a head rebase stores the land's advanced state in
- * its push's own commit, so a crash never leaves a branch moved without
- * the land knowing. Merges are fenced on the expected base branch and
- * head; rebases move a branch only from its expected head.
+ * Every write of a land is a compare-and-set on its row's version (its
+ * job's slices also under the job's claim), and a head rebase stores the
+ * land's advanced state in its push's own commit, so a crash never leaves
+ * a branch moved without the land knowing. A merge, retarget or rebase
+ * writes only while its land is still at the step that asked for it, so
+ * nothing lands after an abort. Merges are fenced on the expected base
+ * branch and head; rebases move a branch only from its expected head, and
+ * only while the trunk is at the tip they replayed onto.
  */
 
 export const stackLandJobId = (landId: string) => `stack-land:${landId}`;
@@ -97,6 +100,8 @@ export interface StackLandInput {
   readonly resume: boolean;
   readonly acceptHeadSha: string | null;
   readonly identities: StackLandIdentities;
+  /** Whether the caller may read required checks: the readiness answered counts them only then. */
+  readonly checks: boolean;
 }
 
 export interface StackLandDetail {
@@ -162,8 +167,12 @@ interface Prepare {
   readonly number: number;
   readonly step: PrepareStep;
   readonly headSha: string;
+  /** The branch the layer is based on: the head branch of the merged layer below. */
+  readonly fromBase: string;
   /** Heads of the merged layers below (boundaries of the rebase). */
   readonly boundaries: readonly string[];
+  /** The layers planned when the land was asked for, the one above last: planned again, the same. */
+  readonly admitted: readonly { readonly number: number; readonly headSha: string }[];
 }
 
 interface Options {
@@ -205,15 +214,18 @@ export interface StackLandDeps {
   /** The actor's role in the repository now. */
   readonly role: (actor: StoredActor) => Promise<RepoRole | null>;
   readonly merge: (input: MergePullInput, actor: RefActor) => Promise<Browsed<MergeMade>>;
+  /** Retargets from `from` to `to` (done when already there) while `guard` holds, checked with the change. */
   readonly retarget: (
     number: number,
-    base: string,
+    change: { readonly from: string; readonly to: string },
     actor: RefActor,
+    guard: () => boolean,
   ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly code: string }>;
   readonly status: (
     number: number,
     sections: PullStatusSections,
   ) => Promise<PullStatusView | undefined>;
+  readonly rebaseRunning: (number: number) => boolean;
   readonly requiredChecks: (pull: PullRecord) => RequiredChecksView;
   readonly internalCalls: () => number;
   readonly committed: () => void;
@@ -346,6 +358,8 @@ export class StackLands {
    * caller, then drives it as far as this request may.
    */
   async land(input: StackLandInput, actor: RefActor): Promise<Browsed<StackLandAnswer>> {
+    if (input.resume && input.dryRun)
+      return fail(422, "invalid_input", "A land is resumed for real or not at all: no dry_run.");
     const allowed = await this.#writer(actor);
     if (!allowed.ok) return allowed;
     if (input.resume) return this.#resume(input, actor);
@@ -387,6 +401,17 @@ export class StackLands {
       dryRun: input.dryRun || prepare,
     });
     if (!planned.ok) return planned;
+    const admitted = [
+      ...planned.value.plan.layers.map((l) => ({ number: l.number, headSha: l.expectedHeadSha })),
+      ...(planned.value.plan.above
+        ? [
+            {
+              number: planned.value.plan.above.number,
+              headSha: planned.value.plan.above.expectedHeadSha,
+            },
+          ]
+        : []),
+    ];
     const preview: StackLandPreviewStep[] = [
       ...(prepare
         ? [
@@ -425,7 +450,9 @@ export class StackLands {
             number: first.number,
             step: "retarget",
             headSha: first.headSha,
+            fromBase: (this.deps.pulls.get(first.number) as PullRecord).baseRef,
             boundaries: found.merged.map((p) => p.headSha),
+            admitted,
           }
         : null;
     const landId = crypto.randomUUID().replaceAll("-", "");
@@ -487,6 +514,13 @@ export class StackLands {
       if (!row)
         return fail(404, "land_not_found", `No land under way holds pull request ${number}.`);
       const land = this.#state(row);
+      const action = land && nextStackLandAction(land);
+      if (action?.type === "merge_layer" && this.deps.rebaseRunning(action.number))
+        return fail(
+          409,
+          "merge_in_progress",
+          `The rebase merge of pull request ${action.number} is under way; abort once it ends.`,
+        );
       const patch: Partial<Row> = { detail_json: null, rebase_json: null, waiting_since: null };
       if (land === null) patch.state = "aborted";
       else {
@@ -531,7 +565,6 @@ export class StackLands {
         return fail(409, "land_not_paused", "The land is not paused: there is no head to accept.");
       return answer(row);
     }
-    if (input.dryRun) return answer(row);
     const land = this.#state(row) as StackLandState;
     const resumed = resumeStackLand(land, { acceptHeadSha: input.acceptHeadSha });
     if (!resumed.ok)
@@ -581,7 +614,7 @@ export class StackLands {
     trunk: string,
     merged: readonly StackPull[],
     layers: readonly { readonly number: number }[],
-    input: Pick<StackLandInput, "upToPull" | "stopOnLayer" | "dryRun">,
+    input: Pick<StackLandInput, "upToPull" | "stopOnLayer" | "dryRun" | "checks">,
   ) {
     const request: StackLandRequestLayer[] = merged.map((p) => ({
       number: p.number,
@@ -593,7 +626,7 @@ export class StackLands {
     }));
     for (const layer of layers) {
       const pull = this.deps.pulls.get(layer.number) as PullRecord;
-      const view = await this.deps.status(layer.number, { checks: true, jobs: false });
+      const view = await this.deps.status(layer.number, { checks: input.checks, jobs: false });
       request.push({ ...factsOf(pull, view), headSha: pull.headSha });
     }
     const planned = planStackLand({
@@ -711,15 +744,27 @@ export class StackLands {
         ownerHandle: identities.ownerHandle,
         mergerIdentity: identities.merger,
         pullAuthorIdentity: identities.authors[String(action.number)] ?? identities.merger,
+        guard: this.#atStep(row),
       },
       { ...this.#actor(row), via: "merge" },
     );
-    if (made.ok)
-      return this.#advance(job, row, land, {
-        ...issued,
-        type: "layer_merged",
-        mergeCommitSha: made.value.sha,
-      });
+    if (made.ok) {
+      const merged = this.deps.pulls.get(action.number);
+      if (
+        merged?.state === "merged" &&
+        merged.mergeCommitSha === made.value.sha &&
+        merged.headSha === action.expectedHeadSha &&
+        merged.baseRef === action.expectedBaseRef
+      )
+        return this.#advance(job, row, land, {
+          ...issued,
+          type: "layer_merged",
+          mergeCommitSha: made.value.sha,
+        });
+      return merged
+        ? this.#advance(job, row, land, observed(merged))
+        : this.#later(row, this.deps.policy().retryMs);
+    }
     if (["merge_in_progress", "busy", "repo_exporting"].includes(made.code))
       return this.#later(row, this.deps.policy().retryMs);
     const now = this.deps.pulls.get(action.number);
@@ -744,7 +789,10 @@ export class StackLands {
     action: Extract<StackLandAction, { type: "retarget_next" }>,
   ): Promise<SliceResult> {
     const issued = { revision: action.revision, number: action.number };
-    const done = await this.#retarget(row, action.number, action.baseRef);
+    const below = land.plan.layers[land.position];
+    const from = below && this.deps.pulls.get(below.number)?.headRef;
+    if (!from) return this.#later(row, this.deps.policy().retryMs);
+    const done = await this.#retarget(row, action.number, from, action.baseRef);
     if (done === "later") return this.#later(row, this.deps.policy().retryMs);
     if (done.ok) return this.#advance(job, row, land, { ...issued, type: "retargeted" });
     return this.#advance(
@@ -762,12 +810,20 @@ export class StackLands {
   async #retarget(
     row: Row,
     number: number,
-    base: string,
+    from: string,
+    to: string,
   ): Promise<"later" | { readonly ok: true } | { readonly ok: false; readonly code: string }> {
     const pull = this.deps.pulls.get(number);
     if (pull?.state !== "open") return { ok: false, code: "wrong_state" };
-    if (pull.baseRef === base) return { ok: true };
-    const changed = await this.deps.retarget(number, base, { ...this.#actor(row), via: "api" });
+    if (pull.baseRef === to) return { ok: true };
+    if (pull.baseRef !== from) return { ok: false, code: "base_changed" };
+    const changed = await this.deps.retarget(
+      number,
+      { from, to },
+      { ...this.#actor(row), via: "api" },
+      this.#atStep(row),
+    );
+    if (!changed.ok && changed.code === "land_changed") throw new NotOwned();
     if (!changed.ok && (changed.code === "busy" || changed.code === "frozen")) return "later";
     return changed;
   }
@@ -864,7 +920,7 @@ export class StackLands {
       );
     switch (prepare.step) {
       case "retarget": {
-        const done = await this.#retarget(row, prepare.number, row.trunk);
+        const done = await this.#retarget(row, prepare.number, prepare.fromBase, row.trunk);
         if (done === "later") return this.#later(row, this.deps.policy().retryMs);
         if (!done.ok)
           return failed({
@@ -910,10 +966,24 @@ export class StackLands {
         const started = await this.#plan(found.trunk, found.merged, found.layers, {
           ...options,
           dryRun: false,
+          checks: true,
         });
         if (!started.ok) return failed(detailOf(started));
         const { state } = started.value;
         if (state === null) return failed(BROKEN);
+        const now = [...state.plan.layers, ...(state.plan.above ? [state.plan.above] : [])];
+        if (
+          now.length !== prepare.admitted.length ||
+          now.some(
+            (l, i) =>
+              l.number !== prepare.admitted[i]?.number ||
+              (i > 0 && l.expectedHeadSha !== prepare.admitted[i]?.headSha),
+          )
+        )
+          return failed({
+            code: "stack_changed",
+            message: "The stack changed while it was prepared; land it again.",
+          });
         return this.#write(job, row, {
           state: state.status,
           land_json: JSON.stringify(state),
@@ -1048,6 +1118,11 @@ export class StackLands {
         );
       return { done: false, cursor: this.#cursor(current), runAfterMs: 0, progress: true };
     }
+    const trunkTip = pulls.branchTip(row.trunk);
+    if (!trunkTip || oidToHex(trunkTip) !== rebase.onto) {
+      await this.#write(job, row, { rebase_json: null }, () => this.#dropRebase(row));
+      return this.#later(row, 0);
+    }
     const actor = this.#actor(row);
     const writer = {
       principal: actor.principal,
@@ -1067,6 +1142,9 @@ export class StackLands {
           now.headRef !== pull.headRef
         )
           return "the pull request changed while it was rebased";
+        const trunk = pulls.branchTip(row.trunk);
+        if (!trunk || oidToHex(trunk) !== active.onto)
+          return "the trunk moved while the layer was rebased";
         return this.#row(row.land_id)?.version === row.version
           ? undefined
           : "the land changed while the layer was rebased";
@@ -1095,6 +1173,17 @@ export class StackLands {
       return settle({ kind: "moved", headSha: now ? oidToHex(now) : null });
     }
     return settle({ kind: "refused", failure: published });
+  }
+
+  #atStep(row: Row): () => boolean {
+    return () => {
+      const now = this.#row(row.land_id);
+      return (
+        now?.state === row.state &&
+        now.land_json === row.land_json &&
+        now.prepare_json === row.prepare_json
+      );
+    };
   }
 
   #transition(land: StackLandState, event: StackLandEvent, detail?: StackLandDetail): Partial<Row> {
@@ -1174,7 +1263,7 @@ export class StackLands {
 
   async #failedSlice(job: Job, entry: Row, error: unknown): Promise<SliceResult> {
     const row = this.#row(entry.land_id);
-    if (!row || row.version !== entry.version) return { done: true };
+    if (row?.state !== "running" && row?.state !== "preparing") return { done: true };
     this.#log.error("stack land step failed", { land: row.land_id, error });
     if (row.failures + 1 >= this.deps.policy().maxFailures)
       return this.#write(
@@ -1272,8 +1361,11 @@ export class StackLands {
       .one().n;
   }
 
-  #landable(number: number) {
+  #landable(number: number): ReturnType<typeof resolveLandableStack> {
     const { pulls } = this.deps;
+    const bound = this.deps.policy().maxPulls;
+    // The pull request and those linked to it: open ones above, below and sharing a head branch,
+    // the latest merged one of each head branch below. Never the trunk's other pull requests.
     const rows = this.deps.git.context.storage.sql
       .exec<{
         number: number;
@@ -1285,21 +1377,34 @@ export class StackLands {
         head_sha: string;
         head_ref_deleted: number;
       }>(
-        `WITH RECURSIVE below(ref, depth) AS (
-           SELECT base_ref, 0 FROM pull_requests WHERE state = 'open'
+        `WITH RECURSIVE linked(number) AS (
+           SELECT ?1
            UNION
-           SELECT p.base_ref, below.depth + 1 FROM pull_requests p JOIN below ON p.head_ref = below.ref
-           WHERE p.state <> 'open' AND below.depth < ?
+           SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
+             JOIN pull_requests p ON p.base_ref = c.head_ref AND p.state = 'open'
+           WHERE c.state = 'open' AND c.head_repo_id IS NULL
+           UNION
+           SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
+             JOIN pull_requests p ON p.head_ref = c.head_ref AND p.state = 'open'
+           WHERE c.state = 'open' AND c.head_repo_id IS NULL AND p.head_repo_id IS NULL
+           UNION
+           SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
+             JOIN pull_requests p ON p.head_ref = c.base_ref AND p.state = 'open'
+           WHERE p.head_repo_id IS NULL
+           UNION
+           SELECT (SELECT max(m.number) FROM pull_requests m
+                   WHERE m.head_ref = c.base_ref AND m.state = 'merged' AND m.head_repo_id IS NULL)
+           FROM linked JOIN pull_requests c ON c.number = linked.number
+           LIMIT ?2
          )
          SELECT number, state, draft, base_ref, head_ref, head_repo_id, head_sha, head_ref_deleted
-         FROM pull_requests
-         WHERE state = 'open' OR number = ? OR head_ref IN (SELECT ref FROM below)
-         ORDER BY number LIMIT ?`,
-        MAX_STACK_SIZE,
+         FROM pull_requests WHERE number IN (SELECT number FROM linked)
+         ORDER BY number`,
         number,
-        this.deps.policy().maxPulls,
+        bound + 2,
       )
       .toArray();
+    if (rows.length > bound) return { kind: "too_large", size: rows.length };
     const found: StackPull[] = rows.map((r) => ({
       number: r.number,
       state: r.state,

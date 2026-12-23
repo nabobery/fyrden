@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { STACK_LAND_POLICY } from "../src/do/repo/stack-lands.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import { scopedToken } from "./helpers/principals.js";
 import { inRepo } from "./helpers/repo-git.js";
 
 type Layer = { number: number; status: string; base_ref: string; head_sha: string };
@@ -351,5 +352,116 @@ describe("stacks", () => {
     const stranger = await user();
     expect((await land(one, {}, stranger)).status).toBe(404);
     expect(await land(999)).toMatchObject({ status: 404, body: { code: "pull_not_found" } });
+  });
+
+  it("refuses a land to a token without pull_requests:write, and resume with dry_run", async () => {
+    const [one] = await threeLayers();
+    const token = await scopedToken(owner.principalId, [
+      "metadata:read",
+      "contents:write",
+      "pull_requests:read",
+    ]);
+    expect(await land(one, {}, { ...owner, token })).toMatchObject({
+      status: 403,
+      body: { code: "missing_permission" },
+    });
+    expect(await land(one, { dry_run: true }, { ...owner, token })).toMatchObject({ status: 200 });
+    expect(await land(one, { resume: true, dry_run: true })).toMatchObject({
+      status: 422,
+      body: { code: "invalid_input" },
+    });
+  });
+
+  it("refuses a stack with a layer in a fork", async () => {
+    const [one, two] = await threeLayers();
+    await inRepo(stub(), (r: RepoDO) => {
+      r.git.context.storage.sql.exec(
+        "UPDATE pull_requests SET head_repo_id = 'rep_elsewhere' WHERE number = ?",
+        two,
+      );
+    });
+    expect(await land(one)).toMatchObject({ status: 422, body: { code: "fork_stack" } });
+  });
+});
+
+describe("stacks found among many pull requests", () => {
+  it("reads only the pull requests linked to the stack, and refuses one past the bound", async () => {
+    for (const name of ["x", "y", "z"]) {
+      await branch(name, base);
+      await commitOn(name, [{ path: `${name}.txt`, content: `${name}\n` }], `Add ${name}`);
+      await open(name, "main");
+    }
+    const [one, , three] = await threeLayers();
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackLandPolicy = { ...STACK_LAND_POLICY, maxPulls: 3 };
+    });
+    const got = await stack(three);
+    expect(got.body.layers.map((l) => l.number)).toEqual([one, one + 1, three]);
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackLandPolicy = { ...STACK_LAND_POLICY, maxPulls: 2 };
+    });
+    expect((await stack(three)).body.kind).toBe("too_large");
+    expect(await land(one)).toMatchObject({ status: 422, body: { code: "too_large" } });
+  });
+});
+
+describe("stack lands meeting other writes", () => {
+  const actor = () => ({ principal: owner.principalId, via: "api" as const });
+
+  it("aborted while a layer's merge is under way: the merge is refused, nothing lands", async () => {
+    const [one] = await threeLayers();
+    await undriven();
+    await land(one);
+    const before = (await commitAt("main")).sha;
+    await inRepo(stub(), (r: RepoDO) => {
+      r.mergeHooks = {
+        beforeFinish: async () => {
+          r.mergeHooks = {};
+          expect((await r.abortStackLand(one, actor())).ok).toBe(true);
+        },
+      };
+    });
+    expect(await drive(one)).toMatchObject({ state: "aborted" });
+    expect((await pull(one)).merged).toBe(false);
+    expect((await commitAt("main")).sha).toBe(before);
+  });
+
+  it("leaves a layer someone else retargeted meanwhile, and pauses", async () => {
+    const [one, two] = await threeLayers();
+    await branch("release", base);
+    await undriven();
+    await land(one, { up_to_pull: one });
+    await inRepo(stub(), (r: RepoDO) => {
+      r.changeHooks.beforeChange = async (method) => {
+        if (method !== "stackRetarget") return;
+        r.changeHooks = {};
+        r.git.context.storage.sql.exec(
+          "UPDATE pull_requests SET base_ref = 'release' WHERE number = ?",
+          two,
+        );
+      };
+    });
+    expect(await drive(one)).toMatchObject({
+      state: "paused",
+      pause: { reason: "retarget_refused", number: two, resume_at: "retarget_next" },
+    });
+    expect((await pull(one)).merged).toBe(true);
+    expect((await pull(two)).base.ref).toBe("release");
+  });
+
+  it("fails a prepared land whose stack gained a layer meanwhile, landing nothing more", async () => {
+    const [one, two, three] = await threeLayers();
+    await json(api("PUT", `${path}/pulls/${one}/merge`, owner.token, { merge_method: "squash" }));
+    await undriven();
+    const started = await land(two);
+    expect(started.body.land).toMatchObject({ state: "preparing" });
+    await branch("d", (await commitAt("c")).sha);
+    await commitOn("d", [{ path: "d.txt", content: "d\n" }], "Add d");
+    const four = await open("d", "c");
+    expect(await drive(two)).toMatchObject({
+      state: "failed",
+      detail: { code: "stack_changed" },
+    });
+    for (const n of [two, three, four]) expect((await pull(n)).merged).toBe(false);
   });
 });

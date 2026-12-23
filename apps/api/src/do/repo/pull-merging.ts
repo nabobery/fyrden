@@ -42,6 +42,8 @@ export interface MergePullInput {
   readonly expectedHead?: string;
   /** The base branch the pull request must target: the merge fails if it was retargeted. */
   readonly expectedBase?: string;
+  /** Checked with the commit, and with a rebase merge's start: the merge is refused once false. */
+  readonly guard?: () => boolean;
   readonly commitTitle?: string;
   readonly commitMessage?: string;
   /** The head branch's repository's owner's handle (a fork's, or this one's), for the default merge message. */
@@ -121,6 +123,8 @@ export class PullMerging {
       pull.state === "merged" &&
       pull.mergeCommitSha === saga.resultSha &&
       saga.resultSha !== null &&
+      (input.expectedHead === undefined || input.expectedHead === pull.headSha) &&
+      (input.expectedBase === undefined || input.expectedBase === pull.baseRef) &&
       atLeast(authority.roleNow(actor.principal, ceilings), "write")
     )
       return { ok: true, value: { sha: saga.resultSha } };
@@ -232,7 +236,9 @@ export class PullMerging {
         merge,
         confirm,
         fence: () =>
-          pulls.mergeFence(number, pull) && JSON.stringify(stamps()) === JSON.stringify(asRead)
+          (input.guard?.() ?? true) &&
+          pulls.mergeFence(number, pull) &&
+          JSON.stringify(stamps()) === JSON.stringify(asRead)
             ? undefined
             : PULL_CHANGED,
         inCommit: (sha) =>
@@ -281,6 +287,7 @@ export class PullMerging {
       saga.baseTip === oidToHex(at.baseTip);
     // The pull request and its base branch are still as this request saw them.
     const current = () =>
+      (input.guard?.() ?? true) &&
       pulls.mergeFence(number, at.pull) &&
       pulls.branchTip(at.pull.baseRef)?.every((b, i) => b === at.baseTip[i]) === true;
     let saga = rebases.view(number);

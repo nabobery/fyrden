@@ -44,6 +44,8 @@ export interface HeadRebase {
   readonly headRef: string;
   /** The head the branch moves from. */
   readonly head: string;
+  /** The tip the commits are replayed onto: a rebase is published only while its branch is there. */
+  readonly onto: string;
   /** The commits replayed, oldest first. */
   readonly commits: readonly string[];
   readonly next: number;
@@ -116,6 +118,7 @@ export async function planHeadRebase(
       number: input.number,
       headRef: input.headRef,
       head: oidToHex(input.head),
+      onto: oidToHex(input.onto),
       commits: commits.value.map(oidToHex),
       next: 0,
       tip: oidToHex(input.onto),
@@ -128,7 +131,6 @@ export async function planHeadRebase(
   };
 }
 
-/** Whether every commit of the rebase is replayed and kept. */
 export const replayed = (rebase: HeadRebase) => rebase.next >= rebase.commits.length;
 
 /**

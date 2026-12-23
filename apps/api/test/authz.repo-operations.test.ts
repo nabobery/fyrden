@@ -578,6 +578,9 @@ const needsContents = (op: OperationDef) => op.id === "pulls.code_owners.get";
 /** An operation answering with commit statuses beside what it declares (a pull request's required checks). */
 const needsStatuses = (op: OperationDef) => op.id === "pulls.required_checks.get";
 
+/** An operation that writes pull requests beside what it declares (a stack land's retargets). */
+const needsPullWrites = (op: OperationDef) => op.id === "stacks.land";
+
 describe("repository operations", () => {
   it("have an input here for each of them", () => {
     expect(repoOps.map((op) => op.id).sort()).toEqual(Object.keys(CASES).sort());
@@ -596,7 +599,9 @@ describe("repository operations", () => {
 
   it.each(
     repoOps
-      .filter((op) => !isHookOp(op) && !needsContents(op) && !needsStatuses(op))
+      .filter(
+        (op) => !isHookOp(op) && !needsContents(op) && !needsStatuses(op) && !needsPullWrites(op),
+      )
       .map((op) => [op.id, op] as const),
   )("%s needs no more than the permission it declares", async (_, op) => {
     const token = await scopedToken(owner.principalId, [op.permission]);
@@ -630,6 +635,21 @@ describe("operations answering with commit statuses", () => {
         code: "missing_permission",
       });
       const both = await scopedToken(owner.principalId, [op.permission, "statuses:read"]);
+      expect(await outcome(await call(op, both))).toEqual(CASES[op.id]?.expected);
+    },
+  );
+});
+
+describe("operations writing pull requests", () => {
+  it.each(repoOps.filter(needsPullWrites).map((op) => [op.id, op] as const))(
+    "%s needs pull_requests:write beside the permission it declares",
+    async (_, op) => {
+      const declared = await scopedToken(owner.principalId, [op.permission]);
+      expect(await outcome(await call(op, declared))).toEqual({
+        status: 403,
+        code: "missing_permission",
+      });
+      const both = await scopedToken(owner.principalId, [op.permission, "pull_requests:write"]);
       expect(await outcome(await call(op, both))).toEqual(CASES[op.id]?.expected);
     },
   );
