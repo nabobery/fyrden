@@ -241,6 +241,33 @@ describe("discoverStacks", () => {
     ]);
   });
 
+  it("rejects a layer on a missing head branch shared by two open pull requests", () => {
+    const shared = [pull(1, "main", "a"), pull(2, "dev", "a"), pull(3, "a", "b")];
+    expect(discoverWith(shared, ["main", "dev", "b"]).rejected).toStrictEqual([
+      {
+        pulls: [1, 2, 3],
+        diagnostics: [
+          { kind: "duplicate_head", headRef: "a", pulls: [1, 2] },
+          { kind: "broken_link", pull: 3, parent: 1, reason: "parent_head_deleted" },
+        ],
+      },
+    ]);
+    const second = [
+      pull(1, "main", "a"),
+      pull(2, "dev", "a", { headRefDeleted: true }),
+      pull(3, "a", "b"),
+    ];
+    expect(discoverWith(second, ["main", "dev", "a", "b"]).rejected).toStrictEqual([
+      {
+        pulls: [1, 2, 3],
+        diagnostics: [
+          { kind: "duplicate_head", headRef: "a", pulls: [1, 2] },
+          { kind: "broken_link", pull: 3, parent: 2, reason: "parent_head_deleted" },
+        ],
+      },
+    ]);
+  });
+
   it("names duplicate heads a fork pull request targets", () => {
     const found = discoverStacks([
       pull(1, "main", "a"),

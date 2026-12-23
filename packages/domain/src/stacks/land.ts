@@ -304,6 +304,12 @@ function pauseTarget(state: StackLandState, step: StackLandStep): number | undef
     : nextLayer(state.plan, state.position)?.number;
 }
 
+function stepsRaising(pause: StackLandPause): readonly StackLandStep[] {
+  if (pause.reason === "stop_on_layer") return ["verify_head"];
+  if (pause.reason === "merge_refused") return ["merge_layer"];
+  return pause.resumeAt === "verify_head" ? ["verify_head", "merge_layer"] : [pause.resumeAt];
+}
+
 function inconsistency(state: StackLandState): string | null {
   const { plan } = state;
   if (state.position >= plan.layers.length) return "position past the plan";
@@ -327,6 +333,10 @@ function inconsistency(state: StackLandState): string | null {
   const stopAt = plan.layers.findIndex((l) => l.number === plan.stopOnLayer);
   if (state.status === "completed") {
     if (state.merged.length !== plan.layers.length) return "completed with layers unmerged";
+    if (state.position !== plan.layers.length - 1) return "completed before the last layer";
+    const finalSteps: readonly StackLandStep[] =
+      plan.above === null ? ["verify_head", "merge_layer"] : ["rebase_next"];
+    if (!finalSteps.includes(state.step)) return "completed before its last step";
     return stopAt !== -1 && !state.stopPassed ? "completed without stopping" : null;
   }
   if (state.status === "aborted") return null;
@@ -341,6 +351,7 @@ function inconsistency(state: StackLandState): string | null {
   )
     return "stop_on_layer skipped";
   if (pause === null) return null;
+  if (!stepsRaising(pause).includes(state.step)) return "pause raised at another step";
   if (!stepFits(state, pause.resumeAt)) return "pause resumes where it cannot";
   if (pause.number !== pauseTarget(state, pause.resumeAt)) return "pause names another layer";
   if (pause.reason === "stop_on_layer" && pause.number !== plan.stopOnLayer)

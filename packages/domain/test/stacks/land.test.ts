@@ -668,6 +668,48 @@ describe("advanceStackLand", () => {
     ).toBe(false);
   });
 
+  it("reads back a completed run only where the reducer completes one", () => {
+    const below = started([1, 2], { upToPull: 1 });
+    const verified = step(below.state, succeed(below.action));
+    const merged = step(verified.state, succeed(verified.action));
+    expect(merged.state.step).toBe("retarget_next");
+    expect(StackLandStateSchema.safeParse({ ...merged.state, status: "completed" }).success).toBe(
+      false,
+    );
+    const done = runToEnd(merged.state, merged.action).state;
+    expect(done.status).toBe("completed");
+    expect(StackLandStateSchema.safeParse(done).success).toBe(true);
+    expect(StackLandStateSchema.safeParse({ ...done, step: "retarget_next" }).success).toBe(false);
+  });
+
+  it("reads back a pause only at the step that raises it", () => {
+    const { state, action } = started([1, 2]);
+    let current = { state, action };
+    while (current.state.step !== "rebase_next")
+      current = step(current.state, succeed(current.action));
+    const pause = { reason: "checks_failed", number: 2, resumeAt: "await_checks", headSha: sha(2) };
+    expect(
+      StackLandStateSchema.safeParse({ ...current.state, status: "paused", pause }).success,
+    ).toBe(false);
+    expect(
+      StackLandStateSchema.safeParse({
+        ...current.state,
+        step: "await_checks",
+        status: "paused",
+        pause,
+      }).success,
+    ).toBe(true);
+    const verifying = started([1, 2]).state;
+    expect(
+      StackLandStateSchema.safeParse({
+        ...verifying,
+        revision: 1,
+        status: "paused",
+        pause: { reason: "merge_refused", number: 1, resumeAt: "verify_head", refusal: "no" },
+      }).success,
+    ).toBe(false);
+  });
+
   it("round-trips every state through JSON and the schema", () => {
     const { state, action } = started([1, 2, 3], { stopOnLayer: 2 });
     const seen: StackLandState[] = [state];

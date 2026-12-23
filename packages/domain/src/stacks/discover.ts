@@ -213,6 +213,13 @@ export function discoverStacks(
   for (const p of sorted)
     if (p.state !== "open" && p.headRepoId === null) latestClosedByHead.set(p.headRef, p);
 
+  const missingHeads = new Map<string, StackPull[]>();
+  for (const p of local)
+    if (p.headRefDeleted || !live.has(p.headRef)) {
+      const found = missingHeads.get(p.headRef) ?? [];
+      if (found.length < 2) missingHeads.set(p.headRef, [...found, p]);
+    }
+
   const sets = new DisjointSets();
   const localChildren = new Map<string, number[]>();
   const linkedRefs = new Set<string>();
@@ -237,15 +244,12 @@ export function discoverStacks(
     linkedRefs.add(p.baseRef);
     if (p.headRepoId === null) append(localChildren, p.baseRef, p.number);
     else diagnostics.push({ kind: "fork_layer", pull: p.number, parent: parent.number });
-    if (
-      parents?.length === 1 &&
-      parent.number !== p.number &&
-      (parent.headRefDeleted || !live.has(parent.headRef))
-    )
+    const missing = missingHeads.get(p.baseRef)?.find((q) => q.number !== p.number);
+    if (missing !== undefined)
       diagnostics.push({
         kind: "broken_link",
         pull: p.number,
-        parent: parent.number,
+        parent: missing.number,
         reason: "parent_head_deleted",
       });
   }
