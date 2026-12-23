@@ -322,7 +322,7 @@ const RECLAIM_WAIT_MS = 30_000;
 /**
  * Why a detach stopped before its swap, waiting for `resumeDetach`:
  * - `unreadable_cursor`: this version cannot read the job's cursor (none,
- *   or one another version wrote).
+ *   one another version wrote, or one whose run id is not a ULID).
  * - `missing_object`: the closure names an object no pack it reads holds.
  * - `too_large`: a round would rewrite more than garbage collection may
  *   (objects, source packs, their bytes, or a slice's R2 calls).

@@ -829,8 +829,14 @@ it from that cursor once the cause is mended (see
   without resetting the count; slices lost with their lease (the object
   reset mid-slice) 10 times in a row block it too;
 - when its write freeze lapsed 3 times (below);
-- on a cursor this version cannot read (one another version saved, or none).
-  Such a detach is never marked done.
+- on a cursor this version cannot read (one another version saved, one
+  whose run id is not a ULID, or none). Such a detach is never marked done.
+  Started again from the start, it keeps the run id its intent recorded,
+  and after its swap it only sends the notification.
+
+A block that fails on the job's last attempt (its freeze release, say) is
+tried again after 10 seconds, its failed attempts kept, so the job does not
+end with the write freeze held.
 
 The write freeze, which holds pushes from its third round when pushes keep
 moving the refs, lasts at most until a deadline fixed when it begins. Each
@@ -852,6 +858,7 @@ doubles per failure.
 | Back-off after a lapsed freeze | 1 minute |
 | Lapsed freezes before `too_busy` | 3 |
 | Notification retry after the swap | 10 seconds, doubling, at most 15 minutes |
+| A block that failed on the last attempt | Tried again after 10 seconds, without a limit |
 | A restored repository's detach | Waits for its packs to be claimed again (checked every 30 seconds), then begins its round again with its outputs dropped |
 
 What these values cost on a real repository is not measured: no bench has
