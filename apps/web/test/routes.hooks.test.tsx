@@ -73,6 +73,19 @@ const LOST_ANSWERS: readonly (readonly [string, (status: number) => Response])[]
   ],
 ];
 
+const MAINTENANCE = {
+  code: "read_model_maintenance",
+  detail: "Writes are paused for maintenance. Try again later.",
+};
+
+/** Refusals after which the write may still have been made. */
+const REFUSALS_OF_UNKNOWN_OUTCOME: readonly (readonly [string, () => Response])[] = [
+  ["a 502 that is not JSON", () => new Response("upstream gone", { status: 502 })],
+  ["a 500 problem", () => json({ code: "internal", detail: "Something broke." }, 500)],
+  ["a cut 409", () => new Response('{"code":"secret_already_disc', { status: 409 })],
+  ["an empty 409", () => new Response(null, { status: 409 })],
+];
+
 describe("the webhooks list", () => {
   it("takes the contract's events", () => {
     expect([...HOOK_EVENTS]).toEqual(createHook.input.shape.events.unwrap().element.options);
@@ -207,13 +220,46 @@ describe("adding a webhook", () => {
     expect(html).toContain(`name="op_key" value="${key}"`);
   });
 
-  it("keeps the key after a 5xx, which may come after the hook was made", async () => {
-    const key = "5b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+  it.each(REFUSALS_OF_UNKNOWN_OUTCOME)(
+    "keeps the key and says the outcome is unknown after %s",
+    async (_, reply) => {
+      const key = "5b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+      const { result } = await add(
+        { url: "https://example.com/hook", events: "push", op_key: key },
+        reply,
+      );
+      expect(result).toMatchObject({
+        error: { field: "form", message: expect.stringContaining("may or may not") },
+        opKey: key,
+      });
+    },
+  );
+
+  it("says a write paused for maintenance was not made", async () => {
+    const key = "8b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
     const { result } = await add(
       { url: "https://example.com/hook", events: "push", op_key: key },
-      () => new Response("upstream gone", { status: 502 }),
+      () => json(MAINTENANCE, 503),
     );
-    expect(result).toMatchObject({ opKey: key });
+    expect(result).toMatchObject({ error: { message: MAINTENANCE.detail } });
+  });
+
+  it("keeps the key it was sent when the form is refused before calling the API", async () => {
+    const key = "9b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+    const { result, calls } = await add({ url: " ", events: "push", op_key: key }, () =>
+      json({}, 500),
+    );
+    expect(calls).toHaveLength(0);
+    expect(result).toMatchObject({ error: { field: "url" }, opKey: key });
+    const html = renderPage(
+      Hooks,
+      LIST,
+      { repo, hooks: [], refusal: undefined, opKey: "fresh" },
+      result,
+    );
+    expect(html).toContain(`name="op_key" value="${key}"`);
+    const forged = await add({ url: "", events: "push", op_key: "x" }, () => json({}, 500));
+    expect(forged.result).not.toHaveProperty("opKey");
   });
 
   it.each(LOST_ANSWERS)(
@@ -492,6 +538,69 @@ describe("one webhook", () => {
       expect(html).not.toContain("whsec_");
     },
   );
+
+  it.each(REFUSALS_OF_UNKNOWN_OUTCOME)(
+    "keeps a rotation's key and says the outcome is unknown after %s",
+    async (_, reply) => {
+      const key = "ab6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+      const { result } = await act(
+        { intent: "rotate", op_key: key },
+        { "POST /api/repos/ada/demo/hooks/7/secret": reply },
+      );
+      expect(result).toMatchObject({
+        error: expect.stringContaining("may or may not"),
+        opKey: key,
+      });
+    },
+  );
+
+  it("says a rotation paused for maintenance was not made", async () => {
+    const { result } = await act(
+      { intent: "rotate", op_key: "bb6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f" },
+      { "POST /api/repos/ada/demo/hooks/7/secret": () => json(MAINTENANCE, 503) },
+    );
+    expect(result).toMatchObject({ error: MAINTENANCE.detail, at: "secret" });
+  });
+
+  it("keeps an unresolved rotation's key through every other form on the page", async () => {
+    const key = "cb6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+    const id = delivery("failed").id;
+    const others: [Record<string, string>, Record<string, () => Response>][] = [
+      [{ intent: "ping" }, { "POST /api/repos/ada/demo/hooks/7/pings": () => json({ id: 7 }) }],
+      [{ intent: "ping" }, {}],
+      [{ intent: "save", ...Object.fromEntries(SHOWN), url: "https://example.com/hook" }, {}],
+      [{ intent: "save", url: "" }, {}],
+      [
+        { intent: "drop" },
+        { "DELETE /api/repos/ada/demo/hooks/7/secret/previous": () => json({}) },
+      ],
+      [{ intent: "redeliver", delivery_id: "nope" }, {}],
+      [
+        { intent: "redeliver", delivery_id: id },
+        {
+          [`POST /api/repos/ada/demo/hooks/7/deliveries/${id}/attempts`]: () =>
+            json(delivery("pending"), 202),
+        },
+      ],
+      [{ intent: "delete" }, { "DELETE /api/repos/ada/demo/hooks/7": () => json({}, 500) }],
+      [{ intent: "" }, {}],
+    ];
+    for (const [fields, replies] of others) {
+      const { result } = await act({ ...fields, op_key: key }, replies);
+      expect(result, JSON.stringify(fields)).toMatchObject({ opKey: key });
+      const html = renderPage(HookPage, PAGE, loaded({ hook: hook({ secrets: 2 }) }), result);
+      expect(count(html, `name="op_key" value="${key}"`), JSON.stringify(fields)).toBe(
+        count(html, "<form"),
+      );
+    }
+    const resolved = await act(
+      { intent: "rotate", op_key: key },
+      { "POST /api/repos/ada/demo/hooks/7/secret": () => json({ id: 7, secret: SECRET }) },
+    );
+    expect(resolved.result).not.toHaveProperty("opKey");
+    const html = renderPage(HookPage, PAGE, loaded(), resolved.result);
+    expect(html).not.toContain(key);
+  });
 
   it("draws the edit form with what it shows, to compare against", () => {
     const html = renderPage(HookPage, PAGE, loaded({ hook: hook({ active: false }) }));

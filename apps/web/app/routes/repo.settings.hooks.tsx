@@ -21,7 +21,7 @@ import {
   hooksPath,
   lastResponseText,
 } from "../lib/hooks.js";
-import { keyedCall } from "../lib/keyed-call.server.js";
+import { formKey, keyedCall } from "../lib/keyed-call.server.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.settings.hooks";
 import "./repo.settings.css";
@@ -67,8 +67,13 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
   const active = form.get("active") === "on";
   const events = chosenEvents(form);
   const draft = { url, events: form.getAll("events").map(String), active };
-  if (!url) return { error: { field: "url", message: "Enter the URL to deliver to." }, draft };
-  if (!events) return { error: { field: "events", message: "Choose at least one event." }, draft };
+  // Unsent, the form keeps its key: it may be one a lost creation was sent with.
+  const given = formKey(form);
+  const kept = given ? { opKey: given } : {};
+  if (!url)
+    return { error: { field: "url", message: "Enter the URL to deliver to." }, draft, ...kept };
+  if (!events)
+    return { error: { field: "events", message: "Choose at least one event." }, draft, ...kept };
   const made = await keyedCall(
     context,
     request,

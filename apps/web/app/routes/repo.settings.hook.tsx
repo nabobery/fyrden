@@ -29,7 +29,7 @@ import {
   lastResponseText,
   shownOf,
 } from "../lib/hooks.js";
-import { keyedCall } from "../lib/keyed-call.server.js";
+import { formKey, keyedCall } from "../lib/keyed-call.server.js";
 import { pageLinks, pageQuery, positiveId } from "../lib/pages.js";
 import { relativeWhen } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
@@ -92,14 +92,15 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 }
 
 type Draft = { url: string; events: string[]; active: boolean };
-type Outcome =
+type Answer =
   | { readonly done: string; readonly secret?: string }
-  | {
-      readonly error: string;
-      readonly at: "secret" | "deliveries" | "danger";
-      readonly opKey?: string;
-    }
+  | { readonly error: string; readonly at: "secret" | "deliveries" | "danger" }
   | { readonly saveError: HookFormError; readonly draft: Draft; readonly shown: HookBaseline };
+/**
+ * `opKey`: the key every form on the page sends next, so a rotation whose answer was lost
+ * is sent again with its key whatever was submitted in between. Without it, the loader's.
+ */
+type Outcome = Answer & { readonly opKey?: string };
 
 const ROTATION_UNKNOWN =
   "The secret may or may not have been rotated: its answer was lost. Rotate again: if the first rotation was made, Fyrden says so instead of rotating twice.";
@@ -117,6 +118,53 @@ export async function action({
   const form = await readForm(request);
   const intent = String(form.get("intent") ?? "");
   const path = `${hooksPath(params.owner, params.repo)}/${id}`;
+  if (intent === "rotate") return rotate(context, request, form, path);
+  const answer = await perform(context, request, form, intent, path, params);
+  const given = formKey(form);
+  return answer instanceof Response || !given ? answer : { ...answer, opKey: given };
+}
+
+/** Rotates the secret; its key is kept until an answer to the rotation is read. */
+async function rotate(
+  context: Route.ActionArgs["context"],
+  request: Request,
+  form: FormData,
+  path: string,
+): Promise<Outcome> {
+  const rotated = await keyedCall(
+    context,
+    request,
+    form,
+    "POST",
+    `${path}/secret`,
+    undefined,
+    (status, answer) => {
+      const secret = (answer as { secret?: unknown } | null)?.secret;
+      return status === 200 && typeof secret === "string" ? secret : undefined;
+    },
+  );
+  if (!rotated.ok)
+    return {
+      error: rotated.outcomeUnknown
+        ? ROTATION_UNKNOWN
+        : detailOf(rotated.problem, "The secret was not rotated."),
+      at: "secret",
+      ...(rotated.retryWithKey && { opKey: rotated.key }),
+    };
+  return {
+    done: "Rotated the signing secret: deliveries are signed with the new and the previous secret for a week, or until you drop the previous one.",
+    secret: rotated.value,
+  };
+}
+
+async function perform(
+  context: Route.ActionArgs["context"],
+  request: Request,
+  form: FormData,
+  intent: string,
+  path: string,
+  params: Route.ActionArgs["params"],
+): Promise<Answer | Response> {
   switch (intent) {
     case "save": {
       const url = String(form.get("url") ?? "").trim();
@@ -151,32 +199,6 @@ export async function action({
       if (pinged.status !== 200)
         return { error: detailOf(pinged.body, "The ping was not sent."), at: "deliveries" };
       return { done: "Sent a ping: its delivery is listed below once it is made." };
-    }
-    case "rotate": {
-      const rotated = await keyedCall(
-        context,
-        request,
-        form,
-        "POST",
-        `${path}/secret`,
-        undefined,
-        (status, answer) => {
-          const secret = (answer as { secret?: unknown } | null)?.secret;
-          return status === 200 && typeof secret === "string" ? secret : undefined;
-        },
-      );
-      if (!rotated.ok)
-        return {
-          error: rotated.outcomeUnknown
-            ? ROTATION_UNKNOWN
-            : detailOf(rotated.problem, "The secret was not rotated."),
-          at: "secret",
-          ...(rotated.retryWithKey && { opKey: rotated.key }),
-        };
-      return {
-        done: "Rotated the signing secret: deliveries are signed with the new and the previous secret for a week, or until you drop the previous one.",
-        secret: rotated.value,
-      };
     }
     case "drop": {
       const dropped = await apiCall(context, request, "DELETE", `${path}/secret/previous`);
@@ -216,7 +238,17 @@ export async function action({
 
 const isoMs = (iso: string) => Date.parse(iso);
 
-function DeliveryRow({ d, now, redeliver }: { d: Delivery; now: number; redeliver: boolean }) {
+function DeliveryRow({
+  d,
+  now,
+  redeliver,
+  opKey,
+}: {
+  d: Delivery;
+  now: number;
+  redeliver: boolean;
+  opKey: string;
+}) {
   const at = isoMs(d.delivered_at);
   return (
     <RuledRow
@@ -225,6 +257,7 @@ function DeliveryRow({ d, now, redeliver }: { d: Delivery; now: number; redelive
           <StatusBadge tone={DELIVERY_TONE[d.state]}>{d.state}</StatusBadge>
           {redeliver && (d.state === "done" || d.state === "failed") && (
             <Form method="post" className="settings-row-actions">
+              <input type="hidden" name="op_key" value={opKey} />
               <input type="hidden" name="delivery_id" value={d.id} />
               <button type="submit" name="intent" value="redeliver">
                 Redeliver<span className="visually-hidden">{` ${d.id}`}</span>
@@ -256,7 +289,9 @@ function DeliveryRow({ d, now, redeliver }: { d: Delivery; now: number; redelive
 
 export default function HookPage({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
-  const { repo, refusal, hook, deliveries, pages, now, opKey } = loaderData;
+  const { repo, refusal, hook, deliveries, pages, now } = loaderData;
+  const opKey = result?.opKey ?? loaderData.opKey;
+  const keyField = <input type="hidden" name="op_key" value={opKey} />;
   const failed = result && "error" in result ? result : null;
   const refusedSave = result && "saveError" in result ? result : null;
   const done = result && "done" in result ? result : null;
@@ -298,6 +333,7 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
           </Message>
         )}
         <Form method="post" key={JSON.stringify(baseline)}>
+          {keyField}
           <HookFields
             url={refusedSave?.draft.url ?? hook.config.url}
             events={refusedSave?.draft.events ?? hook.events}
@@ -320,7 +356,7 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
         </p>
         {errorAt("secret")}
         <Form method="post" className="settings-form-actions">
-          <input type="hidden" name="op_key" value={failed?.opKey ?? opKey} />
+          {keyField}
           <button type="submit" name="intent" value="rotate">
             Rotate secret
           </button>
@@ -336,6 +372,7 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
         title="Recent deliveries"
         actions={
           <Form method="post">
+            {keyField}
             <button type="submit" name="intent" value="ping">
               Send ping
             </button>
@@ -349,7 +386,7 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
         ) : (
           <RuledList label="Deliveries">
             {deliveries.map((d) => (
-              <DeliveryRow key={d.id} d={d} now={now} redeliver={hook.active} />
+              <DeliveryRow key={d.id} d={d} now={now} redeliver={hook.active} opKey={opKey} />
             ))}
           </RuledList>
         )}
@@ -359,6 +396,7 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
         <p className="muted">Its waiting deliveries are cancelled.</p>
         {errorAt("danger")}
         <Form method="post">
+          {keyField}
           <p className="settings-form-actions">
             <button className="danger" type="submit" name="intent" value="delete">
               Delete webhook
