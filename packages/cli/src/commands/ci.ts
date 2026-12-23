@@ -297,8 +297,10 @@ export const ciGroup: Group = {
                 : "_No rows yet._",
               dropped
                 ? `Stopped at --max-rows ${maxRows}: continue with --from ${nextFrom}.`
-                : stopped && nextCursor
-                  ? `Stopped at ${stopped}: continue with --cursor ${nextCursor}.`
+                : nextCursor
+                  ? stopped
+                    ? `Stopped at ${stopped}: continue with --cursor ${nextCursor}.`
+                    : `More rows may follow: continue with --cursor ${nextCursor}.`
                   : undefined,
             ),
         };

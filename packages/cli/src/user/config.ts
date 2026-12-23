@@ -97,13 +97,13 @@ export async function writeConfig(path: string, config: CliConfig): Promise<void
   const temporary = join(dir, `.config.${randomUUID()}.tmp`);
   const file = await open(temporary, "wx", 0o600);
   try {
-    await file.chmod(0o600);
-    await file.writeFile(`${JSON.stringify(config, null, 2)}\n`, "utf8");
-    await file.sync();
-  } finally {
-    await file.close();
-  }
-  try {
+    try {
+      await file.chmod(0o600);
+      await file.writeFile(`${JSON.stringify(config, null, 2)}\n`, "utf8");
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await rename(temporary, path);
   } catch (error) {
     await rm(temporary, { force: true });

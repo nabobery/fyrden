@@ -171,7 +171,7 @@ export const prGroup: Group = {
     },
     create: {
       summary: "open a pull request (pulls.create); the base is the default branch unless given",
-      synopsis: `--title TITLE --head BRANCH [--base BRANCH] [--head-repo OWNER/NAME] [--draft] ${BODY_SYNOPSIS}`,
+      synopsis: `--title TITLE --head BRANCH [--base BRANCH] [--head-repo NAME] [--draft] ${BODY_SYNOPSIS}`,
       flags: {
         "--title": "string",
         "--head": "string",
@@ -185,8 +185,13 @@ export const prGroup: Group = {
         const title = stringFlag(ctx.args, "--title");
         const head = stringFlag(ctx.args, "--head");
         if (!title || !head) throw new CliError("usage", "--title and --head are required");
-        const body = await ctx.body();
         const headRepo = stringFlag(ctx.args, "--head-repo");
+        if (headRepo?.includes("/"))
+          throw new CliError(
+            "usage",
+            "--head-repo takes the repository's name only; the owner comes from --head owner:branch",
+          );
+        const body = await ctx.body();
         const base =
           stringFlag(ctx.args, "--base") ?? (await client.call("repos.get", ref)).default_branch;
         const pull = await client.call("pulls.create", {

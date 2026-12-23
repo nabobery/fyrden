@@ -1,9 +1,10 @@
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bareOrigin, secureUrl } from "../src/api.ts";
 import { parseArgs } from "../src/user/args.ts";
 import {
+  type CliConfig,
   configPath,
   EMPTY_CONFIG,
   readConfig,
@@ -43,6 +44,24 @@ describe("the user config file", () => {
       expect(await mode(path)).toBe(0o600);
       expect(await mode(join(home, "fyrden"))).toBe(0o700);
       expect(await readConfig(path)).toEqual(config);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("removes its temporary file when the write fails, leaving the config as it was", async () => {
+    const home = await tempConfigHome();
+    try {
+      const path = configPath({ XDG_CONFIG_HOME: home });
+      const before = withLogin(EMPTY_CONFIG, "https://forge.example", {
+        token: TOKEN,
+        principal: "alice",
+      });
+      await writeConfig(path, before);
+      const unwritable = { ...before, current: 1n } as unknown as CliConfig;
+      await expect(writeConfig(path, unwritable)).rejects.toThrow(/BigInt/);
+      expect(await readdir(join(home, "fyrden"))).toEqual(["config.json"]);
+      expect(await readConfig(path)).toEqual(before);
     } finally {
       await rm(home, { recursive: true, force: true });
     }

@@ -410,6 +410,38 @@ describe("fyrden pr", () => {
     expect(run.stdout).toBe("Opened #7: Add a feature (feature into main).\n");
   });
 
+  it("sends --head-repo as a name and refuses an owner/name before sending anything", async () => {
+    const run = await cli(
+      [
+        "pr",
+        "create",
+        "--title",
+        "T",
+        "--head",
+        "bob:topic",
+        "--base",
+        "main",
+        "--head-repo",
+        "fork",
+      ],
+      { routes: { [`POST ${REPO_PATH}/pulls`]: PULL } },
+    );
+    expect(run.sent[0]?.body).toMatchObject({ head: "bob:topic", head_repo: "fork" });
+    const refused = await cli([
+      "pr",
+      "create",
+      "--title",
+      "T",
+      "--head",
+      "bob:topic",
+      "--head-repo",
+      "bob/fork",
+    ]);
+    expect(refused.code).toBe(2);
+    expect(refused.stderr).toMatch(/--head-repo takes the repository's name only/);
+    expect(refused.sent).toEqual([]);
+  });
+
   it("edits a pull request at the version it expects", async () => {
     const run = await cli(
       ["pr", "edit", "7", "--ready", "--title", "New", "--expected-version", "3"],
@@ -795,6 +827,31 @@ describe("error format, redaction and log paging", () => {
     });
     expect(run.stdout).toContain('{"token":"<redacted>"}');
     expect(run.stdout).not.toContain(String.raw`tok\\en`);
+  });
+
+  it("prints the cursor to follow a log that is still open", async () => {
+    const run = await cli(["ci", "logs", "run_abc", "1", "--tail", "1"], {
+      routes: {
+        [`GET ${rowsPath}`]: {
+          rows: [{ i: 9, t: 1, c: "last" }],
+          state: "streaming",
+          end: 10,
+          next_cursor: "follow",
+        },
+      },
+    });
+    expect(run.stdout).toContain("More rows may follow: continue with --cursor follow.");
+    const closed = await cli(["ci", "logs", "run_abc", "1"], {
+      routes: {
+        [`GET ${rowsPath}`]: {
+          rows: [{ i: 0, t: 1, c: "only" }],
+          state: "complete",
+          end: 1,
+          next_cursor: null,
+        },
+      },
+    });
+    expect(closed.stdout).not.toContain("--cursor");
   });
 
   it("reads a tail once, keeping its cursor to follow the log", async () => {
