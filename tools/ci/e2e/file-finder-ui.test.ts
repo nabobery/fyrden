@@ -291,10 +291,12 @@ describe("Go to file", () => {
 describe("the t shortcut", () => {
   it("opens the finder, except while typing, with a modifier or in a dialog", async () => {
     await visit(page, home());
+    await page.locator(".code-menu summary").click();
     await page.locator("#clone-url").focus();
     await page.keyboard.press("t");
     await see(dialog()).toBeHidden();
     await page.locator("#clone-url").blur();
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Shift+T");
     await page.keyboard.press("Control+t").catch(() => {});
     await see(dialog()).toBeHidden();

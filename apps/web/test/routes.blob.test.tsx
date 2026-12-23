@@ -11,10 +11,14 @@ import { renderPage } from "./helpers/render.js";
 const SHA = "b".repeat(40);
 const COMMIT = "c".repeat(40);
 
-/** Runs the loader on `url` as React Router would, with the API answering `contents`. */
+/** Runs the loader on `url` as React Router would, with the API answering `contents` (and the repository, on `main`). */
 async function open(url: string, contents: unknown) {
-  const { context, calls } = fakeApi(() => json(contents));
   const [, owner, repo] = new URL(url, ORIGIN).pathname.split("/");
+  const { context, calls } = fakeApi((r) =>
+    new URL(r.url).pathname === `/api/repos/${owner}/${repo}`
+      ? json({ owner, name: repo, visibility: "public", default_branch: "main" })
+      : json(contents),
+  );
   const outcome = await Promise.resolve(
     blob({
       request: new Request(new URL(url, ORIGIN)),

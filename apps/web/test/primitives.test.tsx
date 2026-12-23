@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { CodePath, LINKED_FOLDERS } from "../app/components/code-path.js";
 import { FilterTabs } from "../app/components/filter-tabs.js";
 import { Identity, initialsOf, Principal } from "../app/components/identity.js";
-import { Listing } from "../app/components/listing.js";
+import { foldersFirst, Listing } from "../app/components/listing.js";
 import { MergeOutcome } from "../app/components/merge-box.js";
 import { Message } from "../app/components/message.js";
 import { PullHeader, PullStatusBadge } from "../app/components/pull-header.js";
@@ -293,22 +293,35 @@ describe("Listing", () => {
     .slice(1)
     .map((row) => `<li${row}`);
 
-  it("is a labelled list, one row a file, each row naming its kind", () => {
+  it("is a labelled list, one row a file, folders first, each row naming its kind", () => {
     expect(html).toMatch(/<ul role="list" class="ruled-list" aria-label="Files">/);
     expect(rows.map(textOutsideHiddenWithLabels)).toEqual([
       "Folder guides/",
+      "Submodule vendor",
       "File README.md",
       "File run.sh executable",
       "Symbolic link latest",
-      "Submodule vendor",
     ]);
+  });
+
+  it("keeps each group in the order the API gave it", () => {
+    const names = (entries: Entry[]) => foldersFirst(entries).map((e) => e.name);
+    expect(
+      names([
+        entry("file", "b.txt"),
+        entry("dir", "z", "040000"),
+        entry("file", "a.txt"),
+        entry("dir", "m", "040000"),
+      ]),
+    ).toEqual(["z", "m", "b.txt", "a.txt"]);
+    expect(names([])).toEqual([]);
   });
 
   it("keeps each link's name and target", () => {
     expect(rows[0]).toContain('href="/ada/demo/tree/main/docs/guides"');
-    expect(rows[1]).toContain('href="/ada/demo/blob/main/docs/README.md"');
-    expect(rows[3]).toContain('href="/ada/demo/blob/main/docs/latest"');
-    expect(rows[4]).not.toContain("href");
+    expect(rows[1]).not.toContain("href");
+    expect(rows[2]).toContain('href="/ada/demo/blob/main/docs/README.md"');
+    expect(rows[4]).toContain('href="/ada/demo/blob/main/docs/latest"');
     expect(html).not.toContain("<table");
   });
 });
@@ -351,12 +364,13 @@ describe("readRepoHeading", () => {
       "demo",
     );
 
-  it("takes the repository's own names and visibility", async () => {
-    expect(await read(() => json({ owner: "Ada", name: "Demo", visibility: "internal" }))).toEqual({
-      owner: "Ada",
-      name: "Demo",
-      visibility: "internal",
+  it("takes the repository's own names, visibility and default branch", async () => {
+    const repo = { owner: "Ada", name: "Demo", visibility: "internal" };
+    expect(await read(() => json({ ...repo, default_branch: "trunk" }))).toEqual({
+      ...repo,
+      defaultBranch: "trunk",
     });
+    expect(await read(() => json(repo))).toEqual({ ...repo, defaultBranch: null });
   });
 
   it.each([
@@ -366,7 +380,12 @@ describe("readRepoHeading", () => {
   ])(
     "names the repository as the URL does after %s, and never fails the page",
     async (_, answer) => {
-      expect(await read(answer)).toEqual({ owner: "ada", name: "demo", visibility: null });
+      expect(await read(answer)).toEqual({
+        owner: "ada",
+        name: "demo",
+        visibility: null,
+        defaultBranch: null,
+      });
     },
   );
 });

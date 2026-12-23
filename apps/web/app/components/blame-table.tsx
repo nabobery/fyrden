@@ -16,6 +16,8 @@ import {
   unresolvedSentence,
 } from "../lib/blame.js";
 import { type LineRange, lineLink, lineParam, rawBytesUrl } from "../lib/file-view.js";
+import "./blame.css";
+import "./file-view.css";
 
 /** `at` with `query`, its empty values left out. */
 function withQuery(at: string, query: Record<string, string | null>): string {

@@ -46,7 +46,7 @@
     white-space: pre;
     font-family: var(--font-mono);
     font-size: 13px;
-    line-height: 20px;
+    line-height: 24px;
     padding-right: 1rem;
   }
   .log-probe {
@@ -65,14 +65,14 @@
     width: 100%;
     padding-left: 0.5rem;
   }
-  .log-step button {
-    min-height: 0;
+  .log-step > button {
+    min-height: 24px;
     border: none;
     background: none;
     padding: 0 0.25rem;
-    font: 600 13px / 20px var(--font-sans);
+    font: 600 13px / 24px var(--font-sans);
   }
-  .log-step button:hover {
+  .log-step > button:hover {
     background: none;
     text-decoration: underline;
   }
@@ -87,7 +87,7 @@
     outline-offset: 2px;
   }
   .log-line a.log-no:focus-visible,
-  .log-step button:focus-visible {
+  .log-step > button:focus-visible {
     outline-offset: -2px;
   }
   .log-line-status:empty {

@@ -25,6 +25,7 @@ import {
 } from "../lib/file-view.js";
 import { forgetLineEntry, useLineLinks } from "../lib/use-line-links.js";
 import type { FileViewStatus } from "./diff/file-view.client.js";
+import "./file-view.css";
 
 const FileView = lazy(() => import("./diff/file-view.client.js"));
 
@@ -98,7 +99,7 @@ function Paging({
  * file's path with no fragment: with none, the form would send the page's, and a browser keeps a
  * request's fragment across a redirect that names none, so "nonsense" would stay on the old line.
  */
-function GoToLine({ file, at }: { file: TextFile; at: string }) {
+export function GoToLine({ file, at }: { file: TextFile; at: string }) {
   return (
     <form method="get" action={at} className="row file-goto">
       {file.plain && <input type="hidden" name="plain" value="1" />}
@@ -170,7 +171,6 @@ export function NumberedFile({
   const showPlain = status !== "drawn";
   return (
     <>
-      <GoToLine file={file} at={at} />
       {showPlain ? (
         <Paging file={file} selection={selection} label="Pages of this file" at={at} />
       ) : (

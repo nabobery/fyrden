@@ -339,7 +339,11 @@ describe("a CODEOWNERS file's blob view", () => {
     expect(html).toContain("No owner.");
     expect(html).toContain("(bad)");
     expect(html).toContain(escaped(HOSTILE));
-    expect(html).not.toMatch(ACTIVE_TAG);
+    const withoutOwnIcons = html.replace(
+      /<svg aria-hidden="true" focusable="false"[^>]*>[\s\S]*?<\/svg>/g,
+      "",
+    );
+    expect(withoutOwnIcons).not.toMatch(ACTIVE_TAG);
   });
 
   it("names the file in effect when it is another, and says when the branch moved", async () => {

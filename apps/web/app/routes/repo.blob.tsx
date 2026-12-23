@@ -1,16 +1,19 @@
 import type { getCodeOwnersErrors, Output } from "@fyrden/api-contract";
 import { data, Link, redirect } from "react-router";
+import { CopyButton } from "../components/code-menu.js";
 import { CodePath, shownName } from "../components/code-path.js";
 import { FileFinder } from "../components/file-finder.js";
 import { FilePreview } from "../components/file-preview.js";
-import { NumberedFile } from "../components/file-view.js";
+import { GoToLine, NumberedFile } from "../components/file-view.js";
 import { Markdown } from "../components/markdown.js";
+import { branchOf, RefSwitcher } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { apiCall, bodyOf, type Problem } from "../lib/api.server.js";
 import { countOf } from "../lib/counts.js";
 import { type FileState, fileState, gotoTarget, rawBytesUrl } from "../lib/file-view.js";
 import { dirOf } from "../lib/markdown-place.js";
 import { previewOf, previewUrl } from "../lib/raster.js";
+import { readRefChoices } from "../lib/refs.server.js";
 import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { pageUrl, refAndPath } from "../lib/target.js";
 import { type Contents, encodePath } from "../lib/types.js";
@@ -79,14 +82,18 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const readHeading = () => readRepoHeading(context, request, params.owner, params.repo);
   // A commit that deleted a file links here from its history, so this page leads back to it.
   if (answer.status === 404) {
-    const heading =
+    const [heading, refs] =
       (answer.body as Problem | null)?.code === "repo_not_found"
-        ? { owner: params.owner, name: params.repo, visibility: null }
-        : await readHeading();
+        ? [{ owner: params.owner, name: params.repo, visibility: null, defaultBranch: null }, null]
+        : await Promise.all([
+            readHeading(),
+            readRefChoices(context, request, params.owner, params.repo),
+          ]);
     return data(
       {
         kind: "missing" as const,
         heading,
+        refs,
         owner: heading.owner,
         repo: heading.name,
         ref,
@@ -109,9 +116,13 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     contents.type === "file" && CODEOWNERS_PATHS.includes(path)
       ? await codeOwnersOf(context, request, base, ref, path, contents.sha)
       : null;
-  const heading = await readHeading();
+  const [heading, refs] = await Promise.all([
+    readHeading(),
+    readRefChoices(context, request, params.owner, params.repo),
+  ]);
   return {
     heading,
+    refs,
     owner: heading.owner,
     repo: heading.name,
     ref,
@@ -149,13 +160,23 @@ const MESSAGES: Partial<Record<FileState["state"], string>> = {
 
 export default function Blob({ loaderData }: Route.ComponentProps) {
   if (loaderData.kind === "missing") {
-    const { heading, owner, repo, ref, path } = loaderData;
+    const { heading, refs, owner, repo, ref, path } = loaderData;
     const history = `/${owner}/${repo}/commits/${encodeURIComponent(ref)}/${encodePath(path)}`;
     return (
-      <main>
+      <main className="wide">
         <RepoHeader repo={heading} active="code" />
         <div className="code-toolbar">
-          <CodePath repo={heading} gitRef={ref} path={path} />
+          <div className="code-toolbar-place">
+            <RefSwitcher
+              current={ref}
+              choices={refs}
+              defaultBranch={heading.defaultBranch}
+              hrefOf={(name) =>
+                `/${owner}/${repo}/blob/${encodeURIComponent(name)}/${encodePath(path)}`
+              }
+            />
+            <CodePath repo={heading} gitRef={ref} path={path} />
+          </div>
         </div>
         <h2>Not found</h2>
         <p>
@@ -163,14 +184,32 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
         </p>
         <p>
           <Link to={history}>See this path's history</Link>
+          {" · "}
+          <Link to={`/${owner}/${repo}/tree/${encodeURIComponent(ref)}`}>
+            See the top of <code>{ref}</code>
+          </Link>
         </p>
       </main>
     );
   }
-  const { heading, owner, repo, ref, path, kind, size, file, preview, markdownAt, codeOwners } =
-    loaderData;
+  const {
+    heading,
+    refs,
+    owner,
+    repo,
+    ref,
+    path,
+    kind,
+    size,
+    file,
+    preview,
+    markdownAt,
+    codeOwners,
+  } = loaderData;
   const base = `/${owner}/${repo}`;
   const at = `${encodeURIComponent(ref)}/${encodePath(path)}`;
+  const branch = branchOf(ref, refs, heading.defaultBranch);
+  const raw = rawBytesUrl(owner, repo, ref, path);
   const message = MESSAGES[file.state];
   const facts = [
     file.state === "text" ? countOf(file.totalLines, "line", "lines") : null,
@@ -179,10 +218,18 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
     .filter((fact) => fact !== null)
     .join(" · ");
   return (
-    <main>
+    <main className="wide">
       <RepoHeader repo={heading} active="code" />
       <div className="code-toolbar">
-        <CodePath repo={heading} gitRef={ref} path={path} />
+        <div className="code-toolbar-place">
+          <RefSwitcher
+            current={ref}
+            choices={refs}
+            defaultBranch={heading.defaultBranch}
+            hrefOf={(name) => `${base}/blob/${encodeURIComponent(name)}/${encodePath(path)}`}
+          />
+          <CodePath repo={heading} gitRef={ref} path={path} />
+        </div>
         <div className="code-toolbar-actions">
           <FileFinder owner={owner} repo={repo} gitRef={ref} />
         </div>
@@ -193,16 +240,28 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
           {facts && <span className="file-bar-facts">{facts}</span>}
         </h2>
         <div className="file-bar-actions">
+          {file.state === "text" && <GoToLine file={file} at={`${base}/blob/${at}`} />}
+          {file.state === "text" && (
+            <CopyButton
+              key={`${owner}/${repo}/${ref}/${file.commit}/${path}`}
+              what="file"
+              write={copyRaw(rawBytesUrl(owner, repo, file.commit ?? ref, path))}
+            />
+          )}
           {kind === "file" && file.state !== "too-large-for-raw" && (
-            <a className="button" href={rawBytesUrl(owner, repo, ref, path)}>
+            <a className="button" href={raw}>
               Raw
             </a>
           )}
-          {(file.state === "text" || file.state === "markdown" || file.state === "empty") && (
-            <Link className="button" to={`${base}/edit/${at}`}>
-              Edit
-            </Link>
-          )}
+          {branch !== null &&
+            (file.state === "text" || file.state === "markdown" || file.state === "empty") && (
+              <Link
+                className="button"
+                to={`${base}/edit/${encodeURIComponent(branch)}/${encodePath(path)}`}
+              >
+                Edit
+              </Link>
+            )}
           {file.state === "markdown" && (
             <a className="button" href={`${base}/blob/${at}?plain=1`}>
               Source
@@ -257,6 +316,20 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
     </main>
   );
 }
+
+/**
+ * The read is the clipboard item's promise, so Safari still counts the write as the click's
+ * (verified: https://webkit.org/blog/10855/async-clipboard-api/).
+ */
+const copyRaw = (raw: string) => () => {
+  const text = fetch(raw).then(async (answer) => {
+    if (!answer.ok) throw new Error(`Raw answered ${answer.status}`);
+    return answer.text();
+  });
+  if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write)
+    return text.then((copied) => navigator.clipboard.writeText(copied));
+  return navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+};
 
 function CodeOwnersNotes({
   notes,

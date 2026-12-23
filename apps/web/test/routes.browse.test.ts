@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import Blob, { loader as blob } from "../app/routes/repo.blob.js";
 import Commits, { loader as commits } from "../app/routes/repo.commits.js";
 import Edit, { action as edit, loader as editor } from "../app/routes/repo.edit.js";
-import RepoHome, { loader as repoHome } from "../app/routes/repo.js";
+import RepoHome, { action as repoAction, loader as repoHome } from "../app/routes/repo.js";
 import { loader as raw } from "../app/routes/repo.raw.js";
 import Tree, { loader as tree } from "../app/routes/repo.tree.js";
 import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
@@ -78,7 +78,7 @@ describe("the header's read of the repository", () => {
       expect(order).toEqual([expect.stringMatching(/^\/api\/repos\/ada\/demo\/contents/)]);
       answerContents();
       expect(await loading).not.toHaveProperty("thrown");
-      expect(order.at(-1)).toBe("/api/repos/ada/demo");
+      expect(order.slice(1)).toContain("/api/repos/ada/demo");
     },
   );
 
@@ -110,14 +110,23 @@ describe("the header's read of the repository", () => {
     ]);
     answerErrors();
     expect(await loading).not.toHaveProperty("thrown");
-    expect(order.at(-1)).toBe("/api/repos/ada/demo");
+    expect(order.slice(1)).toContain("/api/repos/ada/demo");
   });
 });
 
 describe("a file page's 404", () => {
   it.each([
     ["the repository", "repo_not_found", ["/api/repos/ada/demo/contents/a"]],
-    ["only the file", "path_not_found", ["/api/repos/ada/demo/contents/a", "/api/repos/ada/demo"]],
+    [
+      "only the file",
+      "path_not_found",
+      [
+        "/api/repos/ada/demo/contents/a",
+        "/api/repos/ada/demo",
+        "/api/repos/ada/demo/branches",
+        "/api/repos/ada/demo/tags",
+      ],
+    ],
   ])("reads the header only when %s is missing", async (_, code, asked) => {
     const { value, calls } = (await run(blob, "/ada/demo/blob/main/a", () =>
       json({ code }, 404),
@@ -586,11 +595,16 @@ describe("a repository whose default branch has no commits", () => {
           name: "demo",
           full_name: "ada/demo",
           default_branch: "main",
+          id: "rep_demo",
           description: null,
           visibility: "public",
+          fork: false,
+          is_template: false,
+          stargazers_count: 0,
           permissions: { admin: push, maintain: push, push, triage: push, pull: true },
         });
       if (at === "/api/repos/ada/demo/branches") return branches();
+      if (at === "/api/repos/ada/demo/tags") return json({ tags: [], next_cursor: null });
       return json({ code: "ref_not_found", detail: "No ref main." }, 404);
     });
     if (!("value" in outcome)) throw outcome.thrown;
@@ -614,7 +628,7 @@ describe("a repository whose default branch has no commits", () => {
 
   it("says a repository with no branches has none, which a fresh and a tag-only repository share", async () => {
     const writer = await home(true, none);
-    expect(writer.calls).toContain("/api/repos/ada/demo/branches?per_page=1");
+    expect(writer.calls).toContain("/api/repos/ada/demo/branches?per_page=100");
     expect(writer.text).toContain("This repository has no branches");
     expect(writer.text).not.toContain("no commits");
     expect(writer.text).toContain(
@@ -645,5 +659,521 @@ describe("a repository whose default branch has no commits", () => {
     expect(text).toContain("its commits are on other branches or tags");
     expect(text).not.toContain("This repository has no branches");
     expect(text).not.toContain("start it here");
+  });
+});
+
+describe("the ref switcher", () => {
+  const refs =
+    (branches: string[], tags: string[], more = false, moreTags = false) =>
+    (r: Request) => {
+      const at = new URL(r.url).pathname;
+      if (at === "/api/repos/ada/demo/branches")
+        return json({
+          branches: branches.map((name) => ({
+            name,
+            commit: { sha: "a".repeat(40) },
+            protected: false,
+          })),
+          next_cursor: more ? "N" : null,
+        });
+      if (at === "/api/repos/ada/demo/tags")
+        return json({
+          tags: tags.map((name) => ({ name, commit: { sha: "b".repeat(40) } })),
+          next_cursor: moreTags ? "N" : null,
+        });
+      if (at.startsWith("/api/repos/ada/demo/contents")) return file("docs/a.ts");
+      return json({ owner: "ada", name: "demo", visibility: "public", default_branch: "main" });
+    };
+  const hrefs = (html: string) =>
+    [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1] ?? "");
+
+  it("opens the same file at each branch and tag, a slash or a literal %2F kept in one segment", async () => {
+    const path = "/ada/demo/blob/main/docs/a.ts";
+    const { value, calls } = (await run(
+      blob,
+      path,
+      refs(["main", "feature/x", "a%2Fb"], ["v1.0"]),
+    )) as { value: unknown; calls: Request[] };
+    expect(calls.map(apiPath)).toContain("/api/repos/ada/demo/branches?per_page=100");
+    expect(calls.map(apiPath)).toContain("/api/repos/ada/demo/tags?per_page=100");
+    const html = renderPage(Blob, path, value);
+    expect(hrefs(html)).toEqual(
+      expect.arrayContaining([
+        "/ada/demo/blob/main/docs/a.ts",
+        "/ada/demo/blob/feature%2Fx/docs/a.ts",
+        "/ada/demo/blob/a%252Fb/docs/a.ts",
+        "/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts",
+      ]),
+    );
+    expect(html).toMatch(/<a aria-current="page" href="\/ada\/demo\/blob\/main\/docs\/a.ts"/);
+    expect(html).toContain('<details class="ref-switcher">');
+  });
+
+  it("names a tag the page is at as one, and says when only the first branches are listed", async () => {
+    const path = "/ada/demo/tree/v1.0/docs";
+    const folder = async (more: boolean) => {
+      const answer = refs(["main"], ["v1.0"], more);
+      const { value } = (await run(tree, path, (r) =>
+        new URL(r.url).pathname.startsWith("/api/repos/ada/demo/contents")
+          ? json({ type: "dir", entries: [], next_cursor: null })
+          : answer(r),
+      )) as { value: unknown };
+      return renderPage(Tree, path, value);
+    };
+    expect(await folder(false)).toContain('<span class="ref-switcher-kind">Tag</span>');
+    // A branch of that name past the first page would be read first.
+    const html = await folder(true);
+    expect(html).toContain('<span class="ref-switcher-kind">Ref</span>');
+    expect(html).toContain("Only the first 1 branches are listed.");
+    expect(hrefs(html)).toContain("/ada/demo/tree/main/docs");
+  });
+
+  it("links each tag, and a branch named like a commit id, by its full name, marking only the one shown", async () => {
+    const sha = "c".repeat(40);
+    const path = "/ada/demo/blob/v1.0/docs/a.ts";
+    const { value } = (await run(blob, path, refs(["main", "v1.0", sha], ["v1.0"]))) as {
+      value: unknown;
+    };
+    const html = renderPage(Blob, path, value);
+    expect(hrefs(html)).toEqual(
+      expect.arrayContaining([
+        "/ada/demo/blob/v1.0/docs/a.ts",
+        "/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts",
+        `/ada/demo/blob/refs%2Fheads%2F${sha}/docs/a.ts`,
+      ]),
+    );
+    expect(html.match(/aria-current="page" href="\/ada\/demo\/blob\/[^"]*"/g)).toEqual([
+      'aria-current="page" href="/ada/demo/blob/v1.0/docs/a.ts"',
+    ]);
+    const atTag = "/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts";
+    const tagged = (await run(blob, atTag, refs(["main", "v1.0"], ["v1.0"]))) as { value: unknown };
+    const tagHtml = renderPage(Blob, atTag, tagged.value);
+    expect(tagHtml).toContain('<span class="ref-switcher-kind">Tag</span>');
+    expect(tagHtml.match(/aria-current="page" href="\/ada\/demo\/blob\/[^"]*"/g)).toEqual([
+      'aria-current="page" href="/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts"',
+    ]);
+    const atCommit = `/ada/demo/blob/${sha}/docs/a.ts`;
+    const pinned = (await run(blob, atCommit, refs(["main", sha], []))) as { value: unknown };
+    const pinnedHtml = renderPage(Blob, atCommit, pinned.value);
+    expect(pinnedHtml).toContain('<span class="ref-switcher-kind">Commit</span>');
+    expect(pinnedHtml).not.toContain('aria-current="page" href="/ada/demo/blob/');
+  });
+
+  it("offers writes only on a branch, by its short name", async () => {
+    const sha = "c".repeat(40);
+    const edits = (html: string) => hrefs(html).filter((href) => href.includes("/edit/"));
+    const at = async (path: string, branches: string[], tags: string[]) => {
+      const { value } = (await run(blob, path, refs(branches, tags))) as { value: unknown };
+      return edits(renderPage(Blob, path, value));
+    };
+    expect(await at("/ada/demo/blob/main/docs/a.ts", ["main"], ["v1.0"])).toEqual([
+      "/ada/demo/edit/main/docs/a.ts",
+    ]);
+    expect(await at("/ada/demo/blob/v1.0/docs/a.ts", ["main"], ["v1.0"])).toEqual([]);
+    expect(await at("/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts", ["main"], ["v1.0"])).toEqual([]);
+    expect(await at(`/ada/demo/blob/${sha}/docs/a.ts`, ["main"], [])).toEqual([]);
+    expect(await at(`/ada/demo/blob/refs%2Fheads%2F${sha}/docs/a.ts`, [sha], [])).toEqual([
+      `/ada/demo/edit/${sha}/docs/a.ts`,
+    ]);
+    const folder = async (path: string) => {
+      const { value } = (await run(tree, path, (r) =>
+        new URL(r.url).pathname.startsWith("/api/repos/ada/demo/contents")
+          ? json({ type: "dir", entries: [], next_cursor: null })
+          : refs(["main"], ["v1.0"])(r),
+      )) as { value: unknown };
+      return edits(renderPage(Tree, path, value));
+    };
+    expect(await folder("/ada/demo/tree/main/docs")).toEqual(["/ada/demo/edit/main/docs?new=1"]);
+    expect(await folder("/ada/demo/tree/refs%2Ftags%2Fv1.0/docs")).toEqual([]);
+  });
+
+  it("writes to a branch named like a full ref, which the API reads before the ref it names", async () => {
+    const edits = (html: string) => hrefs(html).filter((href) => href.includes("/edit/"));
+    const page = async (path: string, branches: string[], tags: string[]) => {
+      const { value } = (await run(blob, path, refs(branches, tags))) as { value: unknown };
+      return renderPage(Blob, path, value);
+    };
+    const literal = await page(
+      "/ada/demo/blob/refs%2Fheads%2Frelease/docs/a.ts",
+      ["main", "release", "refs/heads/release"],
+      [],
+    );
+    expect(literal).toContain('<span class="ref-switcher-kind">Branch</span>');
+    expect(literal).toContain("<code>refs/heads/release</code>");
+    expect(edits(literal)).toEqual(["/ada/demo/edit/refs%2Fheads%2Frelease/docs/a.ts"]);
+    expect(literal.match(/aria-current="page" href="\/ada\/demo\/blob\/[^"]*"/g)).toEqual([
+      'aria-current="page" href="/ada/demo/blob/refs%2Fheads%2Frelease/docs/a.ts"',
+    ]);
+    const shadowed = await page(
+      "/ada/demo/blob/refs%2Ftags%2Fx/docs/a.ts",
+      ["main", "refs/tags/x"],
+      ["x"],
+    );
+    expect(shadowed).toContain('<span class="ref-switcher-kind">Branch</span>');
+    expect(edits(shadowed)).toEqual(["/ada/demo/edit/refs%2Ftags%2Fx/docs/a.ts"]);
+    const short = await page(
+      "/ada/demo/blob/refs%2Fheads%2Frelease/docs/a.ts",
+      ["main", "release"],
+      [],
+    );
+    expect(edits(short)).toEqual(["/ada/demo/edit/release/docs/a.ts"]);
+
+    // The editor reads and writes that same branch: the API reads `refs/heads/<name>` first.
+    const LITERAL = "1".repeat(40);
+    const SHORT = "2".repeat(40);
+    const path = "/ada/demo/edit/refs%2Fheads%2Frelease/docs/a.ts";
+    const editing = (await run(editor, path, (r) => {
+      const ref = new URL(r.url).searchParams.get("ref");
+      return json({
+        type: "file",
+        path: "docs/a.ts",
+        sha: ref === "refs/heads/release" ? LITERAL : SHORT,
+        size: 2,
+        encoding: "base64",
+        content: "aGk=",
+      });
+    })) as { value: { sha: string }; calls: Request[] };
+    expect(apiPath(editing.calls[0])).toBe(
+      "/api/repos/ada/demo/contents/docs/a.ts?ref=refs%2Fheads%2Frelease",
+    );
+    expect(editing.value.sha).toBe(LITERAL);
+    const saved = await run(
+      edit,
+      path,
+      (r) =>
+        new URL(r.url).pathname === "/auth/session"
+          ? json({ user: { id: "usr_1", handle: "ada" } })
+          : json({}, 200),
+      formPost(path, { content: "hi", sha: LITERAL }),
+    );
+    const put = saved.calls.find((c) => c.method === "PUT");
+    expect(await put?.json()).toMatchObject({ branch: "refs/heads/release", sha: LITERAL });
+  });
+
+  it("edits a branch named like a commit id as that branch, not the commit", async () => {
+    const name = "c".repeat(40);
+    const path = `/ada/demo/edit/${name}/docs/a.ts`;
+    const editing = (await run(editor, path, () =>
+      json({
+        type: "file",
+        path: "docs/a.ts",
+        sha: "3".repeat(40),
+        size: 2,
+        encoding: "base64",
+        content: "aGk=",
+      }),
+    )) as { calls: Request[] };
+    expect(apiPath(editing.calls[0])).toBe(
+      `/api/repos/ada/demo/contents/docs/a.ts?ref=refs%2Fheads%2F${name}`,
+    );
+    const saved = (await run(
+      edit,
+      path,
+      (r) =>
+        new URL(r.url).pathname === "/auth/session"
+          ? json({ user: { id: "usr_1", handle: "ada" } })
+          : json({}, 200),
+      formPost(path, { content: "hi", sha: "3".repeat(40) }),
+    )) as { value: Response; calls: Request[] };
+    const put = saved.calls.find((c) => c.method === "PUT");
+    expect(await put?.json()).toMatchObject({ branch: name });
+    expect(saved.value.headers.get("Location")).toBe(
+      `/ada/demo/blob/refs%2Fheads%2F${name}/docs/a.ts`,
+    );
+  });
+
+  const unreadTags = (answer: (r: Request) => Response) => (r: Request) =>
+    new URL(r.url).pathname === "/api/repos/ada/demo/tags"
+      ? json({ code: "rate_limited" }, 429)
+      : answer(r);
+  it.each([
+    ["a tag past the first page of tags", "v9", refs(["main"], ["v1.0"], false, true), "Tag", null],
+    [
+      "a full tag name past the first page of tags",
+      "refs%2Ftags%2Fv9",
+      refs(["main"], ["v1.0"], false, true),
+      "Tag",
+      null,
+    ],
+    [
+      "a full tag name that may be a branch's past its first page",
+      "refs%2Ftags%2Fv1.0",
+      refs(["dev"], ["v1.0"], true),
+      "Ref",
+      null,
+    ],
+    [
+      "a full branch name past the first page of tags",
+      "refs%2Fheads%2Fdev",
+      refs(["dev"], [], false, true),
+      "Ref",
+      null,
+    ],
+    [
+      "a tag that may share a branch's name past its first page",
+      "v1.0",
+      refs(["dev"], ["v1.0"], true),
+      "Ref",
+      null,
+    ],
+    ["a ref when the tags can't be read", "topic", unreadTags(refs(["topic"], [])), "Ref", null],
+    [
+      "the default branch when the tags can't be read",
+      "main",
+      unreadTags(refs(["main"], [])),
+      "Branch",
+      "main",
+    ],
+    [
+      "the default branch past the first page of branches",
+      "main",
+      refs(["dev"], [], true),
+      "Branch",
+      "main",
+    ],
+  ])(
+    "offers writes only where the ref is known to be a branch: %s",
+    async (_, ref, answer, kind, branch) => {
+      const path = `/ada/demo/blob/${ref}/docs/a.ts`;
+      const { value } = (await run(blob, path, answer)) as { value: unknown };
+      const html = renderPage(Blob, path, value);
+      expect(/<span class="ref-switcher-kind">(\w+)<\/span>/.exec(html)?.[1]).toBe(kind);
+      expect(hrefs(html).filter((href) => href.includes("/edit/"))).toEqual(
+        branch === null ? [] : [`/ada/demo/edit/${branch}/docs/a.ts`],
+      );
+    },
+  );
+
+  it("opens a file that a folder became at the ref chosen", async () => {
+    const path = "/ada/demo/tree/v1.0/docs";
+    const answer = await run(tree, path, (r) =>
+      new URL(r.url).pathname.startsWith("/api/repos/ada/demo/contents")
+        ? file("docs")
+        : refs(["main"], ["v1.0"])(r),
+    );
+    const response = (answer as { thrown: Response }).thrown;
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("/ada/demo/blob/v1.0/docs");
+  });
+
+  it("keeps the switcher, and a way to the ref's top, where the path is missing", async () => {
+    const gone = (r: Request) =>
+      new URL(r.url).pathname.startsWith("/api/repos/ada/demo/contents")
+        ? json({ code: "path_not_found" }, 404)
+        : refs(["main", "feature/x"], [])(r);
+    const file = (await run(blob, "/ada/demo/blob/feature%2Fx/docs/a.ts", gone)) as {
+      value: { init: { status: number }; data: unknown };
+    };
+    expect(file.value.init.status).toBe(404);
+    const fileHtml = renderPage(Blob, "/ada/demo/blob/feature%2Fx/docs/a.ts", file.value.data);
+    expect(fileHtml).toContain('<details class="ref-switcher">');
+    expect(hrefs(fileHtml)).toContain("/ada/demo/tree/feature%2Fx");
+    const folder = (await run(tree, "/ada/demo/tree/feature%2Fx/docs", gone)) as {
+      value: { init: { status: number }; data: unknown };
+    };
+    expect(folder.value.init.status).toBe(404);
+    const folderHtml = renderPage(Tree, "/ada/demo/tree/feature%2Fx/docs", folder.value.data);
+    expect(folderHtml).toContain("This folder doesn");
+    expect(hrefs(folderHtml)).toEqual(
+      expect.arrayContaining(["/ada/demo/tree/main/docs", "/ada/demo/tree/feature%2Fx"]),
+    );
+  });
+
+  it("names the ref alone when the branches or tags can't be read, and still shows the file", async () => {
+    const path = "/ada/demo/blob/main/docs/a.ts";
+    const { value } = (await run(blob, path, (r) =>
+      new URL(r.url).pathname === "/api/repos/ada/demo/tags"
+        ? json({ code: "rate_limited" }, 429)
+        : refs(["main"], [])(r),
+    )) as { value: unknown };
+    const html = renderPage(Blob, path, value);
+    expect(html).not.toContain("ref-switcher-panel");
+    expect(html).toContain('<span class="repo-branch">');
+    expect(html).toContain("file-bar");
+  });
+});
+
+describe("the repository's home", () => {
+  const REPO = {
+    id: "rep_demo",
+    owner: "ada",
+    name: "demo",
+    full_name: "ada/demo",
+    default_branch: "main",
+    description: "A demonstration",
+    visibility: "public",
+    fork: true,
+    is_template: true,
+    stargazers_count: 3,
+    permissions: { admin: false, maintain: false, push: false, triage: false, pull: true },
+  };
+  const session = { user: { id: "usr_grace", handle: "grace" } };
+  const answer =
+    (stars: () => Response) =>
+    (r: Request): Response => {
+      const at = new URL(r.url).pathname;
+      if (at === "/auth/session") return json(session);
+      if (at === "/api/repos/ada/demo") return json(REPO);
+      if (at === "/api/user/starred") return stars();
+      if (at === "/api/repos/ada/demo/contents")
+        return json({ type: "dir", entries: [], next_cursor: null });
+      if (at === "/api/repos/ada/demo/branches") return json({ branches: [], next_cursor: null });
+      if (at === "/api/repos/ada/demo/tags") return json({ tags: [], next_cursor: null });
+      return json({ code: "not_found" }, 404);
+    };
+  const signedIn = () =>
+    new Request(`${ORIGIN}/ada/demo`, { headers: { Cookie: "__Host-fyrden_session=s" } });
+  const starredPage = (ids: string[], next: string | null) => () =>
+    json({ repos: ids.map((id) => ({ ...REPO, id })), next_cursor: next });
+  const home = async (stars: () => Response, request = signedIn()) => {
+    const { value, calls } = (await run(repoHome, "/ada/demo", answer(stars), request)) as {
+      value: { starred: boolean | null };
+      calls: Request[];
+    };
+    return { value, calls: calls.map(apiPath), html: renderPage(RepoHome, "/ada/demo", value) };
+  };
+
+  it.each([
+    ["starred on the first page of stars", starredPage(["rep_x", "rep_demo"], "N"), true],
+    ["not starred, on a last page", starredPage(["rep_x"], null), false],
+    ["unknown past the first page", starredPage(["rep_x"], "N"), null],
+    ["unknown when the stars can't be read", () => json({ code: "rate_limited" }, 429), null],
+  ])("knows whether the viewer starred it: %s", async (_, stars, starred) => {
+    const { value, calls, html } = await home(stars);
+    expect(value.starred).toBe(starred);
+    expect(calls).toContain("/api/user/starred?per_page=30");
+    const offered = [...html.matchAll(/name="intent" value="(un)?star"/g)].map((m) => m[0]);
+    expect(offered).toEqual([
+      ...(starred !== false ? ['name="intent" value="unstar"'] : []),
+      ...(starred !== true ? ['name="intent" value="star"'] : []),
+    ]);
+  });
+
+  it("offers a reader Fork and Use template, names its stars and its badges", async () => {
+    const { html } = await home(starredPage([], null));
+    expect(html).toContain(">Fork<");
+    expect(html).toContain(">Use template<");
+    expect(html).toContain('value="generate"');
+    expect(html).toContain('name="name"');
+    expect(html).toContain("3 stars");
+    expect(html).toContain('<span class="badge">Fork</span>');
+    expect(html).toContain('<span class="badge">Template</span>');
+    expect(html).toContain("A demonstration");
+  });
+
+  it("puts the clone URL, the MCP endpoint and the archives behind Code", async () => {
+    const { html } = await home(starredPage([], null));
+    const menu = /<details class="code-menu">([\s\S]*?)<\/details>/.exec(html)?.[1] ?? "";
+    expect(menu).toContain(`value="${ORIGIN}/ada/demo.git"`);
+    expect(menu).toContain(`value="${ORIGIN}/mcp"`);
+    expect(menu).toContain('href="/ada/demo/archive/tar.gz?ref=main"');
+    expect(menu).toContain('href="/ada/demo/archive/zip?ref=main"');
+    expect(menu.match(/role="status"/g)).toHaveLength(2);
+    expect(html).not.toContain("repo-downloads");
+  });
+
+  it.each([
+    ["a template", true, ["Star", "Fork", "Use template"]],
+    ["a repository", false, ["Star", "Fork"]],
+  ])(
+    "sends a signed-out visitor to sign in to act on %s, and reads no stars",
+    async (_, template, actions) => {
+      const anonymous = new Request(`${ORIGIN}/ada/demo`);
+      const { value, calls } = (await run(
+        repoHome,
+        "/ada/demo",
+        (r) =>
+          new URL(r.url).pathname === "/api/repos/ada/demo"
+            ? json({ ...REPO, is_template: template })
+            : answer(starredPage([], null))(r),
+        anonymous,
+      )) as { value: unknown; calls: Request[] };
+      const html = renderPage(RepoHome, "/ada/demo", value);
+      expect(calls.map(apiPath)).not.toContain("/api/user/starred?per_page=30");
+      expect(html).not.toContain('name="intent"');
+      const signIns = [
+        ...html.matchAll(
+          /<a [^>]*href="\/auth\/sign-in\?return_to=%2Fada%2Fdemo"[^>]*>(.*?)<\/a>/g,
+        ),
+      ].map((m) => /(?:^|>)([A-Z][A-Za-z ]*)(?=<|$)/.exec(m[1] ?? "")?.[1]);
+      expect(signIns).toEqual(actions);
+    },
+  );
+});
+
+describe("the repository home's actions", () => {
+  const act = async (
+    fields: Record<string, string>,
+    write: (r: Request) => Response,
+    init?: Request,
+  ) => {
+    const { context, calls } = fakeApi((r) =>
+      new URL(r.url).pathname === "/auth/session"
+        ? json({ user: { id: "usr_grace", handle: "grace" } })
+        : write(r),
+    );
+    const outcome = await Promise.resolve(
+      repoAction({
+        request: init ?? formPost("/ada/demo", { viewer: "usr_grace", ...fields }),
+        context,
+        params: { owner: "ada", repo: "demo" },
+      } as never),
+    ).then(
+      (value) => ({ value, thrown: undefined as unknown }),
+      (thrown: unknown) => ({ value: undefined, thrown }),
+    );
+    const writes = calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${apiPath(c)}`);
+    return { ...outcome, writes, calls };
+  };
+
+  it.each([
+    ["star", "PUT /api/user/starred/ada/demo", true],
+    ["unstar", "DELETE /api/user/starred/ada/demo", false],
+  ])("%s answers on the page with the new state", async (intent, write, starred) => {
+    const { value, writes } = await act({ intent }, () => json({ repo: "ada/demo", starred }));
+    expect(writes).toEqual([write]);
+    expect(value).toEqual({ intent, starred });
+  });
+
+  it.each([
+    ["fork", "POST /api/repos/ada/demo/forks"],
+    ["generate", "POST /api/repos/ada/demo/generate"],
+  ])("%s sends the name and opens the new repository", async (intent, write) => {
+    const { thrown, writes, calls } = await act({ intent, name: " mine " }, () =>
+      json({ owner: "grace", name: "mine" }, 201),
+    );
+    expect(writes).toEqual([write]);
+    const sent = calls.find((c) => c.method === "POST");
+    expect(await sent?.json()).toEqual({ name: "mine" });
+    expect((thrown as Response).status).toBe(302);
+    expect((thrown as Response).headers.get("Location")).toBe("/grace/mine");
+  });
+
+  it("says why a fork was refused, on the page", async () => {
+    const { value } = await act({ intent: "fork", name: "demo" }, () =>
+      json({ code: "name_taken", detail: "You already have a repository named demo." }, 409),
+    );
+    expect(value).toEqual({ intent: "fork", error: "You already have a repository named demo." });
+  });
+
+  it("refuses a form from another site, another viewer's form and an unknown intent, writing nothing", async () => {
+    const write = () => json({}, 200);
+    const crossSite = new Request(`${ORIGIN}/ada/demo`, {
+      method: "POST",
+      headers: { Origin: "https://evil.test", Cookie: "__Host-fyrden_session=s" },
+      body: new URLSearchParams({ intent: "star", viewer: "usr_grace" }),
+    });
+    const refused = await act({}, write, crossSite);
+    expect((refused.thrown as { init?: { status: number } }).init?.status).toBe(403);
+    expect(refused.writes).toEqual([]);
+    const other = await act({ intent: "star", viewer: "usr_ada" }, write);
+    expect(other.value).toMatchObject({
+      intent: "star",
+      error: expect.stringContaining("another account"),
+    });
+    expect(other.writes).toEqual([]);
+    const unknown = await act({ intent: "delete" }, write);
+    expect(unknown.value).toMatchObject({ intent: null });
+    expect(unknown.writes).toEqual([]);
   });
 });

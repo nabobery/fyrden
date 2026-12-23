@@ -1,9 +1,11 @@
-import { Link } from "react-router";
+import { data, Link, redirect } from "react-router";
 import { CodePath } from "../components/code-path.js";
 import { FileFinder } from "../components/file-finder.js";
 import { Listing } from "../components/listing.js";
+import { branchOf, RefSwitcher } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
-import { apiGet } from "../lib/api.server.js";
+import { apiCall, bodyOf, type Problem } from "../lib/api.server.js";
+import { readRefChoices } from "../lib/refs.server.js";
 import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { refAndPath } from "../lib/target.js";
 import { type Contents, encodePath } from "../lib/types.js";
@@ -19,43 +21,80 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const base = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
   const cursor = new URL(request.url).searchParams.get("cursor");
   const at = `ref=${encodeURIComponent(ref)}&per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-  const contents = await apiGet<Contents>(
+  const answer = await apiCall<Contents | Problem>(
     context,
     request,
+    "GET",
     path ? `${base}/contents/${encodePath(path)}?${at}` : `${base}/contents?${at}`,
   );
-  if (contents.type !== "dir") throw new Response("Not a directory", { status: 404 });
-  const heading = await readRepoHeading(context, request, params.owner, params.repo);
-  return {
+  const missing =
+    answer.status === 404 && (answer.body as Problem | null)?.code === "path_not_found";
+  const contents = missing ? null : (bodyOf(answer, request) as Contents);
+  if (contents !== null && contents.type !== "dir")
+    throw redirect(
+      `/${params.owner}/${params.repo}/blob/${encodeURIComponent(ref)}/${encodePath(path)}`,
+    );
+  const [heading, refs] = await Promise.all([
+    readRepoHeading(context, request, params.owner, params.repo),
+    readRefChoices(context, request, params.owner, params.repo),
+  ]);
+  const shown = {
     heading,
+    refs,
     owner: heading.owner,
     repo: heading.name,
     ref,
     path,
-    entries: contents.entries,
-    next: contents.next_cursor,
+    entries: contents?.type === "dir" ? contents.entries : null,
+    next: contents?.type === "dir" ? contents.next_cursor : null,
   };
+  return missing ? data(shown, { status: 404 }) : shown;
 }
 
 export default function Tree({ loaderData }: Route.ComponentProps) {
-  const { heading, owner, repo, ref, path, entries, next } = loaderData;
-  const here = `/${owner}/${repo}/tree/${encodeURIComponent(ref)}${path ? `/${encodePath(path)}` : ""}`;
+  const { heading, refs, owner, repo, ref, path, entries, next } = loaderData;
+  const treeAt = (name: string) =>
+    `/${owner}/${repo}/tree/${encodeURIComponent(name)}${path ? `/${encodePath(path)}` : ""}`;
+  const here = treeAt(ref);
+  const branch = branchOf(ref, refs, heading.defaultBranch);
   return (
     <main>
       <RepoHeader repo={heading} active="code" />
       <div className="code-toolbar">
-        <CodePath repo={heading} gitRef={ref} path={path} />
+        <div className="code-toolbar-place">
+          <RefSwitcher
+            current={ref}
+            choices={refs}
+            defaultBranch={heading.defaultBranch}
+            hrefOf={treeAt}
+          />
+          <CodePath repo={heading} gitRef={ref} path={path} />
+        </div>
         <div className="code-toolbar-actions">
           <FileFinder owner={owner} repo={repo} gitRef={ref} />
-          <Link
-            className="button"
-            to={`/${owner}/${repo}/edit/${encodeURIComponent(ref)}/${encodePath(path)}?new=1`}
-          >
-            Add a file here
-          </Link>
+          {branch !== null && (
+            <Link
+              className="button"
+              to={`/${owner}/${repo}/edit/${encodeURIComponent(branch)}/${encodePath(path)}?new=1`}
+            >
+              Add a file here
+            </Link>
+          )}
         </div>
       </div>
-      <Listing owner={owner} repo={repo} gitRef={ref} entries={entries} />
+      {entries === null ? (
+        <>
+          <h2>Not found</h2>
+          <p>
+            This folder doesn't exist at <code>{ref}</code>.{" "}
+            <Link to={`/${owner}/${repo}/tree/${encodeURIComponent(ref)}`}>
+              See the top of <code>{ref}</code>
+            </Link>
+          </p>
+        </>
+      ) : (
+        <Listing owner={owner} repo={repo} gitRef={ref} entries={entries} />
+      )}
       {next && (
         <nav className="pager" aria-label="File pages">
           <Link className="button" to={`${here}?cursor=${encodeURIComponent(next)}`}>

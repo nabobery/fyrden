@@ -10,16 +10,17 @@ const VISIBILITIES: readonly string[] = [
 ] satisfies Repo["visibility"][];
 
 /**
- * The repository as its header names it. Never fails the page: the page's own reads decide
- * whether it can be shown, so a header read that fails names the repository as the URL does.
+ * The repository as its header names it, and its default branch (null when not read). Never
+ * fails the page: the page's own reads decide whether it can be shown, so a header read that
+ * fails names the repository as the URL does.
  */
 export async function readRepoHeading(
   context: Readonly<RouterContextProvider>,
   request: Request,
   owner: string,
   name: string,
-): Promise<RepoHeading> {
-  const named: RepoHeading = { owner, name, visibility: null };
+): Promise<RepoHeading & { defaultBranch: string | null }> {
+  const named = { owner, name, visibility: null, defaultBranch: null };
   try {
     const answer = await apiCall<Partial<Repo> | null>(
       context,
@@ -39,6 +40,7 @@ export async function readRepoHeading(
       owner: repo.owner,
       name: repo.name,
       visibility: repo.visibility as Repo["visibility"],
+      defaultBranch: typeof repo.default_branch === "string" ? repo.default_branch : null,
     };
   } catch {
     return named;
