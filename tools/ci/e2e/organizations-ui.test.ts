@@ -146,7 +146,11 @@ describe("the viewer's organizations", () => {
       await ok("PUT", "/orgs/acme/memberships/cy", { role: "member" });
       await (await organizationsLink(cy.page)).click();
       await see(row(cy.page, "acme").getByText("Member", { exact: true })).toBeVisible();
-      await see(cy.page.getByRole("main").getByRole("link")).toHaveCount(0);
+      await see(cy.page.getByRole("main").getByRole("link")).toHaveCount(1);
+      await see(cy.page.getByRole("main").getByRole("link", { name: "acme" })).toHaveAttribute(
+        "href",
+        "/acme",
+      );
       await accessibleInEveryTheme(cy.page, "organizations, a member's");
       await ok("DELETE", "/orgs/acme/memberships/cy");
       await visit(cy.page, `${stack.origin}/settings/organizations`);
@@ -169,5 +173,76 @@ describe("the viewer's organizations", () => {
     } finally {
       await context.close();
     }
+  });
+});
+
+describe("an organization's page", () => {
+  const notFound = async (on: Page, path: string) => {
+    const answer = await on.goto(`${stack.origin}${path}`);
+    expect(answer?.status(), path).toBe(404);
+    const main = on.getByRole("main");
+    await see(main.getByRole("heading", { level: 1, name: "Not found" })).toBeVisible();
+    return main.innerText();
+  };
+
+  it("shows an owner its repositories, members, teams and settings", async () => {
+    await ok("POST", "/orgs/acme/repos", { name: "tiles" });
+    await ok("POST", "/orgs/acme/teams", { name: "Core" });
+    await visit(page, `${stack.origin}/settings/organizations`);
+    await row(page, "acme").getByRole("link", { name: "acme", exact: true }).click();
+    await see(page).toHaveURL(`${stack.origin}/acme`);
+    await see(page.getByRole("heading", { level: 1, name: "acme" })).toBeVisible();
+    await see(page.getByText("You are an owner")).toBeVisible();
+    const repos = page.getByRole("list", { name: "Repositories" });
+    await repos.getByRole("link", { name: "tiles" }).click();
+    await see(page).toHaveURL(`${stack.origin}/acme/tiles`);
+    await visit(page, `${stack.origin}/acme`);
+    await see(page.getByRole("list", { name: "Members" }).getByText("ada")).toBeVisible();
+    await see(page.getByRole("list", { name: "Teams" }).getByText("Core")).toBeVisible();
+    const settings = page.getByRole("navigation", { name: "Settings", exact: true });
+    for (const name of ["Actions", ...PAGES])
+      await see(settings.getByRole("link", { name, exact: true })).toBeVisible();
+    await settings.getByRole("link", { name: "Runners", exact: true }).click();
+    await see(page).toHaveURL(`${stack.origin}/settings/orgs/acme/runners`);
+    await visit(page, `${stack.origin}/acme`);
+    await accessibleInEveryTheme(page, "an organization's page, an owner's");
+  });
+
+  it("fits 390 and 320 px", async () => {
+    const before = page.viewportSize();
+    try {
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        await visit(page, `${stack.origin}/acme`);
+        await see(page.getByRole("heading", { level: 1, name: "acme" })).toBeVisible();
+        expect(await page.locator("html").evaluate((html) => html.scrollWidth)).toBe(width);
+      }
+      await accessibleInEveryTheme(page, "an organization's page, 320 px");
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("shows a member no settings, and is the same 404 as a missing one once they leave", async () => {
+    const dee = await signedInAs("dee");
+    try {
+      await ok("PUT", "/orgs/acme/memberships/dee", { role: "member" });
+      await visit(dee.page, `${stack.origin}/acme`);
+      await see(dee.page.getByText("You are a member")).toBeVisible();
+      await see(dee.page.getByText("Owners only.")).toBeVisible();
+      await see(dee.page.getByRole("link", { name: "Runners" })).toHaveCount(0);
+      await see(dee.page.getByRole("list", { name: "Repositories" })).toContainText("tiles");
+      await ok("DELETE", "/orgs/acme/memberships/dee");
+      const left = await notFound(dee.page, "/acme");
+      const missing = await notFound(dee.page, "/no-such-org");
+      expect(left).toBe(missing);
+    } finally {
+      await dee.close();
+    }
+  });
+
+  it("is not found for a name no organization can have", async () => {
+    await notFound(page, "/not_a_handle");
+    await notFound(page, "/a--b");
   });
 });

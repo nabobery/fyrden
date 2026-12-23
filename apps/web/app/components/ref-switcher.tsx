@@ -1,5 +1,7 @@
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
+import { branchesPage, tagsPage } from "../lib/ref-pages.js";
+import { useSingleKeyShortcut } from "../lib/shortcuts.js";
 import { useMenuDetails } from "../lib/use-menu-details.js";
 import { BranchIcon, ChevronDownIcon, TagIcon } from "./icons.js";
 import "./ref-switcher.css";
@@ -56,7 +58,7 @@ function placeOf(
 
 /** The API reads a commit id before a branch, and a branch before a tag. */
 export const branchRef = (name: string) => (FULL_SHA.test(name) ? `${HEADS}${name}` : name);
-const tagRef = (name: string) => `${TAGS}${name}`;
+export const tagRef = (name: string) => `${TAGS}${name}`;
 
 /** The branch a write to `current` goes to, or null unless `current` is known to be one. */
 export function branchOf(
@@ -76,6 +78,7 @@ function RefList({
   hrefOf,
   icon,
   filtering,
+  allHref,
 }: {
   label: "Branches" | "Tags";
   names: readonly string[];
@@ -84,6 +87,7 @@ function RefList({
   hrefOf: (name: string) => string;
   icon: ReactNode;
   filtering: boolean;
+  allHref: string;
 }) {
   const heading = useId();
   return (
@@ -109,6 +113,9 @@ function RefList({
       {more && (
         <p className="muted">{`Only the first ${names.length} ${label.toLowerCase()} are listed.`}</p>
       )}
+      <Link className="ref-switcher-all" to={allHref}>
+        {`View all ${label.toLowerCase()}`}
+      </Link>
     </section>
   );
 }
@@ -118,22 +125,35 @@ function RefMenu({
   named,
   choices,
   hrefOf,
+  owner,
+  repo,
 }: {
   place: { kind: Kind; name: string };
   named: ReactNode;
   choices: RefChoices;
   hrefOf: (ref: string) => string;
+  owner: string;
+  repo: string;
 }) {
   const menu = useMenuDetails();
   const [hydrated, setHydrated] = useState(false);
   const [filter, setFilter] = useState("");
+  const filterBox = useRef<HTMLInputElement>(null);
   useEffect(() => setHydrated(true), []);
+  const shortcut = useSingleKeyShortcut("w", () => {
+    if (!menu.current) return;
+    const toolbar = menu.current.closest(".repo-toolbar, .code-toolbar");
+    for (const other of toolbar?.querySelectorAll("details[open]") ?? [])
+      if (other !== menu.current) (other as HTMLDetailsElement).open = false;
+    menu.current.open = true;
+    filterBox.current?.focus();
+  });
   const wanted = filter.trim().toLowerCase();
   const matching = (names: readonly string[]) =>
     wanted === "" ? names : names.filter((name) => name.toLowerCase().includes(wanted));
   return (
     <details ref={menu} className="ref-switcher">
-      <summary className="repo-branch">
+      <summary className="repo-branch" aria-keyshortcuts={shortcut ? "w" : undefined}>
         {named}
         <span className="visually-hidden">: switch branch or tag</span>
         <ChevronDownIcon className="disclosure-chevron ref-switcher-chevron" />
@@ -141,6 +161,7 @@ function RefMenu({
       <div className="ref-switcher-panel">
         {hydrated && (
           <input
+            ref={filterBox}
             type="search"
             className="ref-switcher-filter"
             aria-label="Find a branch or tag"
@@ -157,6 +178,7 @@ function RefMenu({
           isCurrent={(name) => place.kind === "Branch" && name === place.name}
           hrefOf={(name) => hrefOf(branchRef(name))}
           icon={<BranchIcon />}
+          allHref={branchesPage(owner, repo)}
         />
         <RefList
           label="Tags"
@@ -166,6 +188,7 @@ function RefMenu({
           isCurrent={(name) => place.kind === "Tag" && name === place.name}
           hrefOf={(name) => hrefOf(tagRef(name))}
           icon={<TagIcon />}
+          allHref={tagsPage(owner, repo)}
         />
       </div>
     </details>
@@ -178,11 +201,15 @@ function RefMenu({
  * no choices (they couldn't be read), the ref alone.
  */
 export function RefSwitcher({
+  owner,
+  repo,
   current,
   choices,
   defaultBranch,
   hrefOf,
 }: {
+  owner: string;
+  repo: string;
   current: string;
   choices: RefChoices | null;
   defaultBranch: string | null;
@@ -197,5 +224,14 @@ export function RefSwitcher({
     </>
   );
   if (choices === null) return <span className="repo-branch">{named}</span>;
-  return <RefMenu place={place} named={named} choices={choices} hrefOf={hrefOf} />;
+  return (
+    <RefMenu
+      place={place}
+      named={named}
+      choices={choices}
+      hrefOf={hrefOf}
+      owner={owner}
+      repo={repo}
+    />
+  );
 }

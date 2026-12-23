@@ -156,6 +156,36 @@ for (const engine of ["firefox", "webkit"] as const satisfies readonly BrowserNa
       await see(page.getByRole("heading", { level: 1, name: "Search" })).toBeVisible();
     });
 
+    it("opens the command palette by its button and its key, closing on Escape and outside it", async () => {
+      await repoHome(page, stack);
+      const palette = page.getByRole("dialog", { name: "Go to a page" });
+      await page.getByRole("button", { name: "Go to a page" }).click();
+      await see(palette.getByRole("combobox", { name: "Page or search" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await see(palette).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+k");
+      await see(palette).toBeVisible();
+      await page.mouse.click(4, (page.viewportSize()?.height ?? 600) - 4);
+      await see(palette).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.keyboard.type("branches");
+      await page.keyboard.press("Enter");
+      await see(page).toHaveURL(`${stack.origin}${R}/branches`);
+      await see(page.getByRole("list", { name: "Branches", exact: true })).toBeVisible();
+    });
+
+    it("opens the ref switcher with w and the file finder with t", async () => {
+      await repoHome(page, stack);
+      await page.keyboard.press("w");
+      await see(page.locator(".ref-switcher")).toHaveAttribute("open", "");
+      await see(page.getByRole("searchbox", { name: "Find a branch or tag" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await see(page.locator(".ref-switcher")).not.toHaveAttribute("open");
+      await page.keyboard.press("t");
+      await see(page.getByRole("dialog", { name: "Go to file" })).toBeVisible();
+      await page.keyboard.press("Escape");
+    });
+
     it("threw nothing and was refused nothing", async () => {
       await consoleDrained(page);
       expect(stack.errors).toEqual([]);

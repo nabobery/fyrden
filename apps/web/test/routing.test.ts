@@ -213,6 +213,22 @@ describe("the web Worker's routing", () => {
       expect(isApiPath(path), path).toBe(false);
   });
 
+  it("serves a repository's branches and tags, and an organization, as pages", () => {
+    const routeOf = (path: string) =>
+      matchRoutes(
+        routes.map((r) => ({ path: r.path ?? "", id: r.id ?? r.file })),
+        path,
+      )?.at(-1)?.route.id;
+    expect(routeOf("/ada/demo/branches")).toBe("routes/repo.branches.tsx");
+    expect(routeOf("/ada/demo/tags")).toBe("routes/repo.tags.tsx");
+    expect(routeOf("/acme")).toBe("routes/org.tsx");
+    expect(routeOf("/search")).toBe("routes/search.tsx");
+    expect(routeOf("/notifications")).toBe("routes/notifications.tsx");
+    expect(routes.at(-1)?.path).toBe(":org");
+    for (const path of ["/ada/demo/branches", "/ada/demo/tags", "/acme"])
+      expect(isApiPath(path), path).toBe(false);
+  });
+
   it("exports only what workerd takes as an entrypoint: a function or an object", () => {
     for (const [name, value] of Object.entries(entry))
       expect(["function", "object"], name).toContain(typeof value);

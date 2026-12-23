@@ -30,17 +30,21 @@ export const basehead = (base: string, head: string): string =>
   `${encodeURIComponent(base)}...${encodeURIComponent(head)}`;
 
 /**
- * A comparison's page. React Router reads a path ending `/_.data` or `.data`
- * as a data request (verified in react-router 8.5.3's `getNormalizedPath`:
+ * `path` with a last segment of `_`, or an ending of `.data`, escaped. React Router reads a path
+ * ending `/_.data` or `.data` as a data request (verified in react-router 8.5.3's
+ * `getNormalizedPath`:
  * https://github.com/remix-run/react-router/blob/react-router%408.5.3/packages/react-router/lib/server-runtime/urls.ts),
- * so a spec of `_`, or one ending
- * `.data`, has those characters escaped: its page is never read as another's.
+ * so a page named so would otherwise be read as another's.
  */
+export function routablePath(path: string): string {
+  if (path.endsWith("/_")) return `${path.slice(0, -1)}%5F`;
+  if (path.endsWith(".data")) return `${path.slice(0, -5)}%2Edata`;
+  return path;
+}
+
 export function comparePage(owner: string, repo: string, base: string | null, head: string) {
-  let spec = base === null ? encodeURIComponent(head) : basehead(base, head);
-  if (spec === "_") spec = "%5F";
-  else if (spec.endsWith(".data")) spec = `${spec.slice(0, -5)}%2Edata`;
-  return `${repoPage(owner, repo)}/compare/${spec}`;
+  const spec = base === null ? encodeURIComponent(head) : basehead(base, head);
+  return routablePath(`${repoPage(owner, repo)}/compare/${spec}`);
 }
 
 /** A ref as typed, without the ASCII spaces git never allows in one (others are kept). */

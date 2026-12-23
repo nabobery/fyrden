@@ -4,7 +4,15 @@ import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessible, see, startWebStack, visit, type WebStack, withRoute } from "./web-stack.js";
+import {
+  accessible,
+  accessibleInEveryTheme,
+  see,
+  startWebStack,
+  visit,
+  type WebStack,
+  withRoute,
+} from "./web-stack.js";
 
 const OWNER = "ada";
 const NAME = "browse";
@@ -497,5 +505,163 @@ describe("a file page", () => {
       );
     }
     await page.setViewportSize({ width: 1280, height: 900 });
+  });
+});
+
+describe("the branches and tags pages", () => {
+  const rowOf = (list: string, name: string) =>
+    page
+      .getByRole("list", { name: list, exact: true })
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name, exact: true }) });
+
+  it("list every branch from the switcher, the default and protected marked, with their links", async () => {
+    await stack.rest("POST", `/repos/${OWNER}/${NAME}/rulesets`, {
+      name: "keep feature/x",
+      enforcement: "active",
+      target: "branch",
+      conditions: { ref_name: { include: [`refs/heads/${SLASHED}`], exclude: [] } },
+      rules: [{ type: "deletion" }],
+    });
+    await visit(page, R());
+    await page.locator(".ref-switcher summary").click();
+    await page.locator(".ref-switcher").getByRole("link", { name: "View all branches" }).click();
+    await see(page).toHaveURL(`${R()}/branches`);
+    await see(page.getByRole("link", { name: "Branches", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const names = await page
+      .getByRole("list", { name: "Branches", exact: true })
+      .locator(".ref-listing-name a")
+      .allTextContents();
+    expect(names).toEqual([PERCENT, SLASHED, "main", SHARED]);
+    await see(rowOf("Branches", "main").getByText("Default", { exact: true })).toBeVisible();
+    await see(rowOf("Branches", "main").getByRole("link", { name: /^Compare/ })).toHaveCount(0);
+    await see(rowOf("Branches", SLASHED).getByText("Protected", { exact: true })).toBeVisible();
+    await see(rowOf("Branches", SHARED).getByText("Protected", { exact: true })).toHaveCount(0);
+    await see(rowOf("Branches", SLASHED).getByRole("link", { name: /^Compare/ })).toHaveAttribute(
+      "href",
+      `/${OWNER}/${NAME}/compare/main...feature%2Fx`,
+    );
+    await rowOf("Branches", SLASHED)
+      .getByRole("link", { name: /commit/ })
+      .click();
+    await see(page).toHaveURL(new RegExp(`/${OWNER}/${NAME}/commit/[0-9a-f]{40}$`));
+    await page.goBack();
+    await rowOf("Branches", PERCENT).getByRole("link", { name: PERCENT, exact: true }).click();
+    await see(page).toHaveURL(`${R()}/tree/a%252Fb`);
+    await visit(page, `${R()}/branches`);
+    await accessibleInEveryTheme(page, "branches");
+  });
+
+  it("list every tag by its full ref, so a tag that shares a branch's name opens the tag", async () => {
+    await visit(page, `${R()}/blob/main/a.txt`);
+    await page.locator(".ref-switcher summary").click();
+    await page.locator(".ref-switcher").getByRole("link", { name: "View all tags" }).click();
+    await see(page).toHaveURL(`${R()}/tags`);
+    const names = await page
+      .getByRole("list", { name: "Tags", exact: true })
+      .locator(".ref-listing-name a")
+      .allTextContents();
+    expect(names).toEqual([FLATTENED, SHARED, TAG]);
+    await see(rowOf("Tags", TAG).getByRole("link", { name: /since this tag/ })).toHaveAttribute(
+      "href",
+      `/${OWNER}/${NAME}/compare/refs%2Ftags%2Fv1.0...main`,
+    );
+    await rowOf("Tags", SHARED).getByRole("link", { name: SHARED, exact: true }).click();
+    await see(page).toHaveURL(`${R()}/tree/refs%2Ftags%2F${SHARED}`);
+    await see(page.locator(".ref-switcher-kind")).toHaveText("Tag");
+    await visit(page, `${R()}/tags`);
+    await accessibleInEveryTheme(page, "tags");
+  });
+
+  it("fit 390 and 320 px, and are 404 for a repository that is not there", async () => {
+    const before = page.viewportSize();
+    try {
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const path of ["branches", "tags"]) {
+          await visit(page, `${R()}/${path}`);
+          expect(
+            await page.locator("html").evaluate((html) => html.scrollWidth),
+            `${path} at ${width}px`,
+          ).toBe(width);
+        }
+      }
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+    const missing = await page.goto(`${stack.origin}/${OWNER}/no-such-repo/branches`);
+    expect(missing?.status()).toBe(404);
+  });
+});
+
+describe("the w shortcut", () => {
+  const switcher = () => page.locator(".ref-switcher");
+  const filter = () => switcher().getByRole("searchbox", { name: "Find a branch or tag" });
+
+  it("opens the ref switcher at its filter, except while typing, with a modifier or in a dialog", async () => {
+    await visit(page, R());
+    await see(switcher().locator("summary")).toHaveAttribute("aria-keyshortcuts", "w");
+    await page.locator(".code-menu summary").click();
+    await page.locator("#clone-url").focus();
+    await page.keyboard.press("w");
+    await see(switcher()).not.toHaveAttribute("open", "");
+    await page.locator("#clone-url").blur();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Shift+W");
+    await page.keyboard.press("Alt+w");
+    await see(switcher()).not.toHaveAttribute("open", "");
+    await page.getByRole("link", { name: "Go to file" }).click();
+    await page
+      .getByRole("dialog", { name: "Go to file" })
+      .getByRole("button", { name: "Close" })
+      .focus();
+    await page.keyboard.press("w");
+    await see(switcher()).not.toHaveAttribute("open", "");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("w");
+    await see(switcher()).toHaveAttribute("open", "");
+    await see(filter()).toBeFocused();
+    await page.keyboard.type("feat");
+    await see(switcher().getByRole("link", { name: PERCENT })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await see(switcher()).not.toHaveAttribute("open", "");
+  });
+
+  it("closes the Code menu first, so nothing covers the switcher at 320 px", async () => {
+    const before = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 800 });
+    try {
+      await visit(page, R());
+      await page.locator(".code-menu summary").click();
+      await page.locator(".code-menu summary").focus();
+      await page.keyboard.press("w");
+      await see(page.locator(".code-menu")).not.toHaveAttribute("open", "");
+      await see(switcher()).toHaveAttribute("open", "");
+      await switcher().getByRole("link", { name: "View all branches" }).click();
+      await see(page).toHaveURL(`${R()}/branches`);
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("is turned off with t, by the same choice", async () => {
+    await visit(page, R());
+    await page.getByRole("link", { name: "Go to file" }).click();
+    const use = page.getByRole("checkbox", { name: /Use the t and w shortcuts/ });
+    await use.uncheck();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await see(switcher().locator("summary")).not.toHaveAttribute("aria-keyshortcuts");
+    await page.keyboard.press("w");
+    await see(switcher()).not.toHaveAttribute("open", "");
+    await page.getByRole("link", { name: "Go to file" }).click();
+    await use.check();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("w");
+    await see(switcher()).toHaveAttribute("open", "");
   });
 });

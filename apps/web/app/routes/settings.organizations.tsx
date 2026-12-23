@@ -55,7 +55,9 @@ export default function Organizations({ loaderData }: Route.ComponentProps) {
         <RuledList label="Organizations">
           {orgs.map((org) => (
             <RuledRow key={org.id}>
-              <span className="settings-row-name">{org.login}</span>
+              <Link className="settings-row-name" to={`/${org.login}`}>
+                {org.login}
+              </Link>
               <span className="settings-row-facts">
                 <span>{org.role === "admin" ? "Owner" : "Member"}</span>
                 {org.role === "admin" ? (

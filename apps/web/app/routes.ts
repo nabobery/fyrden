@@ -119,6 +119,8 @@ export default [
   ),
   route(":owner/:repo/watching", "routes/repo.watching.tsx"),
   route(":owner/:repo/agents", "routes/repo.agents.tsx"),
+  route(":owner/:repo/branches", "routes/repo.branches.tsx"),
+  route(":owner/:repo/tags", "routes/repo.tags.tsx"),
   route("settings/orgs/:org/runners", "routes/org.runners.tsx"),
   route("settings/orgs/:org/runners/new", "routes/org.runner-new.tsx"),
   route("settings/orgs/:org/runners/:id", "routes/org.runner.tsx"),
@@ -139,4 +141,5 @@ export default [
   route("settings/orgs/:org/variables/actions/:name/edit", "routes/ci.variable.tsx", {
     id: "org.variable.edit",
   }),
+  route(":org", "routes/org.tsx"),
 ] satisfies RouteConfig;

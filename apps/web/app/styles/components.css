@@ -247,10 +247,10 @@ header.site > .site-inner > .theme-control {
 @media (max-width: 63.99rem) {
   .site-inner:has(.site-nav) {
     display: grid;
-    grid-template-columns: auto minmax(6rem, 1fr) minmax(0, auto);
+    grid-template-columns: auto minmax(6rem, 1fr) auto minmax(0, auto);
     grid-template-areas:
-      "brand search account"
-      "nav nav nav";
+      "brand search palette account"
+      "nav nav nav nav";
     column-gap: var(--space-3);
   }
   header.site .site-search {

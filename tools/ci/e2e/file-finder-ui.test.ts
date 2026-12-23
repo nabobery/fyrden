@@ -310,7 +310,7 @@ describe("the t shortcut", () => {
 
   it("can be turned off, for this browser, and the link still opens the finder", async () => {
     await openFinder();
-    const use = page.getByRole("checkbox", { name: /Use the t shortcut/ });
+    const use = page.getByRole("checkbox", { name: /Use the t and w shortcuts/ });
     await see(use).toBeChecked();
     await use.uncheck();
     await see(opener()).not.toHaveAttribute("aria-keyshortcuts");
@@ -320,7 +320,7 @@ describe("the t shortcut", () => {
     await see(dialog()).toBeHidden();
     await opener().click();
     await see(dialog()).toBeVisible();
-    await page.getByRole("checkbox", { name: /Use the t shortcut/ }).check();
+    await page.getByRole("checkbox", { name: /Use the t and w shortcuts/ }).check();
     await see(opener()).toHaveAttribute("aria-keyshortcuts", "t");
   });
 });
@@ -584,7 +584,7 @@ describe("a dialog that closes and opens", () => {
         const finder = document.querySelector("dialog.file-finder");
         finder.addEventListener("close", () => closed(), { once: true });
         finder.close();
-        document.querySelector('a[aria-haspopup="dialog"]').click();
+        document.querySelector("a[data-file-finder-opener]").click();
       })`,
     );
     await see(dialog()).toBeVisible();
