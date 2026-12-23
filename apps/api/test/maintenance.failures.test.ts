@@ -30,9 +30,11 @@ import {
 import { scratchRun } from "../src/git/maintenance/storage.js";
 import { beginDetach } from "../src/network/detach.js";
 import { collectionCompletes } from "../src/network/pull-import.js";
+import { api, json, user } from "./helpers/api.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { DAY, gcRepo, inState, minus, moveRef, objectsOf } from "./helpers/gc.js";
 import { advance, packStates, runJob, setPolicy, testPolicy } from "./helpers/maintenance.js";
+import { type ReleaseRepo, releaseRepo } from "./helpers/releases.js";
 import { inRepo, newRepo } from "./helpers/repo-git.js";
 
 type Stub = DurableObjectStub<RepoDO>;
@@ -1474,5 +1476,122 @@ describe("a collection's snapshot while a detach begins", () => {
     expect(await savedCursor(stub, "gc")).toEqual({ beganAt: expect.any(Number) });
     expect(await networkNow(stub)).toBe(movedTo);
     expect(await scratchUnder(stub, begunIn)).toBe(0);
+  });
+});
+
+describe("clearing a maintenance stop through the API", () => {
+  /** A repository made through the API (it records events), its repack stopped on a missing base. */
+  async function stoppedRepo() {
+    const r = await releaseRepo(fixtures.split);
+    await setPolicy(r.stub, { geometricFactor: 1000, sliceObjects: 2 });
+    await queue(r.stub, "repack");
+    expect((await slices(r.stub, "repack", 2)).at(-1)?.cursor).toBe(true);
+    await breakPackReads(r.stub, missingBase);
+    expect((await slice(r.stub, "repack")).state).toBe("failed");
+    await inRepo(r.stub, ({ git }) => {
+      // Reads work again: what stopped it is mended, or was never damage.
+      delete (git.packStore as { openRange?: unknown }).openRange;
+    });
+    return r;
+  }
+
+  const stops = (r: ReleaseRepo, token = r.owner.token) =>
+    json<{ stops: { job: string; stop: number; error: string; stopped_at: number }[] }>(
+      api("GET", `${r.path}/maintenance`, token),
+    );
+  const clear = (r: ReleaseRepo, body: Record<string, unknown>, token = r.owner.token) =>
+    json<Record<string, unknown>>(api("POST", `${r.path}/maintenance/clear-stop`, token, body));
+
+  it("lists the stop, refuses a clear naming another job or generation, and clears the one named", async () => {
+    const r = await stoppedRepo();
+    const listed = await stops(r);
+    expect(listed.status).toBe(200);
+    expect(listed.body.stops).toEqual([
+      {
+        job: "repack",
+        stop: expect.any(Number),
+        error: expect.stringMatching(/^storage damaged: repack write, .*missing-base/),
+        stopped_at: expect.any(Number),
+      },
+    ]);
+    const stop = listed.body.stops[0]?.stop as number;
+    expect(await clear(r, { job: "gc", stop })).toMatchObject({
+      status: 409,
+      body: { code: "maintenance_not_stopped" },
+    });
+    expect(await clear(r, { job: "repack", stop: stop - 1 })).toMatchObject({
+      status: 409,
+      body: { code: "stop_changed" },
+    });
+    expect((await stops(r)).body.stops).toHaveLength(1);
+    expect(await clear(r, { job: "repack", stop })).toEqual({
+      status: 200,
+      body: { cleared: true, job: "repack", stop },
+    });
+    expect((await stops(r)).body.stops).toEqual([]);
+    // Cleared already: the same generation names no stop.
+    expect(await clear(r, { job: "repack", stop })).toMatchObject({
+      status: 409,
+      body: { code: "maintenance_not_stopped" },
+    });
+    const audit = await json<{ entries: { action: string }[] }>(
+      api("GET", `${r.path}/audit?action=maintenance.clear_stop`, r.owner.token),
+    );
+    expect(audit.body.entries.map((e) => e.action)).toEqual(["maintenance.clear_stop"]);
+  });
+
+  it("queues the job again from its run marked to be given up, then the run starts over and completes", async () => {
+    const r = await stoppedRepo();
+    const stop = (await stops(r)).body.stops[0]?.stop as number;
+    await inRepo(r.stub, ({ git }) => {
+      git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'reachability'").toArray();
+    });
+    expect((await clear(r, { job: "repack", stop })).status).toBe(200);
+    expect(await savedCursor(r.stub, "repack")).toMatchObject({ v: 1, cleanupPending: true });
+    // With no stop left, the reachability check is queued too.
+    expect(await inRepo(r.stub, ({ git }) => git.jobs.get("reachability")?.state)).toBe("queued");
+    const cleaned = await slice(r.stub, "repack");
+    expect(cleaned).toMatchObject({ state: "queued", lastError: null });
+    expect(await savedCursor(r.stub, "repack")).toBeNull();
+    const rest = await slices(r.stub, "repack", 40);
+    expect(rest.at(-1)?.state).toBe("done");
+    expect(await inRepo(r.stub, ({ git }) => maintenanceStopped(git))).toBe(false);
+  });
+
+  it("clears a stop recorded before runs were marked, giving up its run and its failed restarts", async () => {
+    const r = await stoppedRepo();
+    const stop = (await stops(r)).body.stops[0]?.stop as number;
+    await inRepo(r.stub, ({ git }) => {
+      const saved = JSON.parse(
+        new TextDecoder().decode(git.jobs.get("repack")?.cursor as Uint8Array),
+      ) as Record<string, unknown>;
+      const { cleanupPending: _marked, ...run } = saved;
+      git.context.storage.sql
+        .exec(
+          "UPDATE jobs SET cursor = ? WHERE job_id = 'repack'",
+          new TextEncoder().encode(JSON.stringify({ ...run, restarts: 2 })),
+        )
+        .toArray();
+    });
+    expect((await clear(r, { job: "repack", stop })).status).toBe(200);
+    const cursor = await savedCursor(r.stub, "repack");
+    expect(cursor).toMatchObject({ v: 1, cleanupPending: true });
+    expect(cursor).not.toHaveProperty("restarts");
+  });
+
+  it("is refused to a collaborator without admin access", async () => {
+    const r = await stoppedRepo();
+    const stop = (await stops(r)).body.stops[0]?.stop as number;
+    const writer = await user();
+    expect(
+      (
+        await api("PUT", `${r.path}/collaborators/${writer.handle}`, r.owner.token, {
+          permission: "push",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await stops(r, writer.token)).status).toBe(404);
+    expect((await clear(r, { job: "repack", stop }, writer.token)).status).toBe(404);
+    expect((await stops(r)).body.stops).toHaveLength(1);
   });
 });

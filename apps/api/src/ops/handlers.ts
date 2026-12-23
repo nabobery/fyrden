@@ -263,6 +263,7 @@ import {
   updateLabelOperation,
 } from "../repos/labels.js";
 import { listAccountRepos } from "../repos/listing.js";
+import { clearMaintenanceStopOperation, getMaintenanceOperation } from "../repos/maintenance.js";
 import {
   createMilestoneOperation,
   deleteMilestoneOperation,
@@ -920,6 +921,8 @@ export const handlers: Handlers = {
   "repos.trees.get": getTreeOperation,
   "repos.paths.list": listPathsOperation,
   "repos.archives.get": getArchiveOperation,
+  "repos.maintenance.get": getMaintenanceOperation,
+  "repos.maintenance.clear_stop": clearMaintenanceStopOperation,
 
   "repos.contents.put": putContentsOperation,
   "repos.contents.delete": deleteContentsOperation,

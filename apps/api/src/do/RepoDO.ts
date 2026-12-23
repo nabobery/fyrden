@@ -81,8 +81,11 @@ import type { GcHooks } from "../git/maintenance/gc-job.js";
 import { maintenanceHandlers } from "../git/maintenance/handlers.js";
 import { MAINTENANCE_DEFAULTS, type MaintenancePolicy } from "../git/maintenance/policy.js";
 import {
+  clearMaintenanceStop,
   GC_JOB_ID,
   inProgress,
+  type MaintenanceJobId,
+  maintenanceStops,
   scheduleAfterCommit,
   scheduleGc,
 } from "../git/maintenance/schedule.js";
@@ -3415,6 +3418,28 @@ export class RepoDO extends MigratingDO {
           : this.releaseAssets.purgeEarly(caller.actor),
       );
     });
+  }
+
+  /** The stops of the repository's maintenance (`maintenanceStops`); null when it is gone. */
+  maintenanceStops() {
+    return this.#measured("maintenanceStops", async () => {
+      await this.#epochFirst();
+      return this.#refusesReads() ? null : maintenanceStops(this.git);
+    });
+  }
+
+  /** Clears the maintenance stop `stop` of `job` (an admin), audited. */
+  clearMaintenanceStop(job: MaintenanceJobId, stop: number, actor: RefActor) {
+    return this.#pullChange("clearMaintenanceStop", actor, (caller) =>
+      this.#withIdentity(() => {
+        if (caller.role === null || !atLeast(caller.role, "admin"))
+          return { ok: false as const, code: "forbidden" as const };
+        const outcome = clearMaintenanceStop(this.git, job, stop);
+        if (outcome !== "cleared") return { ok: false as const, code: outcome };
+        this.events.auditChange("maintenance.clear_stop", caller.actor, { job, stop });
+        return { ok: true as const };
+      }),
+    );
   }
 
   /**

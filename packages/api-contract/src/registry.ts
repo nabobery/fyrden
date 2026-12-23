@@ -205,6 +205,7 @@ import {
   setIssueLabels,
   updateLabel,
 } from "../ops/labels.js";
+import { clearMaintenanceStop, getMaintenance } from "../ops/maintenance.js";
 import { listSigningKeys, whoami } from "../ops/meta.js";
 import {
   createMilestone,
@@ -690,6 +691,8 @@ export const registry = defineRegistry([
   getTree,
   listPaths,
   getArchive,
+  getMaintenance,
+  clearMaintenanceStop,
   putContents,
   deleteContents,
   createFileCommit,

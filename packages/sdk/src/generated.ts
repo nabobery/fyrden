@@ -11213,6 +11213,48 @@ export type ReposArchivesGetOutput = {
   download_url: string;
 };
 
+/** Input of `repos.maintenance.get`: Get a repository's maintenance stops. */
+export type ReposMaintenanceGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+};
+
+/** Output of `repos.maintenance.get`. */
+export type ReposMaintenanceGetOutput = {
+  stops: ({
+    /** The job that stopped: the repack, the collection or the reachability check. */
+    job: "repack" | "gc" | "reachability";
+    /** The stop's generation: a later stop of the same job has another. Pass it to clear. */
+    stop: number;
+    /** What the job found, beginning `storage damaged:`: the phase, up to eight packs read, the error. */
+    error: string;
+    /** When the job stopped; Unix ms. */
+    stopped_at: number;
+  })[];
+};
+
+/** Input of `repos.maintenance.clear_stop`: Clear a repository's maintenance stop. */
+export type ReposMaintenanceClearStopInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The job that stopped: the repack, the collection or the reachability check. */
+  job: "repack" | "gc" | "reachability";
+  /** The generation of the stop to clear. */
+  stop: number;
+};
+
+/** Output of `repos.maintenance.clear_stop`. */
+export type ReposMaintenanceClearStopOutput = {
+  cleared: true;
+  /** The job that stopped: the repack, the collection or the reachability check. */
+  job: "repack" | "gc" | "reachability";
+  stop: number;
+};
+
 /** Input of `repos.contents.put`: Create or update a file. */
 export type ReposContentsPutInput = {
   /** The owner's handle. */
@@ -12552,6 +12594,8 @@ export const OPERATIONS = {
   "repos.trees.get": { method: "GET", path: "/repos/{owner}/{repo}/git/trees/{tree_sha+}", pathParams: ["owner","repo","tree_sha"], idempotent: false, items: "tree" },
   "repos.paths.list": { method: "GET", path: "/repos/{owner}/{repo}/paths", pathParams: ["owner","repo"], idempotent: false },
   "repos.archives.get": { method: "GET", path: "/repos/{owner}/{repo}/archives/{format}", pathParams: ["owner","repo","format"], idempotent: false },
+  "repos.maintenance.get": { method: "GET", path: "/repos/{owner}/{repo}/maintenance", pathParams: ["owner","repo"], idempotent: false },
+  "repos.maintenance.clear_stop": { method: "POST", path: "/repos/{owner}/{repo}/maintenance/clear-stop", pathParams: ["owner","repo"], idempotent: true },
   "repos.contents.put": { method: "PUT", path: "/repos/{owner}/{repo}/contents/{path+}", pathParams: ["owner","repo","path"], idempotent: true },
   "repos.contents.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/contents/{path+}", pathParams: ["owner","repo","path"], idempotent: true },
   "repos.file_commits.create": { method: "POST", path: "/repos/{owner}/{repo}/file-commits", pathParams: ["owner","repo"], idempotent: true },
@@ -13199,6 +13243,10 @@ export interface Operations {
   "repos.paths.list": { input: ReposPathsListInput; output: ReposPathsListOutput };
   /** Get an archive link. Prepares the files of a branch, tag or commit as a tar.gz or zip archive and gives its link (`download_url`, GitHub's tarball or zipball route; the same token works). A large archive is built in the background: `state` is `building` until it is `ready`; ask again, or fetch the link, which answers 202 until then. Archives hold 1 GiB of files at most, each file 24 MiB at most, a zip 65,535 entries. */
   "repos.archives.get": { input: ReposArchivesGetInput; output: ReposArchivesGetOutput };
+  /** Get a repository's maintenance stops. Fyrden: the stops of the repository's storage maintenance. A repack, collection or reachability check that found damaged stored data (a delta base no live pack holds, an entry whose bytes fail their check, a reachable object missing) ends failed, and all three stop for the repository until the stop is cleared (`repos.maintenance.clear_stop`); retiring packs and pruning the reflog go on. `stops` is empty while maintenance runs. Takes the `administration:read` permission; users only. */
+  "repos.maintenance.get": { input: ReposMaintenanceGetInput; output: ReposMaintenanceGetOutput };
+  /** Clear a repository's maintenance stop. Fyrden: clears the stop `stop` of `job` (as `repos.maintenance.get` gives them): the job is queued again, first giving up what is left of the run that stopped, then starting a new run with no failed restarts counted; with no stop left, the repack and the reachability check are queued too. Damage that is still there stops the job again when a run reads it. Refused (409 `maintenance_not_stopped`) when the job did not stop on damage, and (409 `stop_changed`) when the stop is another generation (cleared already, and the job stopped again since): read the stops again. A retry with the request's `Idempotency-Key` answers the clear again. Audited. Takes the `administration:write` permission; users only. */
+  "repos.maintenance.clear_stop": { input: ReposMaintenanceClearStopInput; output: ReposMaintenanceClearStopOutput };
   /** Create or update a file. Writes one file as a new commit on a branch (GitHub's contents API). To update a file, give its current blob `sha`; without `sha` the file must not exist yet. Fails with 409 when the file or the branch changed meanwhile. */
   "repos.contents.put": { input: ReposContentsPutInput; output: ReposContentsPutOutput };
   /** Delete a file. Deletes one file as a new commit on a branch. `sha` is the file's current blob SHA; fails with 409 when the file or the branch changed meanwhile. */
