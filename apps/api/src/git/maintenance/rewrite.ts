@@ -278,9 +278,7 @@ export async function rewriteSlice(
     let upload: ResumablePackUpload;
     let seq: number;
     let leaseId = state?.leaseId ?? null;
-    // This slice made the plan of a compaction that is written keeping no
-    // stored delta: it is saved before the first checkpoint.
-    let started = false;
+    let planUnsaved = false;
     if (state === undefined || restart) {
       if (state !== undefined) {
         // Its multipart abort may not have reached R2.
@@ -336,7 +334,7 @@ export async function rewriteSlice(
           ...(plan ? { plan } : {}),
         });
         // Checked against the copies written before plans were saved: safe to save for later slices.
-        started = plan === undefined;
+        planUnsaved = plan === undefined;
         const passed = [
           ...(seq > 1 ? [checkpointName(state.packId, seq - 1)] : []),
           ...(state.planningSeq === undefined
@@ -438,7 +436,7 @@ export async function rewriteSlice(
     }
     if (!done) {
       const checkpoint = await compaction.checkpoint();
-      if (started)
+      if (planUnsaved)
         await putScratch(git, context.run, planName(upload.packId), compaction.savePlan(), counter);
       compaction.release();
       compaction = undefined;

@@ -711,7 +711,12 @@ A repack, a collection, and a merge of borrowed packs each rewrite their
 source packs into one new pack, across as many alarm slices as needed. Each
 slice stops at 500 counted R2 calls (`sliceR2Calls`: index, range and
 scratch reads, scratch writes and deletes) and then saves its place. The
-calls that upload the new pack's bytes are not counted toward it.
+calls that upload the new pack's bytes are not counted toward it. The copy
+checks the count between copy steps (up to 256 entries each, no more than
+the calls left), not inside an entry: an entry whose delta base must be
+read whole can make several calls (the indexes of its sources' unit
+siblings, and reads along its base's delta chain), so a slice can pass
+the calls it had left.
 Before it can copy anything, a rewrite reads the header of every source
 entry it keeps. That is about one R2 range read per 8 MiB of source. This
 planning runs across slices too. A slice stops before the read that would

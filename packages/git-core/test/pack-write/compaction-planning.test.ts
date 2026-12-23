@@ -66,7 +66,6 @@ const D = buildPack([
 const PACKS = [A, T, C, D];
 const LEFT_OUT = gitOid("blob", leftOut);
 
-/** A budget that tells how many bytes its reservations hold. */
 function tracked(): MemoryBudget & { held(): number } {
   const inner = budget();
   let held = 0;
@@ -109,7 +108,6 @@ function withKeep(sources: readonly CompactionSource[], drop: ReadonlySet<string
   });
 }
 
-/** A range read that counts its calls. */
 function counted(store: Stored) {
   const counter = { reads: 0 };
   return {
