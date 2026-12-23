@@ -1,3 +1,5 @@
+import type { ActorSummary } from "@fyrden/api-contract";
+import { type ActorRef, UNAVAILABLE_ACTOR } from "../lib/pulls.js";
 import "./identity.css";
 
 export type PrincipalKind = "human" | "agent";
@@ -32,36 +34,47 @@ export function Identity({
 }
 
 /**
- * A principal the API names by id only: the viewer by their handle (and
- * "you"), anyone else by their id. `agent` marks an id the API's field
- * names as an agent's.
+ * A principal: the viewer by their handle and "(you)"; anyone else an answer
+ * names inline by their handle; an unavailable one (deleted, or not found) as
+ * such, never by its id; one named by id alone, by its id. `agent` marks an
+ * id-only principal that the field naming it says is an agent.
  */
 export function Principal({
-  id,
+  actor,
   viewer,
   viewerHandle = null,
   agent = false,
 }: {
-  id: string;
+  actor: ActorRef;
   viewer: string | null;
   viewerHandle?: string | null | undefined;
   agent?: boolean;
 }) {
-  if (id === viewer)
-    return viewerHandle === null ? (
+  const summary = typeof actor === "string" ? null : actor;
+  const id = typeof actor === "string" ? actor : actor.id;
+  if (summary !== null && summary.login === null)
+    return <span className="principal principal-unavailable">{UNAVAILABLE_ACTOR}</span>;
+  const handle = summary?.login ?? (id === viewer ? viewerHandle : null);
+  const kind: PrincipalKind = summary ? kindOf(summary) : agent ? "agent" : "human";
+  if (handle === null || handle === undefined)
+    return id === viewer ? (
       <span className="principal-you">you</span>
     ) : (
       <span className="principal">
-        <Identity kind="human" handle={viewerHandle} />
-        <span className="principal-you">(you)</span>
+        <code className="principal-id" title={id}>
+          {id}
+        </code>
+        {agent && <span className="identity-tag">agent</span>}
       </span>
     );
   return (
     <span className="principal">
-      <code className="principal-id" title={id}>
-        {id}
-      </code>
-      {agent && <span className="identity-tag">agent</span>}
+      <Identity kind={kind} handle={handle} />
+      {id === viewer && <span className="principal-you">(you)</span>}
     </span>
   );
+}
+
+export function kindOf(actor: ActorSummary): PrincipalKind {
+  return actor.type === "agent" ? "agent" : "human";
 }

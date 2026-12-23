@@ -294,6 +294,8 @@ describe("the grants listing", () => {
     revoked_at: null,
     depth: 1,
     repositories,
+    repository_targets:
+      repositories?.map((repo) => ({ id: repo, full_name: `ada/${repo.slice(5)}` })) ?? null,
   });
   const page = {
     ...PICKER,
@@ -307,16 +309,17 @@ describe("the grants listing", () => {
     grantPages: { next: null, first: null },
   };
 
-  it("tells two grants of the same size apart by their repository ids", () => {
+  it("tells two grants of the same size apart by their repositories' names", () => {
     const html = renderPage(Agents, "/settings/agents", page);
     const rows = html.split('<li class="ruled-row">').filter((row) => row.includes('name="grant"'));
     const row = (grant: string) => rows.find((r) => r.includes(`value="${grant}"`)) ?? "";
     expect(row("grt_A")).toContain("1 repository");
     expect(row("grt_A")).toContain("<details");
-    expect(row("grt_A")).toContain("repo_tides");
-    expect(row("grt_A")).not.toContain("repo_charts");
-    expect(row("grt_B")).toContain("repo_charts");
-    expect(row("grt_B")).not.toContain("repo_tides");
+    expect(row("grt_A")).toContain("ada/tides");
+    expect(row("grt_A")).not.toContain("ada/charts");
+    expect(row("grt_B")).toContain("ada/charts");
+    expect(row("grt_B")).not.toContain("ada/tides");
+    expect(row("grt_A")).not.toContain("repo_tides");
     expect(row("grt_C")).toContain("every repository you can reach");
     expect(row("grt_C")).not.toContain("<details");
   });
@@ -482,6 +485,7 @@ describe("a listed token or grant", () => {
             revoked_at: null,
             depth: 1,
             repositories: null,
+            repository_targets: null,
           },
         ],
         agentPages: { next: null, first: null },
@@ -491,7 +495,7 @@ describe("a listed token or grant", () => {
     expect(grants).toContain("Scopes: metadata:read, contents:write");
   });
 
-  it("lists a grant's repository ids as a list, whatever the browser does with a markerless one", () => {
+  it("lists a grant's repositories by name, linked, and one whose name is unavailable without its id", () => {
     const html = renderPage(Agents, "/settings/agents", {
       ...PICKER,
       agents: [],
@@ -505,13 +509,21 @@ describe("a listed token or grant", () => {
           expires_at: Date.UTC(2027, 0, 15),
           revoked_at: null,
           depth: 1,
-          repositories: ["repo_tides"],
+          repositories: ["rep_tides", "rep_gone"],
+          repository_targets: [
+            { id: "rep_tides", full_name: "ada/tides" },
+            { id: "rep_gone", full_name: null },
+          ],
         },
       ],
       agentPages: { next: null, first: null },
       grantPages: { next: null, first: null },
     });
-    expect(html).toMatch(/<ul(?=[^>]*\brole="list")(?=[^>]*aria-label="Repository ids")[^>]*>/);
+    expect(html).toMatch(/<ul(?=[^>]*\brole="list")(?=[^>]*aria-label="Its repositories")[^>]*>/);
+    expect(html).toContain("<summary>2 repositories</summary>");
+    expect(html).toContain('<a href="/ada/tides" data-discover="true">ada/tides</a>');
+    expect(html).toContain("repository name unavailable");
+    expect(html).not.toMatch(/rep_tides|rep_gone/);
   });
 });
 
@@ -745,6 +757,7 @@ describe("the grant builder", () => {
       revoked_at: null,
       depth: parent ? 2 : 1,
       repositories: null,
+      repository_targets: null,
     });
     const html = builder({
       grants: [

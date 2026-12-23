@@ -98,8 +98,9 @@ function issue(overrides: Record<string, unknown> = {}) {
     duplicate_of: null,
     title: "Crash on start",
     body: null,
-    user: { id: "usr_other" },
+    user: { id: "usr_other", login: "other", type: "user" },
     performed_via_agents: [],
+    performed_via_agent_actors: [],
     locked: false,
     active_lock_reason: null,
     closed_by: null,
@@ -108,8 +109,8 @@ function issue(overrides: Record<string, unknown> = {}) {
     closed_at: null,
     version: 3,
     labels: [{ id: 3, name: "bug", color: "d73a4a", description: null, default: true, version: 1 }],
-    assignee: { id: "usr_bo" },
-    assignees: [{ id: "usr_bo" }],
+    assignee: { id: "usr_bo", login: "bo", type: "user" },
+    assignees: [{ id: "usr_bo", login: "bo", type: "user" }],
     milestone: { number: 2, title: "v2", state: "closed" },
     reactions: { total_count: 0 },
     ...overrides,
@@ -136,7 +137,7 @@ describe("the issue page's sidebar", () => {
       pageData({ permissions: READ_ONLY }),
     );
     expect(reader).toContain("bug");
-    expect(reader).toContain("usr_bo");
+    expect(reader).toContain('<span class="identity-handle" title="bo">bo</span>');
     expect(reader).toMatch(/v2<span class="muted"> \(closed\)/);
     expect(reader).not.toMatch(
       /value="(label-remove|unassign|assign|milestone-clear|lock|delete-issue)"/,
@@ -145,6 +146,8 @@ describe("the issue page's sidebar", () => {
     const triage = renderPage(IssuePage, "/ada/demo/issues/7", pageData({ permissions: TRIAGE }));
     for (const intent of ["label-remove", "unassign", "assign", "milestone-clear"])
       expect(triage, intent).toContain(`value="${intent}"`);
+    expect(triage).toContain('aria-label="Remove bo from its assignees"');
+    expect(triage).toContain('<input type="hidden" name="assignee_id" value="usr_bo"/>');
     expect(triage).toContain('href="/ada/demo/issues/7/labels"');
     expect(triage).toContain('href="/ada/demo/issues/7/milestone"');
     expect(triage).not.toMatch(/value="(lock|delete-issue)"/);

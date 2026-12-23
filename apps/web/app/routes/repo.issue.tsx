@@ -49,7 +49,7 @@ import {
   rawField,
   repoApiPath,
   when,
-  who,
+  whoActed,
 } from "../lib/pulls.js";
 import { reactionCall } from "../lib/reactions.js";
 import { isMetaIntent, META_DONE } from "../lib/subject-meta.js";
@@ -571,7 +571,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
         number={issue.number}
       >
         <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-        <Principal id={issue.user.id} viewer={viewer} viewerHandle={viewerHandle} />
+        <Principal actor={issue.user} viewer={viewer} viewerHandle={viewerHandle} />
         <span>
           opened it {when(issue.created_at)}
           {issue.locked && " · locked"}
@@ -597,7 +597,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
               Description
             </h2>
             <header className="thread-byline">
-              <Author id={issue.user.id} agents={issue.performed_via_agents} {...names} />
+              <Author actor={issue.user} agents={issue.performed_via_agent_actors} {...names} />
               <span>
                 opened <Stamp at={issue.created_at} />
               </span>
@@ -643,13 +643,13 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
                     <ThreadEntry
                       key={comment.id}
                       anchor={`comment-${comment.id}`}
-                      label={`Comment by ${who(comment.user.id, viewer)}`}
+                      label={`Comment by ${whoActed(comment.user, comment.performed_via_agent_actors, viewer)}`}
                       linked={linked?.id === comment.id}
                       byline={
                         <>
                           <Author
-                            id={comment.user.id}
-                            agents={comment.performed_via_agents}
+                            actor={comment.user}
+                            agents={comment.performed_via_agent_actors}
                             {...names}
                           />
                           <span>

@@ -73,6 +73,10 @@
     font: 400 0.75rem / 1.45 var(--font-mono);
     overflow-wrap: anywhere;
   }
+  .principal-unavailable {
+    color: var(--muted);
+    font-style: italic;
+  }
   .principal-you {
     color: var(--muted);
     font-weight: 400;

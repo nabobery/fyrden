@@ -37,6 +37,14 @@
     max-width: 100%;
     color: var(--fg);
   }
+  .thread-agent {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    min-width: 0;
+    max-width: 100%;
+  }
   .thread-via {
     color: var(--muted);
   }

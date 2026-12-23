@@ -32,8 +32,9 @@ function issue(overrides: Record<string, unknown> = {}) {
     duplicate_of: null,
     title: "Crash on start",
     body: "Steps: run it.",
-    user: { id: VIEWER },
+    user: { id: VIEWER, login: "ada", type: "user" },
     performed_via_agents: [],
+    performed_via_agent_actors: [],
     locked: false,
     active_lock_reason: null,
     closed_by: null,
@@ -54,8 +55,9 @@ function comment(id: number, overrides: Record<string, unknown> = {}) {
   return {
     id,
     issue_number: 7,
-    user: { id: VIEWER },
+    user: { id: VIEWER, login: "ada", type: "user" },
     performed_via_agents: [],
+    performed_via_agent_actors: [],
     body: `comment ${id}`,
     created_at: 1,
     updated_at: 1,
@@ -317,8 +319,8 @@ describe("an issue's page", () => {
       IssuePage,
       "/ada/demo/issues/7",
       pageData({
-        issue: issue({ user: { id: "usr_other" } }),
-        comments: [comment(1, { user: { id: "usr_other" } })],
+        issue: issue({ user: { id: "usr_other", login: "other", type: "user" } }),
+        comments: [comment(1, { user: { id: "usr_other", login: "other", type: "user" } })],
         permissions: READ_ONLY,
       }),
     );
@@ -474,7 +476,7 @@ describe("an action's answer, in its scope only", () => {
   });
 
   it("keeps a comment's and a new comment's drafts to copy once the conversation is locked", () => {
-    const locked = issue({ locked: true, user: { id: "usr_other" } });
+    const locked = issue({ locked: true, user: { id: "usr_other", login: "other", type: "user" } });
     for (const [text, draft] of [
       ["my new comment", { fields: { comment: "my new comment" }, version: undefined }],
       ["my comment edit", { fields: { body: "my comment edit" }, version: 1, target: 1 }],

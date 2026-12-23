@@ -217,7 +217,7 @@ export default function Issues({ loaderData }: Route.ComponentProps) {
                 <span className="ruled-row-detail">
                   #{issue.number} · by{" "}
                   <Principal
-                    id={issue.user.id}
+                    actor={issue.user}
                     viewer={viewer}
                     viewerHandle={loaderData.viewerHandle}
                   />{" "}

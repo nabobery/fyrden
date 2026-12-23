@@ -1,6 +1,7 @@
+import type { ActorSummary } from "@fyrden/api-contract";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { type ReviewState, when, who } from "../lib/pulls.js";
+import { type ActorRef, type ReviewState, when, whoActed } from "../lib/pulls.js";
 import { Principal } from "./identity.js";
 import { Markdown } from "./markdown.js";
 import { Reactions, type Rollup } from "./reactions.js";
@@ -11,8 +12,8 @@ export type TimelineItem =
       kind: "comment";
       id: number;
       at: number;
-      author: string;
-      agents: string[];
+      author: ActorSummary;
+      agents: ActorSummary[];
       body: string;
       edited: boolean;
       reactions: Rollup;
@@ -21,14 +22,14 @@ export type TimelineItem =
       kind: "review";
       id: number;
       at: number;
-      author: string;
-      agents: string[];
+      author: ActorSummary;
+      agents: ActorSummary[];
       state: ReviewState;
       commit: string;
       body: string | null;
-      dismissal: { by: string; message: string; at: number } | null;
+      dismissal: { by: ActorRef; message: string; at: number } | null;
     }
-  | { kind: "closed" | "merged"; at: number; by: string | null; commit: string | null };
+  | { kind: "closed" | "merged"; at: number; by: ActorRef | null; commit: string | null };
 
 const VERDICT_LABEL = {
   APPROVED: "Approved",
@@ -55,26 +56,23 @@ export interface ViewerNames {
   viewerHandle?: string | null | undefined;
 }
 
+/** Who did something: the agents that acted, the acting one first, then whom they acted for. */
 export function Author({
-  id,
+  actor,
   agents,
   viewer,
   viewerHandle,
-}: { id: string; agents: readonly string[] } & ViewerNames) {
+}: { actor: ActorRef; agents: readonly ActorSummary[] } & ViewerNames) {
   return (
     <span className="thread-author">
-      <Principal id={id} viewer={viewer} viewerHandle={viewerHandle} />
-      {agents.length > 0 && (
-        <span className="thread-via">
-          via{" "}
-          {agents.map((agent, i) => (
-            <span key={agent}>
-              {i > 0 && ", "}
-              <Principal id={agent} viewer={null} agent />
-            </span>
-          ))}
+      {agents.map((agent, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: one agent may appear twice in a chain.
+        <span key={`${i}-${agent.id}`} className="thread-agent">
+          <Principal actor={agent} viewer={viewer} />
+          <span className="thread-via">acting for</span>
         </span>
-      )}
+      ))}
+      <Principal actor={actor} viewer={viewer} viewerHandle={viewerHandle} />
     </span>
   );
 }
@@ -140,11 +138,11 @@ export function Timeline({
             <ThreadEntry
               key={`c${item.id}`}
               anchor={`comment-${item.id}`}
-              label={`Comment by ${who(item.author, viewer)}`}
+              label={`Comment by ${whoActed(item.author, item.agents, viewer)}`}
               linked={linked === item.id}
               byline={
                 <>
-                  <Author id={item.author} agents={item.agents} {...names} />
+                  <Author actor={item.author} agents={item.agents} {...names} />
                   <span>
                     commented {/* Its permalink: the page of comments that starts with it. */}
                     <Link to={`?comment=${item.id}#comment-${item.id}`}>
@@ -170,10 +168,10 @@ export function Timeline({
             <ThreadEntry
               key={`r${item.id}`}
               anchor={`review-${item.id}`}
-              label={`Review by ${who(item.author, viewer)}`}
+              label={`Review by ${whoActed(item.author, item.agents, viewer)}`}
               byline={
                 <>
-                  <Author id={item.author} agents={item.agents} {...names} />
+                  <Author actor={item.author} agents={item.agents} {...names} />
                   <Verdict state={item.state} />
                   <span>
                     at <code>{item.commit.slice(0, 7)}</code> <Stamp at={item.at} />
@@ -184,7 +182,7 @@ export function Timeline({
               {item.body && <Markdown source={item.body} />}
               {item.dismissal && (
                 <p className="muted review-dismissal">
-                  Dismissed by <Principal id={item.dismissal.by} {...names} />{" "}
+                  Dismissed by <Principal actor={item.dismissal.by} {...names} />{" "}
                   <Stamp at={item.dismissal.at} />: {item.dismissal.message}
                 </p>
               )}
@@ -197,7 +195,7 @@ export function Timeline({
               {item.by && (
                 <>
                   {" "}
-                  by <Principal id={item.by} {...names} />
+                  by <Principal actor={item.by} {...names} />
                 </>
               )}
               {item.commit && (

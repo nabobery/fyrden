@@ -1,3 +1,4 @@
+import type { ActorSummary } from "@fyrden/api-contract";
 import type { ReactNode } from "react";
 import { Form, Link } from "react-router";
 import type { Label } from "../lib/labels.js";
@@ -44,7 +45,7 @@ export function SubjectSidebar({
   number: number;
   kind: "issue" | "pull";
   labels: readonly Label[];
-  assignees: readonly { id: string }[];
+  assignees: readonly ActorSummary[];
   milestone: Pick<Milestone, "number" | "title" | "state"> | null;
   locked: boolean;
   lockReason: string | null;
@@ -111,13 +112,13 @@ export function SubjectSidebar({
           <ul role="list" className="sidebar-people" aria-label="Its assignees">
             {assignees.map((assignee) => (
               <li key={assignee.id}>
-                <Principal id={assignee.id} viewer={viewer} viewerHandle={viewerHandle} />
+                <Principal actor={assignee} viewer={viewer} viewerHandle={viewerHandle} />
                 {triage &&
                   button(
                     "unassign",
                     "Remove",
                     <input type="hidden" name="assignee_id" value={assignee.id} />,
-                    `Remove ${who(assignee.id, viewer)} from its assignees`,
+                    `Remove ${who(assignee, viewer)} from its assignees`,
                   )}
               </li>
             ))}

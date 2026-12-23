@@ -118,6 +118,7 @@ export default [
     { id: "env.variable.edit" },
   ),
   route(":owner/:repo/watching", "routes/repo.watching.tsx"),
+  route(":owner/:repo/agents", "routes/repo.agents.tsx"),
   route("settings/orgs/:org/runners", "routes/org.runners.tsx"),
   route("settings/orgs/:org/runners/new", "routes/org.runner-new.tsx"),
   route("settings/orgs/:org/runners/:id", "routes/org.runner.tsx"),

@@ -544,7 +544,7 @@ describe("the web UI", () => {
       await page.setViewportSize({ width, height: 800 });
       await visit(page, `${origin}/ada/demo/pulls`);
       await whole(site, 3, `site at ${width}px`);
-      await whole(tabs, 8, `repository tabs at ${width}px`);
+      await whole(tabs, 9, `repository tabs at ${width}px`);
       await see(tabs.getByRole("link", { name: "Pull requests" })).toHaveAttribute(
         "aria-current",
         "page",
@@ -758,11 +758,11 @@ describe("the web UI", () => {
       expect(await pageWidth(), `${width}px, the account menu open`).toBeLessThanOrEqual(width);
       const grants = page.getByRole("list", { name: "Delegation grants" });
       await grants.getByText("1 repository", { exact: true }).click();
-      const ids = grants.getByRole("list", { name: "Repository ids" });
-      await see(ids.getByRole("listitem")).toHaveCount(1);
-      await see(ids.getByRole("listitem")).toBeVisible();
-      await see(ids.getByRole("listitem")).not.toHaveText("ada/demo");
-      await see(ids).toHaveCSS("overflow-wrap", "anywhere");
+      const reach = grants.getByRole("list", { name: "Its repositories" });
+      await see(reach.getByRole("listitem")).toHaveCount(1);
+      await see(reach.getByRole("listitem")).toBeVisible();
+      await see(reach.getByRole("link", { name: "ada/demo" })).toHaveAttribute("href", "/ada/demo");
+      await see(reach).toHaveCSS("overflow-wrap", "anywhere");
       expect(await pageWidth(), `agents at ${width}px`).toBeLessThanOrEqual(width);
       const revoke = grants.getByRole("button", { name: "Revoke" });
       await revoke.scrollIntoViewIfNeeded();

@@ -39,6 +39,7 @@ import { NO_VERSION, viewerRefusal } from "../lib/edits.server.js";
 import type { PullStatus } from "../lib/merge.js";
 import { type PageLinks, pageLinks, positiveId } from "../lib/pages.js";
 import {
+  actorsById,
   field,
   type IssueCommentsPage,
   type PullRequest,
@@ -194,14 +195,22 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     SOURCE_BUDGET,
     reviewPage.next_cursor,
   );
+  const known = actorsById([
+    pull.user,
+    ...pull.performed_via_agent_actors,
+    ...(pull.merged_by ? [pull.merged_by] : []),
+    ...pull.assignees,
+    ...commentPage.comments.flatMap((c) => [c.user, ...c.performed_via_agent_actors]),
+    ...reviewPage.reviews.flatMap((r) => [r.user, ...r.performed_via_agent_actors]),
+  ]);
   const items: TimelineItem[] = [
     ...shownComments.items.map(
       (c): TimelineItem => ({
         kind: "comment",
         id: c.id,
         at: c.created_at,
-        author: c.user.id,
-        agents: c.performed_via_agents,
+        author: c.user,
+        agents: c.performed_via_agent_actors,
         body: c.body,
         edited: c.updated_at > c.created_at,
         reactions: c.reactions,
@@ -212,12 +221,15 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
         kind: "review",
         id: r.id,
         at: r.submitted_at,
-        author: r.user.id,
-        agents: r.performed_via_agents,
+        author: r.user,
+        agents: r.performed_via_agent_actors,
         state: r.state,
         commit: r.commit_id,
         body: r.body,
-        dismissal: r.dismissal,
+        dismissal: r.dismissal && {
+          ...r.dismissal,
+          by: known.get(r.dismissal.by) ?? r.dismissal.by,
+        },
       }),
     ),
   ];
@@ -225,7 +237,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     items.push({
       kind: "merged",
       at: pull.merged_at,
-      by: pull.merged_by?.id ?? null,
+      by: pull.merged_by,
       commit: pull.merge_commit_sha,
     });
   else if (pull.state === "closed" && pull.closed_at !== null)
@@ -592,7 +604,7 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
               Description
             </h2>
             <header className="thread-byline">
-              <Author id={pull.user.id} agents={pull.performed_via_agents} {...names} />
+              <Author actor={pull.user} agents={pull.performed_via_agent_actors} {...names} />
               <span>
                 opened <Stamp at={pull.created_at} />
               </span>
