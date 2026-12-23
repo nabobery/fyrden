@@ -152,6 +152,8 @@ interface DetachIntent {
   readonly begunAt: number;
   readonly resolvedAt: number | null;
   readonly resolved: boolean;
+  /** Null on an intent begun before it was recorded. */
+  readonly runId: string | null;
 }
 
 function savedIntent(git: RepoGitStorage): DetachIntent | undefined {
@@ -162,8 +164,10 @@ function savedIntent(git: RepoGitStorage): DetachIntent | undefined {
       new_network_id: string;
       begun_at: number;
       resolved_at: number | null;
+      run_id: string | null;
     }>(
-      "SELECT operation_id, old_network_id, new_network_id, begun_at, resolved_at FROM detach_intent",
+      `SELECT operation_id, old_network_id, new_network_id, begun_at, resolved_at, run_id
+       FROM detach_intent`,
     )
     .toArray()[0];
   return row
@@ -174,6 +178,7 @@ function savedIntent(git: RepoGitStorage): DetachIntent | undefined {
         begunAt: row.begun_at,
         resolvedAt: row.resolved_at,
         resolved: row.resolved_at !== null,
+        runId: row.run_id,
       }
     : undefined;
 }
@@ -442,9 +447,10 @@ export function beginDetach(
     );
   if (oldNetworkId === newNetworkId)
     return refuseDetach(git, { ok: false, error: "already in that network" }, operation);
+  const runId = newRunId(git);
   const cursor: DetachCursor = {
     v: 1,
-    runId: newRunId(git),
+    runId,
     phase: "mark",
     oldNetworkId,
     newNetworkId,
@@ -459,12 +465,13 @@ export function beginDetach(
     git.jobs.ensure("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
     git.context.storage.sql.exec(
       `INSERT OR REPLACE INTO detach_intent
-         (id, operation_id, old_network_id, new_network_id, begun_at, resolved_at)
-       VALUES (1, ?, ?, ?, ?, NULL)`,
+         (id, operation_id, old_network_id, new_network_id, begun_at, resolved_at, run_id)
+       VALUES (1, ?, ?, ?, ?, NULL, ?)`,
       operation?.id ?? newUlid(),
       oldNetworkId,
       newNetworkId,
       git.context.now(),
+      runId,
     );
     if (operation) raiseFence(git, operation);
   });
@@ -712,7 +719,7 @@ export function resumeDetach(
       };
     cursor = {
       v: 1,
-      runId: saved?.runId ?? storedRunId(stored) ?? newRunId(git),
+      runId: savedIntent(git)?.runId ?? saved?.runId ?? storedRunId(stored) ?? newRunId(git),
       phase: "mark",
       oldNetworkId,
       newNetworkId,
@@ -723,7 +730,13 @@ export function resumeDetach(
       outputs: [],
     };
   }
-  git.jobs.restart("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
+  git.context.storage.transactionSync(() => {
+    git.jobs.restart("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
+    git.context.storage.sql.exec(
+      "UPDATE detach_intent SET run_id = ? WHERE run_id IS NULL",
+      cursor.runId,
+    );
+  });
   git.context.metrics.count("git.maintenance", { job: "detach", what: "resumed" }, 1);
   return { ok: true, fromStart };
 }

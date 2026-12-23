@@ -61,9 +61,10 @@ type PackRow = {
  * uploads and jobs belong to work that has stopped. Every step is safe to
  * redo, and each call finishes at least one item, so retries progress:
  *
- * 1. Scratch objects of its uploads and maintenance runs, under every
- *    network it has packs in (a detach moves new writes to a new network),
- *    and the multipart uploads of uploads that did not commit.
+ * 1. Scratch objects of its uploads and maintenance runs (the runs its
+ *    jobs' cursors name, and the run its detach intent recorded), under
+ *    every network it has packs in (a detach moves new writes to a new
+ *    network), and the multipart uploads of uploads that did not commit.
  * 2. Pack bytes: only those of packs it wrote (`own`) that its fork network
  *    does not share. Borrowed packs and shared ones are the network's,
  *    deleted by the network once nobody claims them; a pack the network
@@ -173,6 +174,15 @@ export async function eraseRepository(
     }
   }
   sql.exec("DELETE FROM blame_runs");
+  // A detach's run, recorded with its intent, is found without its job's cursor too.
+  const detachRun = sql
+    .exec<{ run_id: string | null }>("SELECT run_id FROM detach_intent")
+    .toArray()[0]?.run_id;
+  if (detachRun) {
+    if (spent()) return "partial";
+    if (isUlid(detachRun)) await deletePrefixes(networks, detachRun);
+    sql.exec("UPDATE detach_intent SET run_id = NULL");
+  }
   const jobs = sql.exec<{ job_id: string; cursor: ArrayBuffer | null }>(
     "SELECT job_id, cursor FROM jobs WHERE cursor IS NOT NULL",
   );

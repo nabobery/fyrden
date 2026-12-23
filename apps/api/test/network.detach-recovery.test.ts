@@ -13,6 +13,7 @@ import {
 import type { PackId } from "@fyrden/git-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { eraseRepository } from "../src/do/repo/erase.js";
 import type { MaintenancePolicy } from "../src/git/maintenance/policy.js";
 import { putScratch } from "../src/git/maintenance/storage.js";
 import {
@@ -570,6 +571,69 @@ describe("detach recovery cleanup", () => {
 describe("detach recovery without its cursor", () => {
   const encoded = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
+  const scratchKeys = (f: TestRepo, prefix: string) =>
+    inRepo(f.stub, async ({ git }) =>
+      (await git.bucket.list({ prefix })).objects.map((o) => o.key),
+    );
+
+  type Loss = "deleted" | "not JSON";
+  const loseCursor = (f: TestRepo, loss: Loss) =>
+    loss === "deleted"
+      ? inRepo(f.stub, ({ git }) => {
+          git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'detach'");
+        })
+      : setCursor(f, new Uint8Array([0xff, 0xfe, 0x7b, 0x00]));
+
+  /** A detach stopped with a rewrite checkpoint (pack bytes pending) written under its run. */
+  async function checkpointed() {
+    const { f, networkId } = await forked({ policy: { sliceObjects: 1 } });
+    let stopped = false;
+    await hooks(f, () => ({
+      onSlice: (cursor) => {
+        if (!stopped && cursor.phase === "write" && cursor.rewrite) {
+          stopped = true;
+          throw new Error("stopped at a rewrite checkpoint");
+        }
+      },
+    }));
+    const begun = await startDetach(f, networkId);
+    for (let i = 0; i < 50 && !stopped; i++) await inRepo(f.stub, (repo: RepoDO) => repo.alarm());
+    expect(stopped).toBe(true);
+    const cursor = (await readDetachCursor(f)) as DetachCursor;
+    const prefix = scratchPrefix(begun.newNetworkId, cursor.runId);
+    expect(await scratchKeys(f, prefix)).not.toEqual([]);
+    return { f, networkId, begun, prefix };
+  }
+
+  for (const loss of ["deleted", "not JSON"] as const) {
+    it(`a cursor ${loss} after a rewrite checkpoint: the detach started again deletes that run's scratch`, async () => {
+      const { f, networkId, begun, prefix } = await checkpointed();
+      await loseCursor(f, loss);
+      if (loss === "not JSON") expect(await driveDetach(f.stub)).toBe("failed");
+      expect(await f.stub.detachStatus()).toMatchObject({ state: "blocked" });
+      expect(await f.stub.resumeDetach({ fromStart: true })).toEqual({
+        ok: true,
+        fromStart: true,
+      });
+      expect(await driveDetach(f.stub)).toBe("done");
+      await expectDetached(f, networkId, begun.newNetworkId);
+      expect(await scratchKeys(f, prefix)).toEqual([]);
+    });
+
+    it(`a cursor ${loss} after a rewrite checkpoint: erasing the repository deletes that run's scratch`, async () => {
+      const { f, prefix } = await checkpointed();
+      await loseCursor(f, loss);
+      const outcome = await inRepo(f.stub, async ({ git }) => {
+        let outcome = await eraseRepository(git, env, f.id, undefined);
+        for (let k = 0; k < 5 && outcome === "partial"; k++)
+          outcome = await eraseRepository(git, env, f.id, undefined);
+        return outcome;
+      });
+      expect(outcome).toBe("erased");
+      expect(await scratchKeys(f, prefix)).toEqual([]);
+    });
+  }
+
   it("a cursor whose run id is no run id blocks as unreadable and starts again from the start", async () => {
     const { f, networkId } = await forked();
     const begun = await startDetach(f, networkId);
@@ -581,6 +645,7 @@ describe("detach recovery without its cursor", () => {
       blocked: { reason: "unreadable_cursor" },
     });
     expect(await f.stub.resumeDetach({ fromStart: true })).toEqual({ ok: true, fromStart: true });
+    expect((await readDetachCursor(f))?.runId).toBe(saved.runId);
     expect(await driveDetach(f.stub)).toBe("done");
     await expectDetached(f, networkId, begun.newNetworkId);
   });
