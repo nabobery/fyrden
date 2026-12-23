@@ -748,11 +748,14 @@ every plan, and not measured:
 
 A refused rewrite discards the output it was writing and its saved state.
 A refused repack, collection or merge of borrowed packs ends its job
-`failed` at once. The job's `last_error` starts with
-`rewrite_refused:` and names the limit, what the rewrite needed and the
-limit's value. A repack or collection also logs the warning `maintenance
-rewrite refused` with the fields `job`, `code`, `limit`, `needed` and
-`allowed`. The source
+`failed` at once, unless deleting what it wrote fails: that storage error
+ends the attempt instead, the job is tried again, and the retry, which
+cleans up again, is refused for the same limit (one refused for R2 calls
+may start a new output instead, as its recovery below does). The job's
+`last_error` starts with `rewrite_refused:` and names the limit, what the
+rewrite needed and the limit's value. A repack or collection also logs
+the warning `maintenance rewrite refused` with the fields `job`, `code`,
+`limit`, `needed` and `allowed`. The source
 packs stay live and readable, and pushes go on merging small packs (see
 Pack count).
 
