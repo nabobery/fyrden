@@ -490,6 +490,7 @@ export class CompactionPlan {
           throw new PackWriteError(
             "corrupt-source",
             `pack ${source.packId}: .idx offset ${offset} is repeated or outside the pack`,
+            source.packId,
           );
         }
         previous = offset;
@@ -554,16 +555,21 @@ export class CompactionPlan {
       try {
         header = decodeEntryHeader(bytes, 0, offset, Number.MAX_SAFE_INTEGER);
       } catch (error) {
-        throw new PackWriteError("corrupt-source", `entry header: ${(error as Error).message}`);
+        throw new PackWriteError(
+          "corrupt-source",
+          `entry header: ${(error as Error).message}`,
+          source.packId,
+        );
       }
       if (header === undefined)
-        throw new PackWriteError("corrupt-source", "entry header is truncated");
+        throw new PackWriteError("corrupt-source", "entry header is truncated", source.packId);
       if (header.kind === "ofs-delta") {
         const b = this.entryAt(s, header.baseOffset);
         if (b < 0) {
           throw new PackWriteError(
             "corrupt-source",
             `OFS_DELTA base at ${header.baseOffset} is not an entry`,
+            source.packId,
           );
         }
         this.#flags[g] = (this.#flags[g] as number) | FLAG_DELTA;
