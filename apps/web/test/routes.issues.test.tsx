@@ -782,6 +782,22 @@ describe("an issue's composer", () => {
     });
   });
 
+  it("keeps the close reason chosen when the close's comment is refused", async () => {
+    const refused = await close(
+      { intent: "close", state_reason: "not_planned", body: "Out of scope." },
+      403,
+    );
+    expect(refused.sent).toEqual(["POST /api/repos/ada/demo/issues/7/comments"]);
+    expect(refused.outcome).toMatchObject({
+      closeReason: "not_planned",
+      draft: { fields: { comment: "Out of scope." } },
+    });
+    const html = renderPage(IssuePage, "/ada/demo/issues/7", pageData({ permissions: ALL }), {
+      ...(refused.outcome as object),
+    }).replaceAll("<!-- -->", "");
+    expect(html).toMatch(/<option value="not_planned" selected="">Not planned<\/option>/);
+  });
+
   it("says the comment went, and keeps no draft of it, when only the state change is refused", async () => {
     const half = await close(
       { intent: "close", state_reason: "completed", body: "Fixed." },

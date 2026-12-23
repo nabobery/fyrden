@@ -80,14 +80,16 @@ export function PullHeader({
   active: "conversation" | "files" | "checks" | "conflicts" | "reviewers" | "code-owners";
   /**
    * The merge readiness, where the page read it: its conflicts decide the
-   * banner and the Conflicts tab (else the pull request's own mergeability).
+   * Conflicts tab (else the pull request's own mergeability) and alone
+   * show the banner.
    */
   status?: Pick<PullStatus, "conflicts" | "head_sha"> | null | undefined;
 }) {
   const page = pullPage(owner, repo, pull.number);
   const open = pull.state === "open";
   const readiness = status && status.head_sha === pull.head.sha ? status : null;
-  const conflicts = readiness ? conflicted(readiness) : pull.mergeable_state === "dirty";
+  const confirmed = readiness !== null && conflicted(readiness);
+  const conflicts = readiness ? confirmed : pull.mergeable_state === "dirty";
   return (
     <>
       <SubjectHeading
@@ -131,7 +133,7 @@ export function PullHeader({
           </Link>
         )}
       </nav>
-      {conflicts && open && active !== "conflicts" && (
+      {confirmed && open && active !== "conflicts" && (
         <section className="conflict-banner" aria-labelledby="conflict-banner-title">
           <h2 id="conflict-banner-title" className="conflict-banner-title">
             <span aria-hidden="true">✗</span> This branch has conflicts with{" "}

@@ -116,6 +116,16 @@ describe("the Checks tab", () => {
     expect((await load(context)).required).toBeNull();
   });
 
+  it("links Conflicts for an unmergeable pull request but claims no conflicts without readiness", async () => {
+    const { context } = api(
+      routes({ [`GET ${BASE}/pulls/7`]: () => json(pullRequest({ mergeable_state: "dirty" })) }),
+    );
+    const html = renderPage(PullChecks, "/ada/demo/pull/7/checks", await load(context));
+    expect(html).toContain('href="/ada/demo/pull/7/conflicts"');
+    expect(html).not.toContain("This branch has conflicts with");
+    expect(html).not.toContain("Resolve conflicts");
+  });
+
   it("keeps the page when a read fails or answers garbage", async () => {
     const { context } = api(
       routes({

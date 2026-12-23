@@ -1178,7 +1178,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       await see(lineField).toHaveValue("999");
       await lineField.fill("3");
       await app.getByRole("button", { name: "Add comment" }).click();
-      await see(plain.getByText("Said without a script")).toBeVisible();
+      await see(plain.locator(".thread", { hasText: "Said without a script" })).toBeVisible();
       await plain.goto(`${stack.origin}/${handle}/${name}/pull/${number}`);
       const composer = plain.getByRole("region", { name: "Add a comment" });
       await see(composer.getByLabel("Comment (Markdown)")).toBeVisible();

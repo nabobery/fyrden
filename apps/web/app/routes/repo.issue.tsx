@@ -141,9 +141,16 @@ type IssueScope = Scope & { owner: string; repo: string; number: number };
 type Result = EditResult<IssueScope> & {
   /** The composer's text was added as a comment before the state change was refused. */
   commented?: true;
+  /** A refused close's reason, chosen again on the page. */
+  closeReason?: CloseReason;
   /** A duplicate close refused, with the number it was sent with. */
   duplicateOf?: string;
 };
+
+const CLOSE_REASONS = ["completed", "not_planned", "duplicate"] as const;
+type CloseReason = (typeof CLOSE_REASONS)[number];
+const isCloseReason = (value: string): value is CloseReason =>
+  (CLOSE_REASONS as readonly string[]).includes(value);
 
 function draftOf(form: FormData): Written | undefined {
   switch (field(form, "intent")) {
@@ -270,14 +277,14 @@ export async function action({
     }
     case "close": {
       const reason = field(form, "state_reason");
-      if (!["completed", "not_planned", "duplicate"].includes(reason))
-        return { error: "Choose why it is closed.", scope };
+      if (!isCloseReason(reason)) return { error: "Choose why it is closed.", scope };
       const duplicate = positiveId(field(form, "duplicate_of"));
       if (reason === "duplicate" && duplicate === null)
         return {
           error: "Name the issue or pull request it duplicates.",
           scope,
           draft: { fields: { comment: rawField(form, "body") }, version: sender.version },
+          closeReason: reason,
           duplicateOf: field(form, "duplicate_of"),
         };
       const closed = await withComment("close", {
@@ -285,9 +292,12 @@ export async function action({
         state_reason: reason,
         ...(reason === "duplicate" && { duplicate_of: duplicate }),
       });
-      return reason === "duplicate" && closed.error !== undefined
-        ? { ...closed, duplicateOf: field(form, "duplicate_of") }
-        : closed;
+      if (closed.error === undefined) return closed;
+      return {
+        ...closed,
+        closeReason: reason,
+        ...(reason === "duplicate" && { duplicateOf: field(form, "duplicate_of") }),
+      };
     }
     case "reopen":
       return withComment("reopen", { state: "open" });
@@ -530,6 +540,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
       ? result
       : undefined;
   const duplicateOf = own?.duplicateOf;
+  const closeReason = own?.closeReason ?? "completed";
   const drafts = useDrafts(
     `${owner}/${repo}#${issue.number}:${viewer ?? "anonymous"}`,
     useMemo(() => (own?.commented ? { ok: "comment" } : own), [own]),
@@ -723,11 +734,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
                     <label htmlFor="close-reason" className="inline">
                       Close as
                     </label>{" "}
-                    <select
-                      id="close-reason"
-                      name="state_reason"
-                      defaultValue={duplicateOf === undefined ? "completed" : "duplicate"}
-                    >
+                    <select id="close-reason" name="state_reason" defaultValue={closeReason}>
                       <option value="completed">Completed</option>
                       <option value="not_planned">Not planned</option>
                       {/* Marking a duplicate takes triage, the author's own issue included. */}
