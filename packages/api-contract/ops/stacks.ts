@@ -265,7 +265,7 @@ export const landStack = defineOperation({
       .array(z.number().int())
       .nullable()
       .describe(
-        "Layers the land rebases whose approvals the trunk's rules (`dismiss_stale_reviews_on_push` with approvals required, or `require_last_push_approval`) then no longer count: the land pauses before each (`layer_not_ready`, detail `approval_required`) until it is approved again. Null for a resume.",
+        "Layers the land rebases whose approvals the trunk's rules (`dismiss_stale_reviews_on_push` with approvals or a code owners' review required, or `require_last_push_approval`) may then no longer count, erring toward listing one. The land pauses before each layer short of approvals (`layer_not_ready`, detail `approval_required`) until it is approved again; one short only of its code owners' review, which the merge judges, pauses at its merge (`merge_refused`). Null for a resume.",
       ),
     land: StackLand.nullable().describe("Null for a dry run."),
   }),
