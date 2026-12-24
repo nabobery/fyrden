@@ -17,6 +17,7 @@ import {
 } from "../components/pull-timeline.js";
 import { Reactions } from "../components/reactions.js";
 import { ReviewForm } from "../components/review-form.js";
+import { StackStrip } from "../components/stack-strip.js";
 import { SubjectSidebar } from "../components/subject-sidebar.js";
 import {
   apiCall,
@@ -60,6 +61,14 @@ import {
   submitReview,
 } from "../lib/pulls.server.js";
 import { reactionCall } from "../lib/reactions.js";
+import {
+  readinessOf,
+  STACK_READINESS,
+  type StackReadiness,
+  type StackSummary,
+  shownStack,
+  withReadiness,
+} from "../lib/stacks.js";
 import { isMetaIntent, META_DONE } from "../lib/subject-meta.js";
 import { metaCall } from "../lib/subject-meta.server.js";
 import { pageUrl } from "../lib/target.js";
@@ -155,27 +164,42 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const pull = await pulling;
   const open = pull.state === "open";
   const head = encodeURIComponent(pull.head.sha);
-  const [session, [comments, reviews, repo], readiness, checkRuns, statuses] = await Promise.all([
-    checkingSession,
-    independent,
-    open ? optionalRead(() => apiCall<PullStatus>(context, request, "GET", `${api}/status`)) : null,
-    optionalRead(() =>
-      apiCall<CheckRunsPage>(
-        context,
-        request,
-        "GET",
-        `${repoApi}/commits/${head}/check-runs?per_page=100`,
+  // Each layer's readiness costs what a status read of each does: only when asked for.
+  const judged = open && url.searchParams.get(STACK_READINESS) === "readiness";
+  const [session, [comments, reviews, repo], readiness, stacked, stackJudged, checkRuns, statuses] =
+    await Promise.all([
+      checkingSession,
+      independent,
+      open
+        ? optionalRead(() => apiCall<PullStatus>(context, request, "GET", `${api}/status`))
+        : null,
+      open
+        ? optionalRead(() => apiCall<StackSummary>(context, request, "GET", `${api}/stack/summary`))
+        : null,
+      judged
+        ? optionalRead(() => apiCall<StackReadiness>(context, request, "GET", `${api}/stack`))
+        : null,
+      optionalRead(() =>
+        apiCall<CheckRunsPage>(
+          context,
+          request,
+          "GET",
+          `${repoApi}/commits/${head}/check-runs?per_page=100`,
+        ),
       ),
-    ),
-    optionalRead(() =>
-      apiCall<CombinedStatus>(
-        context,
-        request,
-        "GET",
-        `${repoApi}/commits/${head}/status?per_page=100`,
+      optionalRead(() =>
+        apiCall<CombinedStatus>(
+          context,
+          request,
+          "GET",
+          `${repoApi}/commits/${head}/status?per_page=100`,
+        ),
       ),
-    ),
-  ]);
+    ]);
+  const stack = stacked?.state === "read" ? shownStack(stacked.body) : null;
+  // Readiness is read once, when asked for: paging the timeline does not read it again.
+  const browsed = new URL(url);
+  browsed.searchParams.delete(STACK_READINESS);
   // Judged on the head this page shows, or not shown: a push between the reads moves it.
   const status =
     readiness?.state === "read" && sameSubject(readiness.body, pull) ? readiness.body : null;
@@ -253,20 +277,33 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     timeline: inOrder(items),
     commentPages: fromPermalink(
       pageLinks(
-        withoutPermalink(url),
+        withoutPermalink(browsed),
         "comments",
         shownComments.next && writeContinuation(shownComments.next),
       ),
-      linked === null ? null : url,
+      linked === null ? null : browsed,
     ),
     // The comment a permalink named; `missing` when it is not this one's now (deleted, or another's).
     linked: linked === null ? null : { id: linked, missing: shownComments.items[0]?.id !== linked },
     reviewPages: pageLinks(
-      url,
+      browsed,
       "reviews",
       shownReviews.next && writeContinuation(shownReviews.next),
     ),
     status,
+    stack,
+    stackReadiness:
+      !judged || !stack
+        ? null
+        : stackJudged?.state === "read"
+          ? readinessOf(stackJudged.body, stack, {
+              number: pull.number,
+              headSha: pull.head.sha,
+              baseRef: pull.base.ref,
+              draft: pull.draft,
+            })
+          : ({ state: "unread" } as const),
+    stackReadinessLink: withReadiness(pageUrl(url), true),
     checkRuns,
     statuses,
     // What the viewer's role allows (none when the repository could not be read).
@@ -548,6 +585,9 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
     commentPages,
     reviewPages,
     status,
+    stack,
+    stackReadiness,
+    stackReadinessLink,
     permissions,
     checkRuns,
     statuses,
@@ -591,6 +631,16 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
         active="conversation"
         status={status}
       />
+      {stack && (
+        <StackStrip
+          owner={owner}
+          repo={repo}
+          number={pull.number}
+          stack={stack}
+          readiness={stackReadiness}
+          readinessLink={stackReadinessLink}
+        />
+      )}
       {!loaderData.viewerKnown && (
         <p className="muted" role="status">
           Your session could not be checked just now

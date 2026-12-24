@@ -122,6 +122,7 @@ const SCREENS: readonly Screen[] = [
     title: (a) => `${OPEN_PULL_TITLE} · Pull request #${a.pulls.open} · ${IN_REPO}`,
     signedIn: true,
     forcedColors: true,
+    drawn: (page) => see(page.getByRole("navigation", { name: "Stack" })).toBeVisible(),
   },
   {
     name: "pull-files",

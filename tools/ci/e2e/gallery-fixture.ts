@@ -98,7 +98,13 @@ const DISK_CACHE_TS = CACHE_TS.replace(
 
 export interface PushedAtlas {
   readonly open: { readonly number: number; readonly head: { readonly sha: string } };
-  branch(name: string, files: Record<string, string>, message: string): Promise<void>;
+  /** A branch off `from` (main unless given) with one commit, pushed. */
+  branch(
+    name: string,
+    files: Record<string, string>,
+    message: string,
+    from?: string,
+  ): Promise<void>;
 }
 
 /**
@@ -135,8 +141,13 @@ export async function pushAtlas(stack: WebStack): Promise<PushedAtlas> {
     await git(["commit", "-q", "-m", message]);
     commits += 1;
   };
-  const branch = async (name: string, files: Record<string, string>, message: string) => {
-    await git(["checkout", "-q", "-b", name, "main"]);
+  const branch = async (
+    name: string,
+    files: Record<string, string>,
+    message: string,
+    from = "main",
+  ) => {
+    await git(["checkout", "-q", "-b", name, from]);
     await commit(files, message);
     await git(["push", "-q", remote, name]);
     await git(["checkout", "-q", "main"]);
@@ -271,6 +282,22 @@ export async function seedAtlas(stack: WebStack): Promise<Atlas> {
   });
   await stack.rest("POST", "/agents", { handle: "atlas-bot", display_name: "Atlas bot" });
   await stack.rest("POST", "/agents/atlas-bot/tokens", { type: "pat", expires_in_days: 30 });
+
+  // A layer stacked on the open pull request, so that its page shows the stack.
+  await branch(
+    "feature/disk-cache-tests",
+    {
+      "src/lib/disk.test.ts":
+        'import { flush } from "./disk.js";\n\nflush("k", new Uint8Array(1));\n',
+    },
+    "Test the disk cache",
+    "feature/disk-cache",
+  );
+  await stack.rest("POST", `${repo}/pulls`, {
+    title: "Test the disk cache",
+    head: "feature/disk-cache-tests",
+    base: "feature/disk-cache",
+  });
 
   await stack.rest(
     "POST",
