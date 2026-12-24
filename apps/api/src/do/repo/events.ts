@@ -584,12 +584,29 @@ export class RepoEvents {
   }
 
   /**
-   * The repository's visibility and how many times it changed; null before
-   * its identity is recorded.
+   * The repository's visibility and its change count (each change, and
+   * each change to public begun, counts); null before its identity is
+   * recorded.
    */
   visibilityState(): { readonly visibility: RepoRow["visibility"]; readonly gen: number } | null {
     const meta = this.#meta();
     return meta?.visibility ? { visibility: meta.visibility, gen: meta.visibility_gen } : null;
+  }
+
+  /**
+   * Counts a change to public before the directory is told of it
+   * (`holdBackAsPublic`): the directory says public at the new count,
+   * which no late copy of an earlier change outranks and at which this
+   * object's own copy puts it back should the change not commit.
+   */
+  reserveVisibilityChange(): number {
+    const gen = (this.#meta() as MetaRow).visibility_gen + 1;
+    this.#exec(
+      "events.visibility_reserve",
+      "UPDATE repo_meta SET visibility_gen = ? WHERE id = 1",
+      gen,
+    );
+    return gen;
   }
 
   /**

@@ -205,7 +205,7 @@ const objectState = () => stub().visibilityState();
 async function restoreFromPublic(): Promise<void> {
   await inRepo(stub(), (r: RepoDO) =>
     r.git.context.storage.sql.exec(
-      "UPDATE repo_meta SET visibility = 'public', visibility_gen = 1 WHERE id = 1",
+      "UPDATE repo_meta SET visibility = 'public', visibility_gen = 2 WHERE id = 1",
     ),
   );
   await env.DIRECTORY.prepare(
@@ -221,7 +221,7 @@ describe("repos.visibility.set", () => {
     expect(await surfaces(stranger)).toEqual(REFUSED);
     const made = await setVisibility("public");
     expect(made).toMatchObject({ status: 200, body: { visibility: "public" } });
-    expect(await directoryRow()).toEqual({ visibility: "public", visibility_gen: 1 });
+    expect(await directoryRow()).toEqual({ visibility: "public", visibility_gen: 2 });
     await participate(stranger);
     await commentToFeeds();
     expect(await surfaces(stranger)).toEqual(READABLE);
@@ -233,7 +233,7 @@ describe("repos.visibility.set", () => {
       status: 200,
       body: { visibility: "private" },
     });
-    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 2 });
+    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 3 });
     expect(await surfaces(stranger)).toEqual(REFUSED);
     expect(await surfaces(owner)).toEqual({ ...READABLE, collaborators: 200, feed: 0 });
   });
@@ -250,7 +250,7 @@ describe("repos.visibility.set", () => {
     };
     const pending = await setVisibility("private");
     expect(pending).toMatchObject({ status: 503, body: { code: "visibility_sync_pending" } });
-    expect(await directoryRow()).toEqual({ visibility: "public", visibility_gen: 1 });
+    expect(await directoryRow()).toEqual({ visibility: "public", visibility_gen: 2 });
     expect((await resolveRepo(env, owner.handle, repo.name))?.visibility).toBe("public");
     expect(await surfaces(stranger)).toEqual(REFUSED);
 
@@ -261,18 +261,18 @@ describe("repos.visibility.set", () => {
       status: 200,
       body: { visibility: "private" },
     });
-    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 2 });
+    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 3 });
     expect(await tasksVersion(owner.principalId)).toBeGreaterThan(before);
     expect(await surfaces(stranger)).toEqual(REFUSED);
   });
 
   it("holds the directory back first when making a repository public, and puts it back when the object does not commit", async () => {
     visibilityHooks.beforeObjectCommit = async () => {
-      expect(await directoryRow()).toEqual({ visibility: "public", visibility_gen: 0 });
+      expect(await directoryRow()).toEqual({ visibility: "public", visibility_gen: 1 });
       throw new Error("the repository object stopped");
     };
     expect((await setVisibility("public")).status).toBe(500);
-    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 0 });
+    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 1 });
     expect(await surfaces(stranger)).toEqual(REFUSED);
   });
 
@@ -305,8 +305,8 @@ describe("repos.visibility.set", () => {
     release();
     expect((await first).body).toMatchObject({ visibility: "public" });
     expect((await second).body).toMatchObject({ visibility: "private" });
-    expect(await objectState()).toEqual({ visibility: "private", gen: 2 });
-    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 2 });
+    expect(await objectState()).toEqual({ visibility: "private", gen: 3 });
+    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 3 });
   });
 
   it("keeps a repository made private so through a restore of its object from when it was public", async () => {
@@ -314,9 +314,9 @@ describe("repos.visibility.set", () => {
     expect((await setVisibility("private")).status).toBe(200);
     await restoreFromPublic();
     expect((await api("GET", path, stranger.token)).status).toBe(404);
-    expect(await objectState()).toEqual({ visibility: "private", gen: 3 });
+    expect(await objectState()).toEqual({ visibility: "private", gen: 4 });
     expect((await setVisibility("private")).status).toBe(200);
-    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 3 });
+    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 4 });
   });
 
   it("keeps a repository made private through a restore even when the directory missed the change", async () => {
@@ -326,17 +326,17 @@ describe("repos.visibility.set", () => {
     };
     expect((await setVisibility("private")).status).toBe(503);
     delete visibilityHooks.afterObjectCommit;
-    expect(await directoryRow()).toEqual({ visibility: "public", visibility_gen: 1 });
+    expect(await directoryRow()).toEqual({ visibility: "public", visibility_gen: 2 });
     await restoreFromPublic();
     expect((await api("GET", path, stranger.token)).status).toBe(404);
-    expect(await objectState()).toEqual({ visibility: "private", gen: 2 });
+    expect(await objectState()).toEqual({ visibility: "private", gen: 3 });
   });
 
   it("takes a public repository private on a restore, for an administrator to make public again", async () => {
     expect((await setVisibility("public")).status).toBe(200);
     await restoreFromPublic();
     expect((await api("GET", path, stranger.token)).status).toBe(404);
-    expect(await objectState()).toEqual({ visibility: "private", gen: 2 });
+    expect(await objectState()).toEqual({ visibility: "private", gen: 3 });
     expect((await setVisibility("public")).status).toBe(200);
     expect((await api("GET", path, stranger.token)).status).toBe(200);
   });
@@ -347,7 +347,26 @@ describe("repos.visibility.set", () => {
     expect(await syncDirectoryVisibility(env, repo.id, { visibility: "public", gen: 1 })).toBe(
       false,
     );
-    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 2 });
+    expect(await directoryRow()).toEqual({ visibility: "private", visibility_gen: 3 });
+  });
+
+  it("keeps the directory public through a late copy of an earlier change while the repository is made public", async () => {
+    expect((await setVisibility("public")).status).toBe(200);
+    expect((await setVisibility("private")).status).toBe(200);
+    const earlier = await objectState();
+    let during: Awaited<ReturnType<typeof directoryRow>> = null;
+    visibilityHooks.beforeObjectCommit = async () => {
+      if (earlier === "gone" || earlier === "not_ready") throw new Error("no visibility");
+      await syncDirectoryVisibility(env, repo.id, earlier);
+      during = await directoryRow();
+    };
+    visibilityHooks.afterObjectCommit = async () => {
+      throw new Error("the directory is unavailable");
+    };
+    expect((await setVisibility("public")).status).toBe(503);
+    expect(await objectState()).toMatchObject({ visibility: "public" });
+    expect(during).toMatchObject({ visibility: "public" });
+    expect(await directoryRow()).toMatchObject({ visibility: "public" });
   });
 
   it("turns off a public repository's plain http webhooks when it is made private", async () => {

@@ -1706,23 +1706,29 @@ export class RepoDO extends MigratingDO {
       input.actor.principal,
       input.actor.grantId ?? null,
     );
+    const refusalNow = () => {
+      const refused = this.#captureRefusal();
+      return refused
+        ? fail(refused.status, refused.code, refused.error)
+        : !this.events.canEmit()
+          ? fail(409, "repo_not_ready", "The repository is not ready yet; try again shortly.")
+          : ![input.actor.principal, ...ceilings].every((p) => this.acl.allows(p, "admin"))
+            ? fail(404, "repo_not_found", "You no longer administer this repository.")
+            : undefined;
+    };
     const before = this.events.visibilityState();
     try {
-      if (before && input.visibility === "public" && before.visibility !== "public")
-        await holdBackAsPublic(this.env, this.#repoId(), before.gen);
+      if (before && input.visibility === "public" && before.visibility !== "public") {
+        const early = refusalNow();
+        if (early) return early;
+        await holdBackAsPublic(this.env, this.#repoId(), this.events.reserveVisibilityChange());
+      }
       await visibilityHooks.beforeObjectCommit?.(this.#repoId());
     } catch (error) {
       await this.#copyVisibility().catch(() => false);
       throw error;
     }
-    const refused = this.#captureRefusal();
-    const refusal = refused
-      ? fail(refused.status, refused.code, refused.error)
-      : !this.events.canEmit()
-        ? fail(409, "repo_not_ready", "The repository is not ready yet; try again shortly.")
-        : ![input.actor.principal, ...ceilings].every((p) => this.acl.allows(p, "admin"))
-          ? fail(404, "repo_not_found", "You no longer administer this repository.")
-          : undefined;
+    const refusal = refusalNow();
     if (refusal) {
       await this.#copyVisibility().catch(() => false);
       return refusal;

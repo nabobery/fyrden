@@ -1038,11 +1038,13 @@ export async function syncDirectoryVisibility(
 
 /**
  * Before the repository object makes a repository public: the directory
- * says public first, at the object's count `gen`, so what holds back for a
- * public repository (runner claims, CI secrets scoped to private
- * repositories) does so before anyone else may read it. A directory with
- * a newer count changes nothing. Should the object not take the change,
- * `syncDirectoryVisibility` with what it has puts the directory back.
+ * says public first, at `gen`, the count the object reserved for the
+ * change (`reserveVisibilityChange`), so what holds back for a public
+ * repository (runner claims, CI secrets scoped to private repositories)
+ * does so before anyone else may read it, and no late copy of an earlier
+ * change (a lower count) takes it back meanwhile. A directory at `gen` or
+ * newer changes nothing. Should the object not take the change,
+ * `syncDirectoryVisibility` with what it has (at `gen`) puts it back.
  */
 export async function holdBackAsPublic(
   env: Env,
@@ -1052,8 +1054,8 @@ export async function holdBackAsPublic(
 ): Promise<void> {
   metrics?.count("d1.query", { db: "directory", op: "repo_visibility" });
   await env.DIRECTORY.prepare(
-    `UPDATE repos SET visibility = 'public', updated_at = ?3
-     WHERE id = ?1 AND visibility_gen <= ?2 AND visibility <> 'public'`,
+    `UPDATE repos SET visibility = 'public', visibility_gen = ?2, updated_at = ?3
+     WHERE id = ?1 AND visibility_gen < ?2`,
   )
     .bind(repoId, gen, clock())
     .run();
