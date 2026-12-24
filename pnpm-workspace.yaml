@@ -8,6 +8,7 @@ catalog:
   "@biomejs/biome": 2.6.11
   "@cloudflare/vite-plugin": 1.67.0
   "@cloudflare/vitest-plugin": 1.4.12
+  "@modelcontextprotocol/client": 2.6.0
   "@modelcontextprotocol/server": 2.6.0
   "@msw/cloudflare": 0.2.0
   # Opening libsodium sealed boxes (XSalsa20-Poly1305, HSalsa20, BLAKE2b) for CI

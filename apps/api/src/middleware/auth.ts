@@ -217,8 +217,11 @@ export async function authenticate(
 export const requireAuth = (
   policy: "by-method" | "read" = "by-method",
   resource: Resource = "api",
-  /** `git`: the route is part of git's transport (a chunked upload session). */
-  options: { readonly git?: boolean } = {},
+  /**
+   * `git`: the route is part of git's transport (a chunked upload session).
+   * `challengeScope`: the scopes a request with no credential is told it needs.
+   */
+  options: { readonly git?: boolean; readonly challengeScope?: (c: Context) => string } = {},
 ) =>
   createMiddleware<{ Bindings: Env; Variables: AuthVariables }>(async (c, next) => {
     const mode: VerifyMode = policy === "read" || READ_METHODS.has(c.req.method) ? "read" : "write";
@@ -227,7 +230,12 @@ export const requireAuth = (
     if (!auth.ok) {
       if (auth.reason === "missing") {
         return problem(c, 401, "unauthenticated", "A token is required.", {
-          "WWW-Authenticate": bearerChallenge(origin, resource),
+          "WWW-Authenticate": bearerChallenge(
+            origin,
+            resource,
+            undefined,
+            options.challengeScope?.(c),
+          ),
         });
       }
       if (auth.reason === "rate_limited") {

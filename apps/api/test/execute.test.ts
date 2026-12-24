@@ -309,6 +309,69 @@ describe("executeOperation", () => {
   });
 });
 
+describe("executeOperation's permission decision (onPermission)", () => {
+  const pat = (scopes: string[]) =>
+    ({ ...record, type: "pat", grantId: null, scopes }) as TokenRecord;
+
+  it("names the scope a token lacks alone, before the handler would run", async () => {
+    const decided = vi.fn();
+    const handler = vi.fn(async () => ({ ok: true }));
+    const c: OpContext = { ...ctx("write", true), auth: pat(["contents:read"]) };
+    const result = await executeOperation(
+      { ...writeOp, permission: "contents:write" },
+      handler,
+      c,
+      { value: "x" },
+      { onPermission: decided },
+    );
+    expect(result).toMatchObject({ ok: false, problem: { code: "missing_permission" } });
+    expect(decided.mock.calls).toEqual([["contents:write"]]);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("names none once the permission passes, before the handler runs", async () => {
+    const decided = vi.fn();
+    const handler = vi.fn(async () => {
+      expect(decided.mock.calls).toEqual([[undefined]]);
+      return { ok: true };
+    });
+    const c: OpContext = { ...ctx("write", true), auth: pat(["contents:write"]) };
+    await executeOperation(
+      { ...writeOp, permission: "contents:write" },
+      handler,
+      c,
+      { value: "x" },
+      {
+        onPermission: decided,
+      },
+    );
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it("is not asked for a refusal before the permission check", async () => {
+    for (const [name, op, c] of [
+      ["primary re-verification fails", writeOp, ctx("read", false)],
+      [
+        "a session's alone",
+        { ...writeOp, permission: "emails:read" },
+        { ...ctx("write", true), auth: pat([]) },
+      ],
+    ] as const) {
+      const decided = vi.fn();
+      const result = await executeOperation(
+        op as OperationDef,
+        vi.fn(),
+        c,
+        { value: "x" },
+        {
+          onPermission: decided,
+        },
+      );
+      expect([name, result.ok, decided.mock.calls]).toEqual([name, false, []]);
+    }
+  });
+});
+
 describe("executeOperation with an Idempotency-Key", () => {
   const keyed = (key: string, tokenId = "tok_idem") => {
     const auth = { ...record, id: tokenId } as TokenRecord;

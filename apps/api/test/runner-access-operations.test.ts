@@ -785,23 +785,27 @@ describe("who may", () => {
           true,
         ]);
       }
-    for (const token of [
-      agent.own,
-      (await agentFor(f.owner, ["metadata:read"], undefined, `${ORIGIN}/mcp`)).delegated,
-    ])
-      for (const [tool, input] of [
-        ["list_org_runners", {}],
-        ["get_org_runner", { runner_id: runner.id }],
-        ["update_org_runner_access", { runner_id: runner.id, allows_public: true }],
-        ["add_org_runner_repo", { runner_id: runner.id, repository_id: f.repo.id }],
-        ["remove_org_runner_repo", { runner_id: runner.id, repository_id: f.repo.id }],
-        ["delete_org_runner", { runner_id: runner.id }],
-        ["cancel_org_runner_registration_tokens", {}],
-      ] as const)
-        expect([
-          tool,
-          (await callTool(token, tool, { org: f.org.login, ...input })).isError,
-        ]).toEqual([tool, true]);
+    const underScoped = (await agentFor(f.owner, ["metadata:read"], undefined, `${ORIGIN}/mcp`))
+      .delegated;
+    for (const [tool, input] of [
+      ["list_org_runners", {}],
+      ["get_org_runner", { runner_id: runner.id }],
+      ["update_org_runner_access", { runner_id: runner.id, allows_public: true }],
+      ["add_org_runner_repo", { runner_id: runner.id, repository_id: f.repo.id }],
+      ["remove_org_runner_repo", { runner_id: runner.id, repository_id: f.repo.id }],
+      ["delete_org_runner", { runner_id: runner.id }],
+      ["cancel_org_runner_registration_tokens", {}],
+    ] as const) {
+      const args = { org: f.org.login, ...input };
+      expect([tool, (await callTool(agent.own, tool, args)).isError]).toEqual([tool, true]);
+      // Refused in-band where agents may not call it at all; where a missing scope alone
+      // refuses it, as the HTTP 403 a client steps up from.
+      const refused = await callTool(underScoped, tool, args).then(
+        (answer) => answer.isError && JSON.parse(answer.text).code === "principal_type_not_allowed",
+        (error: Error) => /^MCP 403: .*"code":"insufficient_scope"/.test(error.message),
+      );
+      expect([tool, refused]).toEqual([tool, true]);
+    }
     expect(await body(get(f, runner))).toMatchObject({ ...DEFAULT, revoked_at: null });
     expect(await auditOf(runner.id, "ci.runner.access")).toEqual([]);
   });

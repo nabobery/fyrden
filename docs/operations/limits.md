@@ -1323,7 +1323,25 @@ toolsets, comma-separated or repeated: `account`, `activity`, `admin`, `ci`,
 2025 revision's batch that holds one lists every tool. The list is a hint,
 never authorization: `tools/call`
 dispatches every tool, whatever the list showed, and the executor checks each
-call as REST does. The list is worked out from the credential as the
+call as REST does, with one exception: a single `tools/call` the executor
+refuses only because the token lacks the tool's scope (a scope a token may
+carry, for a principal type, credential and delegation the tool takes, and
+not an instance permission its principal lacks), once every check before
+the permission has passed (maintenance, the rate limit, re-verification on
+the primary, the principal type), answers HTTP 403
+`insufficient_scope` with `WWW-Authenticate: Bearer error="insufficient_scope",
+scope="<the tool's permission>", resource_metadata="<the 401's>"`, so a
+client can authorize again with it (step-up; verified:
+[MCP authorization, Runtime Insufficient Scope Errors](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)).
+Every other refusal stays the tool's result. The answer waits only for that
+check, not for the tool: once it passes, the SDK's answer is sent as it
+streams. A 401 for a request with no
+credential names in `scope` the permission of the tool a single
+`tools/call` names (from its `Mcp-Name` header: the body of a request with
+no credential is read only where anonymous reads are on), or else every
+scope, the metadata's `scopes_supported`, which a client asks for when a
+challenge names none (verified: the same page, "Scope Selection
+Strategy"). The list is worked out from the credential as the
 isolate's token cache has it (up to 30 seconds old), while a write, or a
 read that asks for it, re-verifies the token on the directory's primary
 before it runs. A refusal names the tool by its MCP name; a resource read the operation
@@ -1870,8 +1888,14 @@ alone (see Configuration variables):
 
 - `FYRDEN_ANONYMOUS_READS=on`: `GET /repos/{owner}/{repo}` of a public
   repository, with no credential at all, answers its summary, with
-  `Cache-Control: no-store`. No other operation is served anonymously; they
-  answer 401 as without the setting.
+  `Cache-Control: no-store`; so does MCP's `get_repo`. No other operation is
+  served anonymously; they answer 401 as without the setting. At `/mcp` a
+  request with no credential may send only `initialize`,
+  `notifications/initialized`, `ping`, `server/discover`, `tools/list`
+  (which lists `get_repo` alone; `?toolset=` narrows the list, not what a
+  call reaches) and a `tools/call` of `get_repo`, one message at a time;
+  anything else (another tool, resources, prompts, `subscriptions/listen`,
+  a batch) answers 401 with the Bearer challenge.
 - `FYRDEN_ANONYMOUS_GIT=on`: git fetch and clone (`git-upload-pack`) of a
   public repository with no credential. Apart from the API setting because a
   pack costs far more CPU than an API read.
@@ -1879,8 +1903,9 @@ alone (see Configuration variables):
 A request counts as anonymous only with no `Authorization` header and no
 session header: a credential presented, valid or not, is checked and refused
 as before. One without a client address (`CF-Connecting-IP`) is never served
-anonymously. Before anything reads storage, each address takes one request
-from its own bucket; past it, 429 `rate_limited` with `Retry-After: 60`.
+anonymously. Before anything reads storage (or, at `/mcp`, the request's
+body), each address takes one request from its own bucket; past it, 429
+`rate_limited` with `Retry-After: 60`.
 Whether a repository is public is asked of its repository object on every
 request, never taken from a cached directory entry. A private repository and
 a missing one answer the same: 404 `repo_not_found` from the API, and from

@@ -167,9 +167,9 @@ const MOUNTS: readonly Mount[] = [
   },
   {
     routes: ["ALL /mcp"],
-    handlers: 3,
-    auth: "a bearer token; each tool is a registry operation run by the same executor as REST",
-    test: "mcp.test.ts",
+    handlers: 5,
+    auth: "a bearer token; each tool is a registry operation run by the same executor as REST; with no credential, the handshake, tools/list and the tools with an anonymous handler where the deployment serves anonymous reads",
+    test: ["mcp.test.ts", "mcp.anonymous.test.ts"],
   },
   {
     routes: ["GET /unsubscribe", "HEAD /unsubscribe", "POST /unsubscribe"],

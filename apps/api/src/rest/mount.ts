@@ -247,7 +247,7 @@ const noStoreWhenAsked =
     if (op.noStore) c.res.headers.set("Cache-Control", "private, no-store");
   };
 
-function anonymousContext(c: AppContext, clientIp: string): AnonymousOpContext {
+export function anonymousContext(c: AppContext, clientIp: string): AnonymousOpContext {
   return {
     env: c.env,
     log: c.get("log"),

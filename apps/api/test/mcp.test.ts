@@ -2,6 +2,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env, exports } from "cloudflare:workers";
 import { mcpInput, mcpTools, type OperationDef, registry } from "@fyrden/api-contract";
 import { isPermission, permissionDef } from "@fyrden/domain";
+import { uniqueId } from "@fyrden/testing";
 import {
   createMcpHandler,
   McpServer,
@@ -418,14 +419,22 @@ describe("tools/list narrowing", () => {
     });
 
     const owner = await user();
+    const repo = uniqueId("r");
+    expect((await api("POST", "/user/repos", owner.token, { name: repo })).status).toBe(201);
     const readOnly = await scopedToken(owner.principalId, ["metadata:read"]);
     const createIssue = toolOf("issues.create");
     expect((await listed(readOnly)).names).not.toContain(createIssue);
-    const missing = await call(readOnly, createIssue, { owner: "o", repo: "r", title: "t" });
-    expect(JSON.parse(missing.content[0]?.text ?? "{}")).toMatchObject({
+    // Only a scope the token lacks refuses it: an HTTP 403 asks for it (mcp.anonymous.test.ts).
+    const missing = await rpc(
+      "tools/call",
+      { name: createIssue, arguments: { owner: owner.handle, repo, title: "t" } },
+      `Bearer ${readOnly}`,
+    );
+    expect(missing.status).toBe(403);
+    expect(await missing.json()).toMatchObject({
       status: 403,
-      code: "missing_permission",
-      detail: `${createIssue} needs the issues:write permission.`,
+      code: "insufficient_scope",
+      detail: `${createIssue} needs the issues:write scope.`,
     });
 
     const delegated = await agentFor(owner, ["grants:read"], undefined, MCP);

@@ -9,7 +9,13 @@ import {
   type Problem,
   type ProblemInit,
 } from "@fyrden/api-contract";
-import { checkOperation, isPermission, permissionDef } from "@fyrden/domain";
+import {
+  checkOperation,
+  isPermission,
+  isScope,
+  type Permission,
+  permissionDef,
+} from "@fyrden/domain";
 import type { AuthState } from "../middleware/auth.js";
 import { MAINTENANCE_RETRY_MS, readModelMaintenance } from "../read-model/maintenance.js";
 import { PublicReads } from "../repos/public-reads.js";
@@ -252,6 +258,27 @@ export function hasPermission(
 }
 
 /**
+ * The scope a token lacks for `op`: one a token may carry, for a principal
+ * type, credential and delegation `op` takes, and not an instance permission
+ * its principal does not hold. Undefined otherwise.
+ */
+function missingScope(
+  op: OperationDef,
+  auth: Pick<TokenRecord, "type" | "principalType" | "isInstanceAdmin" | "scopes" | "grantId">,
+): Permission | undefined {
+  if (!isScope(op.permission) || sessionRefusal(op, auth) !== undefined) return;
+  if (!op.principals.includes(auth.principalType)) return;
+  if (op.refusesDelegated && auth.grantId !== null) return;
+  if (permissionDef(op.permission).resource === "instance" && !auth.isInstanceAdmin) return;
+  const decision = checkOperation(op.permission, {
+    actorType: auth.principalType,
+    isInstanceAdmin: auth.isInstanceAdmin,
+    scopes: auth.scopes,
+  });
+  return !decision.allow && decision.reason === "scope" ? op.permission : undefined;
+}
+
+/**
  * The request's credential as the directory's primary has it now (the
  * request's own record when it was verified there): what a write, or a
  * read that must see revocation at once, goes on. A refusal says why, as a
@@ -319,6 +346,13 @@ export async function executeOperation(
     readonly idempotencyKey?: string;
     /** What refusals call the operation: its MCP tool name over MCP; its id by default. */
     readonly name?: string;
+    /**
+     * Told when the permission check decides, before input is parsed or the
+     * handler runs: the scope the token lacks when that alone refuses it
+     * (`missingScope`: authorizing again with it can succeed), else nothing.
+     * Not told when a check before it refuses.
+     */
+    readonly onPermission?: (insufficientScope: Permission | undefined) => void;
   } = {},
 ): Promise<OpResult> {
   const name = options.name ?? op.id;
@@ -367,10 +401,12 @@ export async function executeOperation(
   }
 
   if (!hasPermission(op.permission, auth)) {
+    options.onPermission?.(missingScope(op, auth));
     return fail(ctx, 403, "missing_permission", `${name} needs the ${op.permission} permission.`, {
       missingPermission: op.permission,
     });
   }
+  options.onPermission?.(undefined);
 
   const input = op.input.safeParse(rawInput);
   if (!input.success) {

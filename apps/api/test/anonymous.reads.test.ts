@@ -685,7 +685,7 @@ describe("anonymous reads", () => {
     expect((await lsRefs(shown, { ...READS, ...GIT }, {})).res.status).toBe(401);
   });
 
-  it("keeps MCP for callers with a credential", async () => {
+  it("keeps MCP for callers with a credential, but for get_repo (mcp.anonymous.test.ts)", async () => {
     const res = await call(
       "/mcp",
       {
@@ -694,12 +694,17 @@ describe("anonymous reads", () => {
           "CF-Connecting-IP": IP,
           "Content-Type": "application/json",
           Accept: "application/json, text/event-stream",
-          "MCP-Protocol-Version": "2026-07-28",
+          "MCP-Protocol-Version": "2025-11-25",
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "resources/read",
+          params: { uri: `fyrden://repos/${owner.handle}/${shown}/files/a.txt` },
+        }),
       },
       { ...READS, ...GIT },
     );
-    expect(res.res.status).toBe(401);
+    expect([res.res.status, res.res.headers.get("Cache-Control")]).toEqual([401, "no-store"]);
   });
 });
