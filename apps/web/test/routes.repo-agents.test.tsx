@@ -99,7 +99,7 @@ describe("the repository's agents page", () => {
     expect(auditCalls(calls)).toEqual(["?per_page=30&action=pull_request.merge"]);
     expect(data.audit).toMatchObject({
       state: "read",
-      pages: { next: "/ada/demo/agents?action=pull_request.merge&actor_id=&cursor=C2" },
+      pages: { next: "/ada/demo/agents?action=pull_request.merge&actor_id=&cursor=C2&page=2" },
     });
   });
 
@@ -209,13 +209,60 @@ describe("the repository's agents page", () => {
       archived_before: null,
       next_cursor: "C9",
     });
-    const second = await announced("/ada/demo/agents?cursor=C2", pageOf(60));
-    const third = await announced("/ada/demo/agents?cursor=C3", pageOf(58));
-    expect(second).toBe("2 entries shown on a later page: log entries 60 back to 59.");
-    expect(third).toBe("2 entries shown on a later page: log entries 58 back to 57.");
+    const second = await announced("/ada/demo/agents?cursor=C2&page=2", pageOf(60));
+    const third = await announced("/ada/demo/agents?cursor=C3&page=3", pageOf(58));
+    expect(second).toBe("2 entries shown on page 2: log entries 60 back to 59.");
+    expect(third).toBe("2 entries shown on page 3: log entries 58 back to 57.");
+    expect(await announced("/ada/demo/agents?cursor=C2", pageOf(60))).toBe(
+      "2 entries shown on a later page: log entries 60 back to 59.",
+    );
     expect(await announced("/ada/demo/agents", { ...pageOf(9), entries: [entry()] })).toBe(
       "1 entry shown: log entry 9.",
     );
+  });
+
+  it("tells one empty later page from the next, each numbered by the link that led to it", async () => {
+    const empty = { entries: [], archived_before: null, next_cursor: "C9" };
+    const filter = "/ada/demo/agents?action=label.create";
+    const second = await announced(`${filter}&cursor=C2&page=2`, empty);
+    const third = await announced(`${filter}&cursor=C3&page=3`, empty);
+    expect(second).toBe(
+      "Page 2. None of the entries this page looked at match: go on to the next page. Filters: action label.create.",
+    );
+    expect(third).toBe(
+      "Page 3. None of the entries this page looked at match: go on to the next page. Filters: action label.create.",
+    );
+    for (const page of ["0", "1", "x", "100001"])
+      expect(await announced(`${filter}&cursor=C2&page=${page}`, empty)).toMatch(/^None of/);
+  });
+
+  it("numbers the next page in its link, and never the first or a restart", async () => {
+    const { context } = api(() => json({ entries: [], archived_before: null, next_cursor: "C4" }));
+    const later = await load("/ada/demo/agents?action=label.create&cursor=C3&page=3", context);
+    expect(later.audit).toMatchObject({
+      pages: {
+        next: "/ada/demo/agents?action=label.create&cursor=C4&page=4",
+        first: "/ada/demo/agents?action=label.create",
+      },
+    });
+    const first = await load("/ada/demo/agents", context);
+    expect(first.audit).toMatchObject({ pages: { next: "/ada/demo/agents?cursor=C4&page=2" } });
+    const uncursored = await load("/ada/demo/agents?page=5", context);
+    expect(uncursored.audit).toMatchObject({
+      page: 1,
+      pages: { next: "/ada/demo/agents?cursor=C4&page=2", first: null },
+    });
+    const emptyCursor = await load("/ada/demo/agents?cursor=&page=5", context);
+    expect(emptyCursor.audit).toMatchObject({
+      page: 1,
+      pages: { next: "/ada/demo/agents?cursor=C4&page=2" },
+    });
+    const unnumbered = await load("/ada/demo/agents?cursor=C3", context);
+    expect(unnumbered.audit).toMatchObject({ pages: { next: "/ada/demo/agents?cursor=C4" } });
+    const stale = api(() => json({ code: "cursor_stale", detail: "Restored." }, 409));
+    expect(
+      (await load("/ada/demo/agents?action=a.b&cursor=OLD&page=5", stale.context)).audit,
+    ).toEqual({ state: "stale", restart: "/ada/demo/agents?action=a.b" });
   });
 
   it("draws each entry's actor through its agents, its action, details and age, inertly", async () => {

@@ -721,6 +721,10 @@ describe("a line over 64 KiB", () => {
     await showWhole.click();
     await see(showWhole).toHaveCount(0);
     await see(view.locator("[data-line]").nth(1)).toContainText(`"${"x".repeat(70_000)}"`);
+    await see(view.getByRole("region", { name: "Lines of long-line.ts" })).toHaveAttribute(
+      "tabindex",
+      "0",
+    );
     const scrolled = await view
       .locator("code")
       .first()

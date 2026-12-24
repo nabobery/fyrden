@@ -30,6 +30,7 @@ import {
   THEMES,
 } from "./highlighter.js";
 import { newPoolWorker } from "./pool-worker.client.js";
+import { nameScrollingColumns } from "./scrolling-columns.client.js";
 import { steadyVirtualizer } from "./steady-virtualizer.client.js";
 import { useWindowVirtualizer, WindowVirtualizer } from "./window-virtualizer.js";
 
@@ -158,12 +159,13 @@ export function Drawn<A = undefined>({
       onPostRender: (node: HTMLElement, drawn: RendererFile<A>) => {
         instance.current = drawn;
         host.current = node;
+        nameScrollingColumns(node, () => `Lines of ${path}`);
         onDrawn?.(node, drawn);
         if (node.shadowRoot?.querySelector("[data-error-wrapper]")) setFailed(true);
         else if (node.shadowRoot?.querySelector("[data-line]")) setDrawnOn(step);
       },
     }),
-    [engine, onSelect, step, onDrawn],
+    [engine, onSelect, step, onDrawn, path],
   );
   const options = useMemo(() => ({ ...stable, themeType: mode }), [stable, mode]);
   const virtualizer = useWindowVirtualizer(steadyVirtualizer);

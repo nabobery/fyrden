@@ -22,6 +22,7 @@ import {
   type RefusedLineComment,
   SentReply,
   ThreadView,
+  UnplacedLineDrafts,
 } from "../components/diff/thread.js";
 import { useViewed, type Viewed, ViewedCheckbox, viewedScope } from "../components/diff/viewed.js";
 import { WindowVirtualizer } from "../components/diff/window-virtualizer.js";
@@ -394,19 +395,6 @@ function FileSection({
   );
 }
 
-function UnplacedLineComment({ comment }: { comment: RefusedLineComment }) {
-  return (
-    <Message tone="error">
-      <p>{comment.error}</p>
-      <p>
-        {comment.path} is not among the files shown here now: copy your comment to send it again.
-      </p>
-      <label htmlFor="unplaced-line-comment">Your unsent comment</label>
-      <textarea id="unplaced-line-comment" className="short" readOnly defaultValue={comment.body} />
-    </Message>
-  );
-}
-
 export default function PullFiles({ loaderData }: Route.ComponentProps) {
   const answer = useActionData<typeof action>();
   // The viewer as last known: a session that could not be checked keeps it (and its drafts).
@@ -493,7 +481,6 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
       {answer?.error !== undefined && answer.lineComment === undefined && (
         <Message tone="error">{answer.error}</Message>
       )}
-      {unplaced && <UnplacedLineComment comment={unplaced} />}
       {truncated && (
         <Message tone="warning" announce={false}>
           More than 3,000 files changed: only the first 3,000 are listed.
@@ -512,30 +499,31 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
         </p>
       )}
       <Pager links={threadPages} label="Review comment" />
-      {files.length === 0 ? (
-        <p className="muted">No files changed.</p>
-      ) : (
-        <div>
-          {canReview && (
-            <div className="review-bar">
-              <p>
-                {viewed.files?.size ?? 0} of {countOf(files.length, "file", "files")} viewed
-              </p>
-              <a className="button" href="#submit-review">
-                Submit review
-              </a>
-            </div>
-          )}
-          <div className="files-layout">
-            <nav aria-label="Changed files" className="files-sidebar">
-              <details open className="disclosure">
-                <summary>Files</summary>
-                <FileTree files={files} viewed={viewed} />
-              </details>
-            </nav>
-            <div className="files-changes">
-              {/* Drawn anew for another viewer: one account's unsent comments never go as another's. */}
-              <Drafts key={viewer ?? ""} viewer={viewer} page={page}>
+      {/* Drawn anew for another pull request or viewer: one's unsent comments never go as another's. */}
+      <Drafts key={`${page}#${viewer ?? ""}`} viewer={viewer} page={page}>
+        <UnplacedLineDrafts paths={paths} refused={unplaced} />
+        {files.length === 0 ? (
+          <p className="muted">No files changed.</p>
+        ) : (
+          <div>
+            {canReview && (
+              <div className="review-bar">
+                <p>
+                  {viewed.files?.size ?? 0} of {countOf(files.length, "file", "files")} viewed
+                </p>
+                <a className="button" href="#submit-review">
+                  Submit review
+                </a>
+              </div>
+            )}
+            <div className="files-layout">
+              <nav aria-label="Changed files" className="files-sidebar">
+                <details open className="disclosure">
+                  <summary>Files</summary>
+                  <FileTree files={files} viewed={viewed} />
+                </details>
+              </nav>
+              <div className="files-changes">
                 <WindowVirtualizer>
                   {files.map((f, i) => (
                     <FileSection
@@ -555,11 +543,11 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
                     />
                   ))}
                 </WindowVirtualizer>
-              </Drafts>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Drafts>
       <Pager links={pages} label="Changed files" />
       {canReview && (
         // The review is of the head these changes are of, which may be older than the

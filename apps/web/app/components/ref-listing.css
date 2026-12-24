@@ -46,4 +46,32 @@
     width: 0.75rem;
     height: 0.75rem;
   }
+  .ref-delete {
+    flex-basis: 100%;
+    font-size: 0.8125rem;
+  }
+  .ref-delete > summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control);
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .ref-delete-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    margin: 0 0 var(--space-2);
+  }
+  .ref-delete-form p {
+    margin: 0;
+  }
+  .ref-delete-form button {
+    min-height: var(--control);
+    overflow-wrap: anywhere;
+  }
+  .ref-delete-form code {
+    font-family: var(--font-mono);
+  }
 }

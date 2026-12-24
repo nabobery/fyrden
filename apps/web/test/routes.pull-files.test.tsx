@@ -816,7 +816,7 @@ describe("diff comments", () => {
         answer,
       ).replaceAll("<!-- -->", "");
     const html = pageOf(outcome);
-    expect(html).toMatch(/<details class="line-comment" open="">/);
+    expect(html).toMatch(/<details class="line-comment" open=""[^>]*>/);
     expect(html).toContain('<p class="error" role="alert">Line 99 is not in the diff.</p>');
     expect(html).toMatch(/name="line" value="99"/);
     expect(html).toMatch(/<textarea[^>]*name="body"[^>]*>nit<\/textarea>/);
@@ -838,7 +838,8 @@ describe("diff comments", () => {
     const elsewhere = [{ ...file("other.ts"), patch: undefined, hasPatch: true }];
     const gone = pageOf(outcome, elsewhere);
     expect(gone).toContain("Line 99 is not in the diff.");
-    expect(gone).toContain("dir/a b.ts is not among the files shown here");
+    expect(gone).toContain("<code>dir/a b.ts</code> is kept here");
+    expect(gone.match(/>nit<\/textarea>/g)).toHaveLength(1);
     expect(gone).toMatch(/<textarea[^>]*readOnly=""[^>]*>nit<\/textarea>/);
     const goneAll = pageOf(outcome, []);
     expect(goneAll).toContain("Line 99 is not in the diff.");

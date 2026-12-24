@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { readForm } from "../app/lib/api.server.js";
 import { action as indexAction } from "../app/routes/_index.js";
+import { action as branchesAction } from "../app/routes/repo.branches.js";
 import { action as compareAction } from "../app/routes/repo.compare.js";
 import { action } from "../app/routes/repo.edit.js";
 import { action as issueAction } from "../app/routes/repo.issue.js";
@@ -13,6 +14,7 @@ import { action as pullConflictsAction } from "../app/routes/repo.pull.conflicts
 import { action as pullFilesAction } from "../app/routes/repo.pull.files.js";
 import { action as pullAction } from "../app/routes/repo.pull.js";
 import { action as settingsAction } from "../app/routes/repo.settings.js";
+import { action as tagsAction } from "../app/routes/repo.tags.js";
 import { action as agentsAction } from "../app/routes/settings.agents.js";
 import { action as tokensAction } from "../app/routes/settings.tokens.js";
 import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
@@ -82,6 +84,7 @@ describe("every form action", () => {
   it("refuses a post from another origin before it reads the form or calls the API", async () => {
     const actions = [
       ["_index", indexAction],
+      ["repo.branches", branchesAction],
       ["repo.compare", compareAction],
       ["repo.edit", action],
       ["repo.issue", issueAction],
@@ -90,6 +93,7 @@ describe("every form action", () => {
       ["repo.pull.conflicts", pullConflictsAction],
       ["repo.pull.files", pullFilesAction],
       ["repo.settings", settingsAction],
+      ["repo.tags", tagsAction],
       ["settings.agents", agentsAction],
       ["settings.tokens", tokensAction],
     ] as const;

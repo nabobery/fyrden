@@ -461,6 +461,19 @@ describe("RepoActions", () => {
   });
 });
 
+describe("RepoHeader's owner", () => {
+  const owner = (html: string) => /<a class="repo-owner" href="([^"]*)"/.exec(html)?.[1];
+
+  it("links every owner, an organization too, to the home page", () => {
+    const org = { owner: "acme", name: "demo", visibility: "public", owner_type: "Organization" };
+    expect(owner(withRouter(<RepoHeader repo={org as Repo} active="code" />))).toBe("/");
+    const user = { ...org, owner: "ada", owner_type: "User" };
+    expect(owner(withRouter(<RepoHeader repo={user as Repo} active="code" />))).toBe("/");
+    const unknown = { owner: "ada", name: "demo", visibility: null };
+    expect(owner(withRouter(<RepoHeader repo={unknown} active="code" />))).toBe("/");
+  });
+});
+
 describe("RepoHeader without a visibility", () => {
   it("names the repository and claims no visibility it could not read", () => {
     const html = withRouter(

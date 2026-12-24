@@ -44,6 +44,7 @@ afterAll(async () => {
 });
 
 const checked = (what: string) => accessibleInEveryTheme(page, what);
+const releaseTitle = () => page.getByRole("main").locator("h2.release-title");
 
 describe("releases", () => {
   it("are reached from the repository, empty at first", async () => {
@@ -75,7 +76,7 @@ describe("releases", () => {
     await page.getByRole("button", { name: "Publish release" }).click();
     await see(page).toHaveURL(new RegExp(`${REPO}/releases/tag/v1/rc$`));
     await see(page.getByText("Published", { exact: true })).toBeVisible();
-    await see(page.getByRole("heading", { level: 2 })).toContainText(HOSTILE);
+    await see(releaseTitle()).toContainText(HOSTILE);
     expect(await page.evaluate("window.pwned")).toBeUndefined();
     await checked("a published release");
   });
@@ -127,7 +128,7 @@ describe("releases", () => {
         await fits("the list", width);
         await row.getByRole("link", { name: HOSTILE }).click();
         await see(page).toHaveURL(`${stack.origin}${REPO}/releases/tag/v1/rc`);
-        await see(main.getByRole("heading", { level: 2 })).toContainText(HOSTILE);
+        await see(releaseTitle()).toContainText(HOSTILE);
         await see(main.getByText("Latest", { exact: true })).toBeVisible();
         await see(main.getByRole("link", { name: "Edit release" })).toBeVisible();
         await fits("a release", width);
