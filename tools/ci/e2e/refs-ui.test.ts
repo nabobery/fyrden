@@ -1,9 +1,10 @@
 // Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   accessibleInEveryTheme,
+  route,
   see,
   startWebStack,
   statusOf,
@@ -98,6 +99,32 @@ describe("deleting branches and tags", () => {
       await see(rowOf(plain, "Branches", "feature/x#1")).toHaveCount(0);
     });
     expect(await exists("branches", "feature/x#1")).toBe(false);
+  });
+
+  it("deletes a branch once: the same form sent again after it is pushed back leaves it", async () => {
+    const main = await stack.rest<{ commit: { sha: string } }>(
+      "GET",
+      `/repos/${OWNER}/${NAME}/branches/main`,
+    );
+    await branchAt("refs/heads/again", main.commit.sha);
+    const answers: number[] = [];
+    await stack.withoutScript(async (plain) => {
+      await route(plain, `${stack.origin}${REPO}/branches`, async (held: Route) => {
+        if (held.request().method() !== "POST") return held.continue();
+        answers.push((await held.fetch({ maxRedirects: 0 })).status());
+        await branchAt("refs/heads/again", main.commit.sha);
+        const again = await held.fetch({ maxRedirects: 0 });
+        answers.push(again.status());
+        await held.fulfill({ response: again });
+      });
+      await plain.goto(`${stack.origin}${REPO}/branches`);
+      const row = rowOf(plain, "Branches", "again");
+      await row.locator("summary").click();
+      await row.getByRole("button", { name: "Delete branch again" }).click();
+      await see(statusOf(plain.getByRole("main"))).toHaveText("Branch again deleted.");
+    });
+    expect(answers).toEqual([302, 302]);
+    expect(await exists("branches", "again")).toBe(true);
   });
 
   it("deletes a tag with JavaScript", async () => {

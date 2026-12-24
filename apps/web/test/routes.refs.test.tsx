@@ -1,3 +1,4 @@
+import type { RouterContextProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { RefsPage } from "../app/lib/ref-pages.server.js";
 import Branches, {
@@ -22,6 +23,8 @@ const REPO = {
   permissions: { admin: true, push: true, pull: true },
 };
 const NONE = { next: null, first: null };
+const KEY = "0d8f2a6e-3b1c-4c5d-9e7f-1a2b3c4d5e6f";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 async function load(
   which: "branches" | "tags",
@@ -48,6 +51,7 @@ const page = (
   refs,
   pages,
   deleter,
+  outcome: null,
 });
 const inMain = (html: string) => html.slice(html.indexOf("<main"), html.indexOf("</main>"));
 const hrefs = (html: string) => [...inMain(html).matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
@@ -72,6 +76,7 @@ describe("the branches and tags pages' data", () => {
     expect(data).toEqual({
       repo: { owner: "ada", name: "demo", visibility: "private", default_branch: "main" },
       deleter: null,
+      outcome: null,
       refs: [
         { name: "main", sha: SHA, protected: true },
         { name: "topic", sha: OTHER, protected: false },
@@ -278,7 +283,9 @@ describe("deleting a branch or tag", () => {
       () => new Response(null, { status: 204 }),
     );
     expect(branch.sent).toEqual(["DELETE /api/repos/ada/demo/git/refs/heads/feature%2Fx%231"]);
-    expect(branch.outcome).toEqual({ deleted: "feature/x#1" });
+    expect((branch.outcome as Response).headers.get("Location")).toBe(
+      "/ada/demo/branches?deleted=feature%2Fx%231",
+    );
     const tag = await post(
       "tags",
       { viewer: "usr_1", name: "v1%2" },
@@ -319,6 +326,108 @@ describe("deleting a branch or tag", () => {
     const unnamed = await post("branches", { viewer: "usr_1", name: "" }, () => json({}));
     expect(unnamed.sent).toEqual([]);
     expect(unnamed.outcome).toMatchObject({ error: expect.any(String) });
+  });
+
+  it("gives each delete form a key of its own, made with the page", async () => {
+    const listing = (url: URL) =>
+      url.pathname.endsWith("/branches")
+        ? json({
+            branches: [
+              { name: "one", commit: { sha: SHA }, protected: false },
+              { name: "two", commit: { sha: OTHER }, protected: false },
+            ],
+            next_cursor: null,
+          })
+        : signedIn(REPO)(url);
+    const loaded = (await load("branches", listing, "", SESSION)).data as RefsPage;
+    const keys = loaded.refs.map((ref) => ref.deleteKey);
+    expect(keys).toEqual([expect.stringMatching(UUID), expect.stringMatching(UUID)]);
+    expect(new Set(keys).size).toBe(2);
+    const again = (await load("branches", listing, "", SESSION)).data as RefsPage;
+    expect(again.refs.map((ref) => ref.deleteKey)).not.toContain(keys[0]);
+    const html = renderPage(Branches, "/ada/demo/branches", loaded);
+    expect(inMain(html)).toContain(`name="op_key" value="${keys[0]}"`);
+    expect(inMain(html)).toContain(`name="op_key" value="${keys[1]}"`);
+  });
+
+  /** An API that deletes `heads/<name>` from `branches` once per Idempotency-Key, as fyrden-api does. */
+  const keyedApi = (branches: Set<string>) => {
+    const answered = new Map<string, number>();
+    const keys: (string | null)[] = [];
+    const { context } = fakeApi((request) => {
+      if (new URL(request.url).pathname === "/auth/session")
+        return json({ user: { id: "usr_1", handle: "ada" } });
+      const key = request.headers.get("Idempotency-Key");
+      keys.push(key);
+      const first = key === null ? undefined : answered.get(key);
+      if (first !== undefined) return new Response(null, { status: first });
+      const name = decodeURIComponent(new URL(request.url).pathname.split("/heads/")[1] ?? "");
+      const status = branches.delete(name) ? 204 : 404;
+      if (key !== null) answered.set(key, status);
+      return status === 204
+        ? new Response(null, { status })
+        : json({ status, code: "ref_not_found", detail: "No such ref." }, status);
+    });
+    return { context, keys };
+  };
+
+  const sendDelete = (context: RouterContextProvider, fields: Record<string, string>, query = "") =>
+    branchesAction({
+      request: formPost(`/ada/demo/branches${query}`, fields),
+      context,
+      params: { owner: "ada", repo: "demo" },
+    } as never).catch((thrown: unknown) => thrown);
+
+  it("sends its form's key, so the same form sent again never deletes the branch pushed back since", async () => {
+    const branches = new Set(["topic"]);
+    const { context, keys } = keyedApi(branches);
+    const fields = { viewer: "usr_1", name: "topic", op_key: KEY };
+    const first = await sendDelete(context, fields, "?cursor=C2");
+    expect(first).toBeInstanceOf(Response);
+    expect((first as Response).status).toBe(302);
+    expect((first as Response).headers.get("Location")).toBe(
+      "/ada/demo/branches?cursor=C2&deleted=topic",
+    );
+    branches.add("topic");
+    const again = await sendDelete(context, fields, "?cursor=C2");
+    expect((again as Response).headers.get("Location")).toBe(
+      "/ada/demo/branches?cursor=C2&deleted=topic",
+    );
+    expect(keys).toEqual([KEY, KEY]);
+    expect(branches.has("topic")).toBe(true);
+  });
+
+  it("says a deletion sent twice at once is still going, not that it failed", async () => {
+    const { context } = fakeApi((request) =>
+      new URL(request.url).pathname === "/auth/session"
+        ? json({ user: { id: "usr_1", handle: "ada" } })
+        : json({ status: 409, code: "idempotency_key_in_use", detail: "Still running." }, 409),
+    );
+    const outcome = await sendDelete(context, { viewer: "usr_1", name: "topic", op_key: KEY });
+    expect(outcome).toEqual({ deleting: "topic" });
+    const refs = [{ name: "topic", sha: SHA, protected: false }];
+    const html = renderPage(Branches, "/ada/demo/branches", page(refs, NONE, "usr_1"), outcome);
+    expect(inMain(html)).toContain(
+      "Branch topic is being deleted: reload to see whether it is gone.",
+    );
+    expect(inMain(html)).not.toContain('role="alert"');
+  });
+
+  it("says what it deleted after the redirect, and links to other pages without saying it again", async () => {
+    const listing = (url: URL) =>
+      url.pathname.endsWith("/branches")
+        ? json({ branches: [], next_cursor: "C3" })
+        : signedIn(REPO)(url);
+    const loaded = (await load("branches", listing, "?cursor=C2&deleted=gone", SESSION))
+      .data as RefsPage;
+    expect(loaded.outcome).toEqual({ deleted: "gone" });
+    expect(loaded.pages).toEqual({
+      next: "/ada/demo/branches?cursor=C3",
+      first: "/ada/demo/branches",
+    });
+    const html = renderPage(Branches, "/ada/demo/branches?cursor=C2&deleted=gone", loaded);
+    expect(html).toContain("Branch gone deleted.");
+    expect(((await load("branches", listing, "", SESSION)).data as RefsPage).outcome).toBeNull();
   });
 
   it("shows what came of it", () => {

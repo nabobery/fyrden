@@ -34,6 +34,7 @@ function DeleteRef({
       <Form method="post" className="ref-delete-form">
         <input type="hidden" name="viewer" value={viewer} />
         <input type="hidden" name="name" value={ref.name} />
+        {ref.deleteKey !== undefined && <input type="hidden" name="op_key" value={ref.deleteKey} />}
         <p className="muted">It can be brought back only by pushing it again.</p>
         <button type="submit" className="danger" disabled={busy}>
           {`Delete ${noun} `}
@@ -55,6 +56,10 @@ function Outcome({ kind, outcome }: { kind: RefKind; outcome: RefDeletion | unde
     <div ref={region} tabIndex={-1}>
       {"deleted" in outcome ? (
         <Message tone="success">{`${noun} ${outcome.deleted} deleted.`}</Message>
+      ) : "deleting" in outcome ? (
+        <Message tone="info">
+          {`${noun} ${outcome.deleting} is being deleted: reload to see whether it is gone.`}
+        </Message>
       ) : (
         <Message tone="error">{`${noun} ${outcome.name} was not deleted: ${outcome.error}`}</Message>
       )}
@@ -72,6 +77,7 @@ export function RefListing({
   outcome?: RefDeletion | undefined;
 }) {
   const { repo, refs, pages, deleter } = page;
+  const shown = outcome ?? page.outcome ?? undefined;
   const busy = useNavigation().state !== "idle";
   const label = kind === "branches" ? "Branches" : "Tags";
   const refOf = kind === "branches" ? branchRef : tagRef;
@@ -90,7 +96,7 @@ export function RefListing({
           { to: tagsPage(repo.owner, repo.name), name: "Tags", current: kind === "tags" },
         ]}
       />
-      <Outcome kind={kind} outcome={outcome} />
+      <Outcome kind={kind} outcome={shown} />
       {refs.length === 0 ? (
         <Message tone="info" announce={false}>
           {pages.next

@@ -140,6 +140,7 @@ export async function apiCall<T>(
   method: string,
   path: string,
   body?: unknown,
+  key?: string,
 ): Promise<ApiResult<T>> {
   return apiCallJson<T>(
     context,
@@ -147,6 +148,7 @@ export async function apiCall<T>(
     method,
     path,
     body === undefined ? undefined : JSON.stringify(body),
+    key,
   );
 }
 
@@ -157,8 +159,9 @@ export async function apiCallJson<T>(
   method: string,
   path: string,
   json?: string,
+  key?: string,
 ): Promise<ApiResult<T>> {
-  const res = await apiFetch(context, request, method, path, json);
+  const res = await apiFetch(context, request, method, path, json, key);
   const text = await res.text();
   return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
 }
