@@ -955,6 +955,14 @@ export class StackLands {
         headSha: pull?.headSha ?? action.headSha,
         outcome: pull ? "passed" : "failed",
       });
+    // Closed or merged meanwhile: no check is waited on, and verifying the layer next ends there.
+    if (pull.state !== "open")
+      return this.#advance(job, row, land, {
+        ...issued,
+        type: "checks_settled",
+        headSha: action.headSha,
+        outcome: "passed",
+      });
     const outcome = checksOutcome(this.deps.requiredChecks(pull));
     if (outcome === "pending") {
       if (!this.#waitedOut(job, row, this.deps.policy().checksWaitMs))

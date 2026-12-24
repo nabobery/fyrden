@@ -949,7 +949,8 @@ describe("stack lands woken by what they wait for", () => {
     expect(posted.status).toBe(201);
   };
 
-  it("goes on once the rebased layer's required check passes, not at its next poll", async () => {
+  /** Two layers under a required check, the land waiting on the rebased upper layer's. */
+  const waitingOnChecks = async () => {
     const made = await api("POST", `${path}/rulesets`, owner.token, {
       name: uniqueId("checks"),
       enforcement: "active",
@@ -981,9 +982,24 @@ describe("stack lands woken by what they wait for", () => {
       state: "running",
       current: { number: two, step: "await_checks" },
     });
+    return [one, two] as const;
+  };
+
+  it("goes on once the rebased layer's required check passes, not at its next poll", async () => {
+    const [one, two] = await waitingOnChecks();
     await status((await pull(two)).head.sha);
     await alarms(12);
     expect(await landOf(one)).toMatchObject({ state: "completed" });
     expect((await pull(two)).merged).toBe(true);
+  });
+
+  it("ends when the layer whose checks it waits on is closed, not when the wait runs out", async () => {
+    const [one, two] = await waitingOnChecks();
+    const closed = await api("PATCH", `${path}/pulls/${two}`, owner.token, { state: "closed" });
+    expect(closed.status).toBe(200);
+    expect(await drive(one)).toMatchObject({
+      state: "aborted",
+      abort: { reason: "layer_closed" },
+    });
   });
 });
