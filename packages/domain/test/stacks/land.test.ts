@@ -67,28 +67,38 @@ describe("planStackLand", () => {
     expect(planStackLand(input)).toStrictEqual({ ok: false, refusal });
   });
 
-  it("plans the open layers above merged ones, up to the top", () => {
+  it("plans the open layers above merged ones from the last merged one, up to the top", () => {
     const planned = planStackLand({
       ...request([]),
-      layers: [requestLayer(1, { state: "merged" }), requestLayer(2), requestLayer(3)],
+      layers: [
+        requestLayer(1, { state: "merged" }),
+        requestLayer(2, { state: "merged" }),
+        requestLayer(3),
+        requestLayer(4),
+      ],
     });
     expect(planned.ok && planned.plan).toStrictEqual({
       trunk: "main",
       layers: [
         { number: 2, expectedHeadSha: sha(2), upstreamSha: sha(1) },
         { number: 3, expectedHeadSha: sha(3), upstreamSha: sha(2) },
+        { number: 4, expectedHeadSha: sha(4), upstreamSha: sha(3) },
       ],
       above: null,
       stopOnLayer: null,
+      startsMerged: true,
     });
     expect(planned.ok && planned.preview).toStrictEqual([
-      { step: "verify_head", number: 2 },
-      { step: "merge_layer", number: 2 },
       { step: "retarget_next", number: 3 },
       { step: "rebase_next", number: 3 },
       { step: "await_checks", number: 3 },
       { step: "verify_head", number: 3 },
       { step: "merge_layer", number: 3 },
+      { step: "retarget_next", number: 4 },
+      { step: "rebase_next", number: 4 },
+      { step: "await_checks", number: 4 },
+      { step: "verify_head", number: 4 },
+      { step: "merge_layer", number: 4 },
     ]);
   });
 
@@ -139,6 +149,107 @@ describe("planStackLand", () => {
       expectedHeadSha: sha(1),
       expectedBaseRef: "main",
     });
+  });
+});
+
+describe("a land above merged layers", () => {
+  const above = (over: Partial<Parameters<typeof request>[1]> = {}) =>
+    started([], {
+      layers: [requestLayer(1, { state: "merged" }), requestLayer(2), requestLayer(3)],
+      ...over,
+    });
+
+  it("first retargets and rebases the bottom open layer off the merged one, then lands it", () => {
+    const { state, action } = above();
+    expect(state.merged).toStrictEqual([{ number: 1, mergeCommitSha: null }]);
+    expect(StackLandStateSchema.parse(JSON.parse(JSON.stringify(state)))).toStrictEqual(state);
+    const run = runToEnd(state, action);
+    expect(run.actions.slice(0, 4)).toStrictEqual([
+      { type: "retarget_next", revision: 0, number: 2, baseRef: "main" },
+      {
+        type: "rebase_next",
+        revision: 1,
+        number: 2,
+        onto: "main",
+        expectedHeadSha: sha(2),
+        upstreamSha: sha(1),
+        mergedNumber: 1,
+      },
+      { type: "await_checks", revision: 2, number: 2, headSha: rebasedSha(2) },
+      {
+        type: "verify_head",
+        revision: 3,
+        number: 2,
+        expectedHeadSha: rebasedSha(2),
+        expectedBaseRef: "main",
+      },
+    ]);
+    expect(run.actions.filter((a) => a.number === 1)).toStrictEqual([]);
+    expect(run.state.status).toBe("completed");
+    expect(run.state.merged.map((m) => m.number)).toStrictEqual([1, 2, 3]);
+  });
+
+  it("pauses a conflicted or refused first rebase, and resumes it", () => {
+    for (const type of ["rebase_conflicted", "rebase_refused"] as const) {
+      const { state, action } = above();
+      const retargeted = step(state, succeed(action));
+      const issued = { revision: retargeted.state.revision, number: 2 };
+      const stuck = step(
+        retargeted.state,
+        type === "rebase_conflicted" ? { ...issued, type } : { ...issued, type, refusal: "frozen" },
+      );
+      expect(stuck.state.status).toBe("paused");
+      expect(stuck.state.pause).toMatchObject({ reason: type, number: 2, resumeAt: "rebase_next" });
+      expect(roundTrip(stuck.state)).toStrictEqual(stuck.state);
+      const resumed = resumeStackLand(stuck.state, { acceptHeadSha: null });
+      expect(resumed.ok && resumed.action).toMatchObject({
+        type: "rebase_next",
+        number: 2,
+        expectedHeadSha: sha(2),
+      });
+    }
+  });
+
+  it("pauses a refused first retarget, and resumes it", () => {
+    const { state, action } = above();
+    const refused = step(state, { ...present(action), type: "retarget_refused", refusal: "x" });
+    expect(refused.state.pause).toMatchObject({ reason: "retarget_refused", number: 2 });
+    const resumed = resumeStackLand(refused.state, { acceptHeadSha: null });
+    expect(resumed.ok && resumed.action).toMatchObject({ type: "retarget_next", number: 2 });
+  });
+
+  it("rebases and lands an accepted moved head of the bottom open layer", () => {
+    const { state, action } = above();
+    const retargeted = step(state, succeed(action));
+    const moved = step(retargeted.state, {
+      revision: retargeted.state.revision,
+      number: 2,
+      type: "rebase_head_moved",
+      observedHeadSha: sha(0xbeef),
+    });
+    expect(moved.state.pause).toMatchObject({ reason: "head_drift", resumeAt: "rebase_next" });
+    const resumed = resumeStackLand(moved.state, { acceptHeadSha: sha(0xbeef) });
+    if (!resumed.ok) throw new Error(resumed.refusal);
+    expect(resumed.action).toMatchObject({ type: "rebase_next", expectedHeadSha: sha(0xbeef) });
+    expect(resumed.state.plan.layers[1]?.expectedHeadSha).toBe(sha(0xbeef));
+  });
+
+  it("keeps the merged layer below through an abort", () => {
+    const { state } = above();
+    const aborted = advanceStackLand(state, { type: "abort" });
+    expect(aborted.ok && aborted.state.merged).toStrictEqual([{ number: 1, mergeCommitSha: null }]);
+    expect(aborted.ok && roundTrip(aborted.state)).toStrictEqual(aborted.ok && aborted.state);
+  });
+
+  it("reads back no state that verifies, merges or stops on the layer merged before it", () => {
+    const { state } = above({ stopOnLayer: 3 });
+    const forged = (patch: Partial<StackLandState>) =>
+      StackLandStateSchema.safeParse({ ...state, ...patch }).success;
+    expect(forged({})).toBe(true);
+    expect(forged({ step: "verify_head", merged: [] })).toBe(false);
+    expect(forged({ merged: [{ number: 1, mergeCommitSha: sha(9) }] })).toBe(false);
+    expect(forged({ plan: { ...state.plan, stopOnLayer: 1 } })).toBe(false);
+    expect(forged({ plan: { ...state.plan, startsMerged: false } })).toBe(false);
   });
 });
 

@@ -306,6 +306,7 @@ function eventFor(action: StackLandAction, move: Move): StackLandEvent {
 
 const arbitraryRun = fc.record({
   size: fc.integer({ min: 1, max: 6 }),
+  mergedBelow: fc.integer({ min: 0, max: 2 }),
   upTo: fc.option(fc.integer({ min: 1, max: 6 }), { nil: null }),
   stopOn: fc.option(fc.integer({ min: 1, max: 6 }), { nil: null }),
   moves: fc.array(arbitraryMove, { minLength: 0, maxLength: 80 }),
@@ -313,6 +314,8 @@ const arbitraryRun = fc.record({
 
 interface Run {
   readonly size: number;
+  /** Layers merged before the land, at the bottom. */
+  readonly mergedBelow: number;
   readonly upTo: number | null;
   readonly stopOn: number | null;
   readonly moves: readonly Move[];
@@ -328,10 +331,14 @@ interface Visit {
 }
 
 function walk(run: Run) {
-  const layers = Array.from({ length: run.size }, (_, i) => requestLayer(i + 1));
-  const upToPull = run.upTo !== null && run.upTo <= run.size ? run.upTo : null;
+  const below = Math.min(run.mergedBelow, run.size - 1);
+  const layers = Array.from({ length: run.size }, (_, i) =>
+    requestLayer(i + 1, i < below ? { state: "merged" } : {}),
+  );
+  const open = (n: number | null) => n !== null && n > below && n <= run.size;
+  const upToPull = open(run.upTo) ? run.upTo : null;
   const stopOnLayer =
-    run.stopOn !== null && run.stopOn <= (upToPull ?? run.size) ? run.stopOn : null;
+    open(run.stopOn) && (run.stopOn ?? 0) <= (upToPull ?? run.size) ? run.stopOn : null;
   const planned = planStackLand({ trunk: "main", layers, upToPull, stopOnLayer, dryRun: false });
   if (!planned.ok || planned.dryRun) throw new Error("not planned");
   const visits: Visit[] = [];
@@ -361,7 +368,7 @@ function walk(run: Run) {
     visits.push({ from: state, answered: action, event, acceptHeadSha: null, ...pick(next) });
     ({ state, action } = next);
   }
-  return { planned, visits, final: state };
+  return { planned, visits, final: state, below };
 }
 
 function pick(result: { state: StackLandState; action: StackLandAction | null }) {
@@ -499,6 +506,28 @@ describe("stack landing properties", () => {
         }
       }),
     );
+  });
+
+  it("never verifies, merges or stops on a layer merged before the land", () => {
+    let above = 0;
+    fc.assert(
+      fc.property(arbitraryRun, (run) => {
+        const { visits, final, below, planned } = walk(run);
+        if (below === 0) return;
+        above++;
+        if (planned.ok && !planned.dryRun) {
+          expect(planned.state.merged).toStrictEqual([{ number: below, mergeCommitSha: null }]);
+          expect(planned.action).toMatchObject({ type: "retarget_next", number: below + 1 });
+        }
+        for (const { action, state } of visits) {
+          if (action !== null) expect(action.number).toBeGreaterThan(below);
+          if (state.pause !== null) expect(state.pause.number).toBeGreaterThan(below);
+          expect(state.merged[0]).toStrictEqual({ number: below, mergeCommitSha: null });
+        }
+        expect(final.merged[0]?.number).toBe(below);
+      }),
+    );
+    expect(above).toBeGreaterThan(0);
   });
 
   it("dry-runs without a state or an action to execute", () => {
