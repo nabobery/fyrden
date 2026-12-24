@@ -99,6 +99,8 @@ export class RepoMergeability {
       readonly writable: () => boolean;
       /** Runs between working a result out and writing it. For tests. */
       readonly beforeWrite?: () => Promise<void> | undefined;
+      /** In the write's transaction: a pull request's mergeability was worked out. */
+      readonly kept?: (number: number) => void;
     },
   ) {}
 
@@ -321,6 +323,7 @@ export class RepoMergeability {
         return;
       }
       const again = this.#keep(now, baseTip, outcome);
+      this.deps.kept?.(number);
       // Past the budgets or unreadable: it waits its turn again (a request for the same pair
       // that came meanwhile with it).
       if (again === undefined) done();

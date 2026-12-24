@@ -245,6 +245,8 @@ export class RepoChecks {
       readonly statusDays?: () => number;
       /** The days a check of run `runId` is kept when its run object did not say (null: no run). */
       readonly runDays?: (runId: string | null) => number;
+      /** In the write's transaction: a status or check on `sha` settled. */
+      readonly settled?: (sha: string) => void;
     },
   ) {}
 
@@ -344,6 +346,7 @@ export class RepoChecks {
       );
       this.#touch(sha, now, this.deps.statusDays?.());
       this.reconcileHeads(sha, caller.actor);
+      this.deps.settled?.(sha);
       const record = statusRecord(made);
       this.deps.events.emitToHooks("status.created", caller.actor, () => captureStatus(record));
       return record;
@@ -496,7 +499,10 @@ export class RepoChecks {
       for (const [sha, days] of touched) this.#touch(sha, now, days);
       for (const state of states.values())
         if (state?.settledMoved) this.#tellCheck("completed", { ...state.row, updated_at: now });
-      for (const sha of settledOn) this.reconcileHeads(sha, null);
+      for (const sha of settledOn) {
+        this.reconcileHeads(sha, null);
+        this.deps.settled?.(sha);
+      }
       return results;
     });
   }

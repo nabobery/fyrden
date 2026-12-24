@@ -64,8 +64,12 @@ export const stackLandJobId = (landId: string) => `stack-land:${landId}`;
 export const STACK_LAND_POLICY = {
   /** Lands one repository has running or paused at once. */
   maxActive: 5,
-  /** Between looks at a layer's mergeability or checks while waiting for them. */
-  pollMs: 30_000,
+  /**
+   * Between looks at a layer's mergeability or checks while waiting for
+   * them, should nothing wake the land: a settled check or a mergeability
+   * worked out does.
+   */
+  pollMs: 5 * 60_000,
   /** How long verifying a layer waits for its mergeability and gates to be worked out. */
   verifyWaitMs: 10 * 60_000,
   /** How long a rebased layer's required checks may stay pending before the land pauses. */
@@ -355,6 +359,28 @@ export class StackLands {
       const pull = this.deps.pulls.get(layer.number) as PullRecord;
       return { number: pull.number, authorId: pull.authorId, authorAct: pull.authorAct };
     });
+  }
+
+  /** In the caller's transaction: running lands holding an open pull request at `sha` look again. */
+  wakeOnHead(sha: string): void {
+    const lands = this.deps.git.context.storage.sql
+      .exec<{ land_id: string }>(
+        `SELECT DISTINCT l.land_id FROM pull_requests p
+           JOIN stack_land_pulls s ON s.pr_number = p.number
+           JOIN stack_lands l ON l.land_id = s.land_id
+         WHERE p.head_sha = ? AND p.state = 'open' AND l.state = 'running'`,
+        sha,
+      )
+      .toArray();
+    for (const { land_id } of lands)
+      this.deps.git.jobs.ensure("stack_land", stackLandJobId(land_id));
+  }
+
+  /** In the caller's transaction: a running land holding pull request `number` looks again. */
+  wakeHolding(number: number): void {
+    const row = this.#rowHolding(number, true);
+    if (row?.state === "running")
+      this.deps.git.jobs.ensure("stack_land", stackLandJobId(row.land_id));
   }
 
   /** The latest land holding pull request `number` (active ones only, with `active`). */

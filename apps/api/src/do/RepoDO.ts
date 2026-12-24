@@ -862,6 +862,7 @@ export class RepoDO extends MigratingDO {
       events: this.events,
       required: (baseRef) => this.#authority.requiredOn(baseRef).checks.map((c) => c.check),
       runKept: (runId) => this.runs.kept(runId),
+      settled: (sha) => this.#stackLands.wakeOnHead(sha),
       createdBudget: () => this.runs.createdBudget(),
       expiry: this.checkExpiry,
       statusDays: () =>
@@ -961,6 +962,7 @@ export class RepoDO extends MigratingDO {
         await this.feed.prepare();
         await this.mergeabilityHooks.beforeWrite?.();
       },
+      kept: (number) => this.#stackLands.wakeHolding(number),
     });
     this.hooks = new RepoHooks({
       git: this.git,

@@ -770,3 +770,55 @@ describe("stack lands' reads", () => {
     expect(queries.reduce((n, p) => n + p.value, 0)).toBe(1);
   });
 });
+
+describe("stack lands woken by what they wait for", () => {
+  /** Runs the repository's alarm as it would fire, only the jobs due now running, `times` times. */
+  const alarms = async (times: number) => {
+    for (let i = 0; i < times; i++) await inRepo(stub(), (r: RepoDO) => r.alarm());
+  };
+  const status = async (sha: string) => {
+    const posted = await api("POST", `${path}/statuses/${sha}`, owner.token, {
+      state: "success",
+      context: "ci",
+    });
+    expect(posted.status).toBe(201);
+  };
+
+  it("goes on once the rebased layer's required check passes, not at its next poll", async () => {
+    const made = await api("POST", `${path}/rulesets`, owner.token, {
+      name: uniqueId("checks"),
+      enforcement: "active",
+      conditions: { ref_name: { include: ["~DEFAULT_BRANCH"] } },
+      rules: [
+        {
+          type: "required_status_checks",
+          parameters: {
+            required_status_checks: [{ context: "ci" }],
+            strict_required_status_checks_policy: false,
+          },
+        },
+      ],
+    });
+    expect(made.status).toBe(201);
+    await branch("a", base);
+    await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");
+    await branch("b", (await commitAt("a")).sha);
+    await commitOn("b", [{ path: "b.txt", content: "b\n" }], "Add b");
+    const one = await open("a", "main");
+    const two = await open("b", "a");
+    await status((await pull(one)).head.sha);
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackLandPolicy = { ...STACK_LAND_POLICY, requestMs: 0, pollMs: 60 * 60_000 };
+    });
+    await land(one);
+    await alarms(12);
+    expect(await landOf(one)).toMatchObject({
+      state: "running",
+      current: { number: two, step: "await_checks" },
+    });
+    await status((await pull(two)).head.sha);
+    await alarms(12);
+    expect(await landOf(one)).toMatchObject({ state: "completed" });
+    expect((await pull(two)).merged).toBe(true);
+  });
+});
