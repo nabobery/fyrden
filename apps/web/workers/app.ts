@@ -1,3 +1,5 @@
+import { markdownTwinOf, routablePath, twinnedPage } from "@fyrden/api-contract/markdown-twins";
+import { SESSION_COOKIE } from "@fyrden/api-contract/session";
 import { createRequestHandler, RouterContextProvider, type ServerBuild } from "react-router";
 import { cloudflareContext } from "../app/lib/cloudflare.server.js";
 import { tail } from "./tail.js";
@@ -90,8 +92,42 @@ export function dataSuffixRedirect(request: Request): Response | undefined {
   return Response.redirect(url.toString(), 308);
 }
 
+const hasSessionCookie = (cookie: string | null) =>
+  cookie?.split(";").some((part) => part.trim().startsWith(`${SESSION_COOKIE}=`)) === true;
+
+/**
+ * `request` for fyrden-api, unchanged (its URL too, which a DPoP proof
+ * names), with its own credential: a token as sent, or else the session
+ * cookie presented as the web UI's server presents it (the session header,
+ * never the caller's own), as the page itself would read.
+ */
+function twinRequest(request: Request): Request {
+  const headers = new Headers(request.headers);
+  headers.delete("X-Fyrden-Session");
+  if (!headers.has("Authorization") && hasSessionCookie(headers.get("Cookie")))
+    headers.set("X-Fyrden-Session", "1");
+  return new Request(request, { headers });
+}
+
+/** A page's HTML answer naming its Markdown twin (`Link`), which `Accept` selects (`Vary`). */
+export function withMarkdownAlternate(request: Request, response: Response): Response {
+  const url = new URL(request.url);
+  const page = twinnedPage(url.pathname);
+  if (!page || !response.headers.get("Content-Type")?.startsWith("text/html")) return response;
+  const base = `${url.origin}/${page.owner}/${page.repo}`;
+  const twin =
+    page.kind === "repo"
+      ? `${routablePath(base)}?format=markdown`
+      : `${base}/${page.kind === "pull" ? "pull" : "issues"}/${page.number}.md`;
+  const answer = new Response(response.body, response);
+  answer.headers.append("Vary", "Accept");
+  answer.headers.append("Link", `<${twin}>; rel="alternate"; type="text/markdown"`);
+  return answer;
+}
+
 export default {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
+    if (markdownTwinOf(request)) return (env.API as unknown as Fetcher).fetch(twinRequest(request));
     if (isApiPath(new URL(request.url).pathname))
       return (env.API as unknown as Fetcher).fetch(request);
     const archive = actionArchiveMiss(request);
@@ -100,7 +136,7 @@ export default {
     if (moved) return moved;
     const context = new RouterContextProvider();
     context.set(cloudflareContext, { env, ctx });
-    return requestHandler(request, context);
+    return withMarkdownAlternate(request, await requestHandler(request, context));
   },
   tail,
 } satisfies ExportedHandler<Env>;

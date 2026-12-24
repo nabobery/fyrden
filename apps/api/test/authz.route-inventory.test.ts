@@ -116,6 +116,12 @@ const MOUNTS: readonly Mount[] = [
     test: "rest.test.ts",
   },
   {
+    routes: ["GET /*"],
+    handlers: 2,
+    auth: "only a request for a Markdown twin (markdownTwinOf), else the next route; a bearer token, DPoP-bound token or session, each read a registry operation run by the executor; with no credential, the repository's from anonymous repos.get where the deployment serves anonymous reads",
+    test: "markdown.twins.test.ts",
+  },
+  {
     routes: ["GET /api/repos/:owner/:repo/raw/:path{.+}"],
     handlers: 2,
     auth: "a bearer token, and the repository's contents permission",

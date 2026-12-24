@@ -1921,6 +1921,69 @@ bounds one client's rate, not the deployment's spend (verified:
 |---|---|---|
 | Anonymous requests per client address (API and git together) | 60 a minute (`RATE_LIMIT_ANONYMOUS`) | Proposed |
 
+## Markdown twins and llms.txt
+
+For agents, fyrden-web serves a repository's `/{owner}/{repo}/llms.txt`
+(https://llmstxt.org) and a Markdown twin of three pages: the repository's
+(`/{owner}/{repo}`), an issue's (`/{owner}/{repo}/issues/{n}`) and a pull
+request's (`/{owner}/{repo}/pull/{n}`), chosen by `?format=markdown` or an
+`Accept` that ranks `text/markdown` above `text/html` and above 0, each
+weighed by its most specific matching range (RFC 9110 section 12.5.1; a
+tie, or `*/*` alone, is the page). Only an issue's and a pull request's twin also answer
+at `.md` (`/issues/{n}.md`, `/pull/{n}.md`); no file route takes `.md`.
+A path is a twin's only where its HTML page would be that repository's,
+issue's or pull request's, as React Router matches it: segments decoded,
+`issues` and `pull` in any case, trailing slashes ignored (never after
+`llms.txt` or `.md`), a `.data` path not a page, and the owner, name and number those pages accept. A twin's
+path takes precedence over every other route but those under reserved
+handles (such as `/api`), the Artifact Twirp router's included. fyrden-web
+forwards each to fyrden-api unchanged, at the same URL (so a DPoP proof
+made for it holds), with the request's own credential: a token as sent, or
+else the session cookie as a session (as the page itself reads; a session
+header the caller sent is dropped). An issue's twin for a pull request's number answers 302 to the pull
+request's twin, as its page redirects. fyrden-api builds each from registry
+operations' answers through the executor (`repos.get`,
+`repos.branches.get`, `repos.contents.root`, `repos.readme.get`,
+`issues.get`, `pulls.get`, `issues.comments.list`), so their authorization
+and redaction are the operations' own. A request with no credential never
+gets the sign-in redirect: 401 with the Bearer challenge, or, where
+anonymous reads are on, the repository's twin and `llms.txt` with what
+anonymous `repos.get` shows (no commit, no files, no README) and 404
+`repo_not_found` for an issue's or pull request's, as for a missing
+repository. A private repository and a missing one answer alike.
+
+A caller with a role on the repository gets its default branch resolved to
+one commit, named in the answer, and its root entries and README read at
+that commit. A caller reading only because the repository is public (signed
+in with no role) gets what anonymous `repos.get` shows, as an anonymous
+caller does: the twins ask `repos.branches.get`, `repos.contents.root` and
+`repos.readme.get` with `publicRead` off. So does a caller whose token may not
+read contents (no `contents:read`). A pull request's twin names its head
+and base commits as last recorded. File names in links are percent-encoded
+by path segment, and names and titles are escaped as Markdown text or code
+spans.
+
+Markdown answers are `text/markdown; charset=utf-8` (`llms.txt`
+`text/plain; charset=utf-8`), `Vary: Accept`, `Cache-Control: no-store`
+(as is every twin's refusal or failure),
+`X-Content-Type-Options: nosniff`, and `Link: <the page>; rel="alternate";
+type="text/html"`; the three pages' HTML answers add `Vary: Accept` and
+`Link: <the twin>; rel="alternate"; type="text/markdown"`. A page or file
+URL ending `.data` is advertised ending `%2Edata`, as the web UI links
+it, so React Router reads it as the page and not a data request. A document over
+its cap is cut on a character boundary, ending with a line saying so,
+within the cap.
+
+| Limit | Value | Kind |
+|---|---|---|
+| `llms.txt` | 128 KiB (131,072 bytes) | Proposed |
+| A twin | 256 KiB | Proposed |
+| A repository twin's README | 64 KiB, UTF-8 text only | Proposed |
+| Root entries in a repository twin and `llms.txt` | The first 1,000 (one page) | Proposed |
+| Comments in an issue's or pull request's twin | The oldest 100 (one page) | Proposed |
+
+Not yet: `llms-full.txt`, other discovery documents, edge caching.
+
 ## Idempotent requests
 
 A REST write (any method but GET) sent with an `Idempotency-Key` header runs

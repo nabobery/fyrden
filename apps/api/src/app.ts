@@ -13,6 +13,7 @@ import { deepHealth } from "./health.js";
 import { problem } from "./http/problem.js";
 import { mountLive } from "./live/routes.js";
 import { mountRunLogs } from "./live/run-logs-route.js";
+import { mountMarkdown } from "./markdown/mount.js";
 import { mountMcp } from "./mcp/mount.js";
 import type { AuthVariables } from "./middleware/auth.js";
 import { obs } from "./middleware/obs.js";
@@ -75,6 +76,8 @@ export function createApp() {
   mountEmailEvents(app);
   app.route("/auth", authRouter);
   app.route("/.well-known", wellKnownRouter);
+  // No route before takes a valid owner and repository; any route after could be a twin's path.
+  mountMarkdown(app);
   mountLive(app);
   mountRunLogs(app);
   // Under /api/actions/ and /api/ci/artifact-blobs/, which no operation's path takes: before the

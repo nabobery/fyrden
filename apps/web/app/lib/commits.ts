@@ -5,9 +5,12 @@ import type {
   listCompareFiles,
   Output,
 } from "@fyrden/api-contract";
+import { routablePath } from "@fyrden/api-contract/routable-path";
 import { data } from "react-router";
 import { pageUrl } from "./target.js";
 import { withoutTrailingSlashes } from "./types.js";
+
+export { routablePath };
 
 export type Commit = Output<typeof getCommit>;
 export type Comparison = Output<typeof compareCommits>;
@@ -28,19 +31,6 @@ export const commitPage = (owner: string, repo: string, sha: string): string =>
 /** `base...head` with each side percent-encoded, as `repos.compare` reads it. */
 export const basehead = (base: string, head: string): string =>
   `${encodeURIComponent(base)}...${encodeURIComponent(head)}`;
-
-/**
- * `path` with a last segment of `_`, or an ending of `.data`, escaped. React Router reads a path
- * ending `/_.data` or `.data` as a data request (verified in react-router 8.5.3's
- * `getNormalizedPath`:
- * https://github.com/remix-run/react-router/blob/react-router%408.5.3/packages/react-router/lib/server-runtime/urls.ts),
- * so a page named so would otherwise be read as another's.
- */
-export function routablePath(path: string): string {
-  if (path.endsWith("/_")) return `${path.slice(0, -1)}%5F`;
-  if (path.endsWith(".data")) return `${path.slice(0, -5)}%2Edata`;
-  return path;
-}
 
 export function comparePage(owner: string, repo: string, base: string | null, head: string) {
   const spec = base === null ? encodeURIComponent(head) : basehead(base, head);

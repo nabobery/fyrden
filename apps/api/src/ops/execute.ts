@@ -347,6 +347,11 @@ export async function executeOperation(
     /** What refusals call the operation: its MCP tool name over MCP; its id by default. */
     readonly name?: string;
     /**
+     * `false`: a `publicRead` operation refuses a caller with no role on the
+     * repository, as it would were the repository private.
+     */
+    readonly publicRead?: false;
+    /**
      * Told when the permission check decides, before input is parsed or the
      * handler runs: the scope the token lacks when that alone refuses it
      * (`missingScope`: authorizing again with it can succeed), else nothing.
@@ -435,7 +440,8 @@ export async function executeOperation(
         : { ok: true, output: start.body, status: start.status, replayed: true };
     claim = start.claim;
   }
-  const publicReads = op.publicRead === true ? new PublicReads() : undefined;
+  const publicReads =
+    op.publicRead === true && options.publicRead !== false ? new PublicReads() : undefined;
   // Security: a public read answers, a failure included, only once the repository is still
   // public as it was when the caller was let in; else as for a missing repository.
   const unstood = async () =>

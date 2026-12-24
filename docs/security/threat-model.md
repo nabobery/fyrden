@@ -77,8 +77,11 @@ public, with no credential or by a signed-in caller with no role, is
 refused even after admission once it is private: the object asks again as
 it reads the refs and packs and after negotiation. Private and missing
 repositories answer alike, also when the object cannot answer. Anonymous
-answers are `no-store`. Anonymous reads are billed to the owner the object
-names at admission. The limit counts per Cloudflare location,
+answers are `no-store`. The Markdown twins and `llms.txt` (see
+[Markdown twins](../operations/limits.md#markdown-twins-and-llmstxt)) show
+an anonymous caller, and a signed-in one with no role, only what anonymous
+`repos.get` shows, and nothing of issues or pull requests. Anonymous reads
+are billed to the owner the object names at admission. The limit counts per Cloudflare location,
 so it is no cap on the deployment's spend.
 
 ## 2. Routes outside the registry

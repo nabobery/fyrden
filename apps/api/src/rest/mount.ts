@@ -295,7 +295,7 @@ const anonymousWhenAllowed =
  * reads: a malformed `Authorization` or session header is no anonymous
  * request, nor is a HEAD.
  */
-const anonymousRequest = (c: AppContext) =>
+export const anonymousRequest = (c: AppContext) =>
   c.req.method === "GET" &&
   c.req.header("Authorization") === undefined &&
   c.req.header(SESSION_HEADER) === undefined &&
