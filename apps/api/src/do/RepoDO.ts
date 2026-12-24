@@ -1732,16 +1732,19 @@ export class RepoDO extends MigratingDO {
             ? fail(404, "repo_not_found", "You no longer administer this repository.")
             : undefined;
     };
-    // Not committed: the directory put back to what this object has, or, when it could not be,
-    // the change asked for again (the same change again repairs it).
+    // Not committed after the directory was held back: the directory put back to what this
+    // object has, or, when it could not be, the change asked for again (the same change again
+    // repairs it).
+    let heldBack = false;
     const rolledBack = async () =>
-      (await this.#rollBack().catch(() => false)) ? undefined : SYNC_PENDING;
+      !heldBack || (await this.#rollBack().catch(() => false)) ? undefined : SYNC_PENDING;
     const before = this.events.visibilityState();
     let value: VisibilityState & { readonly changed: boolean; readonly disabledHooks: number[] };
     try {
       if (before && input.visibility === "public" && before.visibility !== "public") {
         const early = refusalNow();
         if (early) return early;
+        heldBack = true;
         const held = await holdBackAsPublic(
           this.env,
           this.#repoId(),
