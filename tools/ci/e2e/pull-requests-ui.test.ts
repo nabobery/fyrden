@@ -1209,6 +1209,23 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     }
   });
 
+  it("leaves focus where it was when paging the files lists a kept line comment", async () => {
+    await pushBranch("paged-focus", pagedFiles("a-paged.txt"));
+    const number = await openPull("paged-focus", "Paged focus");
+    await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}/files`);
+    const file = page.locator("section.file", { hasText: "a-paged.txt" });
+    await openLineComment(file);
+    await file.getByLabel(/^Comment \(Markdown/).fill("Kept while paging.");
+    const pager = page.getByRole("navigation", { name: "Changed files pages" });
+    await pager.getByRole("link", { name: "Next page" }).focus();
+    await page.keyboard.press("Enter");
+    await see(page.getByLabel("Your unsent comment on a-paged.txt")).toHaveValue(
+      "Kept while paging.",
+    );
+    await nextFrames(page);
+    expect(await page.evaluate("document.activeElement?.tagName")).not.toBe("DIV");
+  });
+
   it("names the gutter's button, which picks a line and drags out a range", async () => {
     await pushBranch("gutter", { "gutter.txt": `${lines(8).join("\n")}\n` });
     const number = await openPull("gutter", "Gutter");

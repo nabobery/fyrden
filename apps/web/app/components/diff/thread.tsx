@@ -368,11 +368,26 @@ export function UnplacedLineDrafts({
     (buttons.current.get(next) ?? note.current)?.focus();
   });
   const region = useRef<HTMLDivElement>(null);
-  const count = useRef(0);
+  const focusedIn = useRef<string | null>(null);
   useEffect(() => {
+    const track = (event: FocusEvent) => {
+      const form =
+        event.target instanceof Element
+          ? event.target.closest<HTMLElement>("[data-line-comment]")
+          : null;
+      focusedIn.current = form?.dataset.lineComment ?? null;
+    };
+    document.addEventListener("focusin", track);
+    return () => document.removeEventListener("focusin", track);
+  }, []);
+  const wasListed = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const now = new Set(listed.map(([path]) => path));
+    const from = focusedIn.current;
     const lost = document.activeElement === null || document.activeElement === document.body;
-    if (listed.length > count.current && lost) region.current?.focus();
-    count.current = listed.length;
+    if (lost && from !== null && now.has(from) && !wasListed.current.has(from))
+      region.current?.focus();
+    wasListed.current = now;
   });
   return (
     <>
@@ -538,6 +553,7 @@ export function LineCommentForm({
     <details
       className="line-comment"
       open={open}
+      data-line-comment={path}
       onToggle={(e) => onToggle((e.currentTarget as HTMLDetailsElement).open)}
     >
       <summary>Comment on lines</summary>

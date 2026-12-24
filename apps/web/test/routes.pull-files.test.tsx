@@ -816,7 +816,7 @@ describe("diff comments", () => {
         answer,
       ).replaceAll("<!-- -->", "");
     const html = pageOf(outcome);
-    expect(html).toMatch(/<details class="line-comment" open="">/);
+    expect(html).toMatch(/<details class="line-comment" open=""[^>]*>/);
     expect(html).toContain('<p class="error" role="alert">Line 99 is not in the diff.</p>');
     expect(html).toMatch(/name="line" value="99"/);
     expect(html).toMatch(/<textarea[^>]*name="body"[^>]*>nit<\/textarea>/);
