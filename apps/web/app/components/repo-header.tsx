@@ -34,9 +34,7 @@ export function VisibilityTag({ visibility }: { visibility: string }) {
   );
 }
 
-export type RepoHeading = Pick<Repo, "owner" | "name" | "owner_type"> & {
-  visibility: Repo["visibility"] | null;
-};
+export type RepoHeading = Pick<Repo, "owner" | "name"> & { visibility: Repo["visibility"] | null };
 
 export function RepoHeader({
   repo,
@@ -53,10 +51,7 @@ export function RepoHeader({
     <div className="repo-head">
       <div className="repo-title">
         <h1>
-          <Link
-            className="repo-owner"
-            to={repo.owner_type === "Organization" ? `/${repo.owner}` : "/"}
-          >
+          <Link className="repo-owner" to={`/`}>
             {repo.owner}
           </Link>
           <span className="repo-slash"> / </span>

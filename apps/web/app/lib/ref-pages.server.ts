@@ -22,7 +22,7 @@ export type RefKind = "branches" | "tags";
 export type RefRow = { readonly name: string; readonly sha: string; readonly protected: boolean };
 
 export interface RefsPage {
-  readonly repo: Pick<Repo, "owner" | "name" | "visibility" | "default_branch" | "owner_type">;
+  readonly repo: Pick<Repo, "owner" | "name" | "visibility" | "default_branch">;
   readonly refs: readonly RefRow[];
   readonly pages: PageLinks;
   /** The viewer, when they may delete refs (they can push): the forms are made for them. */
@@ -62,7 +62,6 @@ export async function readRefsPage(
       name: repo.name,
       visibility: repo.visibility,
       default_branch: repo.default_branch,
-      ...(repo.owner_type && { owner_type: repo.owner_type }),
     },
     refs,
     pages: pageLinks(url, "cursor", listed.next_cursor),
