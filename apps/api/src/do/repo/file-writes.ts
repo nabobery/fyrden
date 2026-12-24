@@ -607,9 +607,13 @@ export async function stepUpload(
     deps.writerRole,
   );
   if (yields()) return "lost";
-  return settled(
-    await deps.push.finalize(upload.uploadId, decision, { ...meta, repoId: input.repoId }),
-  );
+  const response = await deps.push.finalize(upload.uploadId, decision, {
+    ...meta,
+    repoId: input.repoId,
+    yields,
+  });
+  const answer = settled(response);
+  return !answer.ok && yields() ? "lost" : answer;
 }
 
 /** Aborts an upload and deletes its scratch objects (its row may be gone already). */

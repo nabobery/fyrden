@@ -660,6 +660,39 @@ describe("stack lands meeting other writes", () => {
     expect(uploads.size).toBe(2);
   });
 
+  it("leaves a rebase's upload to the run that took the land over while it was committed", async () => {
+    const [one] = await threeLayers();
+    await undriven();
+    await land(one, { up_to_pull: one });
+    const { finalize } = RepoPush.prototype;
+    let left: string | undefined;
+    RepoPush.prototype.finalize = async function (
+      this: RepoPush,
+      ...args: Parameters<typeof finalize>
+    ) {
+      const [uploadId] = args;
+      if (left !== undefined || rebaseUpload(this) !== uploadId) return finalize.apply(this, args);
+      const sql = (this as unknown as { git: RepoDO["git"] }).git.context.storage.sql;
+      sql.exec("UPDATE jobs SET claim = claim + 1 WHERE job_id LIKE 'stack-land:%'");
+      const response = await finalize.apply(this, args);
+      left = (await this.status(uploadId, 0)).state;
+      return response;
+    };
+    try {
+      for (let i = 0; i < 80 && left === undefined; i++)
+        await inRepo(stub(), async (r: RepoDO) => {
+          r.git.context.storage.sql.exec(
+            "UPDATE jobs SET next_run_at = ? WHERE state = 'queued'",
+            r.git.context.now(),
+          );
+          await r.alarm();
+        });
+    } finally {
+      RepoPush.prototype.finalize = finalize;
+    }
+    expect(left).toBe("ready");
+  });
+
   it("discards a stored upload when the land is aborted before it is published", async () => {
     const [one] = await threeLayers();
     await undriven();

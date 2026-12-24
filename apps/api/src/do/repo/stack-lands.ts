@@ -1159,6 +1159,8 @@ export class StackLands {
       {
         via: "api",
         fence: () => {
+          if (!git.jobs.isClaimed(job))
+            return "the land was taken over while the layer was rebased";
           const now = pulls.get(target.number);
           if (
             now?.state !== "open" ||
