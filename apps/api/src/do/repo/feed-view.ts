@@ -57,6 +57,8 @@ export interface FeedViewAnswer {
   readonly denial: FeedViewDenial | null;
   /** Whether the repository was public as the answer was read (absent from an earlier object's). */
   readonly public?: boolean;
+  /** While public: the count of its visibility changes as the answer was read (as `RepoDO.readerOf`). */
+  readonly publicGen?: number;
   /**
    * The account the repository judged the reader under, and its ownership
    * generation (null for an object without an identity): a reader checking
@@ -87,7 +89,8 @@ export interface FeedViewDeps {
   readonly issues: RepoIssues;
   readonly comments: RepoComments;
   readonly reviewComments: RepoReviewComments;
-  readonly isPublic: () => boolean;
+  /** The count of the repository's visibility changes while it is public; undefined while not. */
+  readonly publicGen: () => number | undefined;
   /** No read: the repository is gone or going. */
   readonly refusesReads: () => boolean;
   readonly isTransferring: () => boolean;
@@ -145,7 +148,8 @@ export class RepoFeedView {
     // Deleted meanwhile (its rows not erased yet): nothing of it is read.
     if (this.deps.refusesReads()) return gone();
     const role = authority.roleNow(principal, ceilings);
-    const isPublic = this.deps.isPublic();
+    const publicGen = this.deps.publicGen();
+    const isPublic = publicGen !== undefined;
     const readable = role !== null || isPublic;
     // Read with the role, no await between them.
     const owner = this.deps.account();
@@ -260,6 +264,7 @@ export class RepoFeedView {
       denial: null,
       account,
       public: isPublic,
+      ...(isPublic && { publicGen }),
     };
   }
 

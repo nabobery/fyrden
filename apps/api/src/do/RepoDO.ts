@@ -1165,7 +1165,10 @@ export class RepoDO extends MigratingDO {
       issues: this.issues,
       comments: this.comments,
       reviewComments: this.reviewComments,
-      isPublic: () => this.events.visibility() === "public",
+      publicGen: () => {
+        const state = this.events.visibilityState();
+        return state?.visibility === "public" ? state.gen : undefined;
+      },
       refusesReads: () => this.#refusesReads(),
       isTransferring: () => this.events.isTransferring(),
       epoch: () => this.events.epochGen(),

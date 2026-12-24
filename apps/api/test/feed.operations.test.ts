@@ -115,6 +115,7 @@ function withFeedView(base: Env): Env {
               epoch: 0,
               denial: null,
               public: directoryPublic.has(repoId),
+              ...(directoryPublic.has(repoId) && { publicGen: 1 }),
               account: { accountId: directoryOwner.get(repoId) ?? "", ownerGen: 1 },
             };
       const real = await stub.feedView(principal, grantId, members, threads);
