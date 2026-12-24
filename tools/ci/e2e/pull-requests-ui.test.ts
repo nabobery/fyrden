@@ -1255,6 +1255,53 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     expect(comments.map((c) => c.line)).toEqual([3]);
   });
 
+  it("never offers a line comment sent from one pull request's files again after history moves between two", async () => {
+    await pushBranch("history-a", { "history-a.txt": `${lines(4).join("\n")}\n` });
+    await pushBranch("history-b", { "history-b.txt": `${lines(4).join("\n")}\n` });
+    const first = await openPull("history-a", "History A");
+    const second = await openPull("history-b", "History B");
+    const filesOf = (number: number) => `${stack.origin}/${handle}/${name}/pull/${number}/files`;
+    await visit(page, filesOf(second));
+    const theirs = page.locator("section.file", { hasText: "history-b.txt" });
+    await openLineComment(theirs);
+    await theirs.getByLabel(/^Comment \(Markdown/).fill("Unsent on B.");
+    await page.getByRole("link", { name: "Pull requests" }).click();
+    await page.getByRole("link", { name: "History A", exact: true }).click();
+    await page.getByRole("link", { name: "Files changed" }).click();
+    await see(page).toHaveURL(filesOf(first));
+    const ours = page.locator("section.file", { hasText: "history-a.txt" });
+    await openLineComment(ours);
+    await ours.getByLabel("Line", { exact: true }).fill("2");
+    await ours.getByLabel(/^Comment \(Markdown/).fill("Sent from A.");
+    const held = await holdRoute(page, new RegExp(`/pull/${first}/files\\.data`));
+    const answered = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().includes(`/pull/${first}/files.data`),
+    );
+    try {
+      await ours.getByRole("button", { name: "Add comment" }).click();
+      await held.arrived;
+      await page.evaluate("history.go(-3)");
+      await see(page).toHaveURL(filesOf(second));
+      await see(theirs).toBeVisible();
+    } finally {
+      await held.release();
+    }
+    await answered;
+    await see(page.getByText("Sent from A.")).toHaveCount(0);
+    await page.evaluate("history.go(3)");
+    await see(page).toHaveURL(filesOf(first));
+    await see(ours).toBeVisible();
+    await see(page.getByText("Unsent on B.")).toHaveCount(0);
+    await see(ours.getByLabel(/^Comment \(Markdown/)).toHaveValue("");
+    const { comments } = await stack.rest<{ comments: { body: string }[] }>(
+      "GET",
+      `/repos/${handle}/${name}/pulls/${first}/comments`,
+    );
+    expect(comments.map((c) => c.body)).toEqual(["Sent from A."]);
+  });
+
   it("names the gutter's button, which picks a line and drags out a range", async () => {
     await pushBranch("gutter", { "gutter.txt": `${lines(8).join("\n")}\n` });
     const number = await openPull("gutter", "Gutter");

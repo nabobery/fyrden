@@ -499,8 +499,8 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
         </p>
       )}
       <Pager links={threadPages} label="Review comment" />
-      {/* Drawn anew for another viewer: one account's unsent comments never go as another's. */}
-      <Drafts key={viewer ?? ""} viewer={viewer} page={page}>
+      {/* Drawn anew for another pull request or viewer: one's unsent comments never go as another's. */}
+      <Drafts key={`${page}#${viewer ?? ""}`} viewer={viewer} page={page}>
         <UnplacedLineDrafts paths={paths} refused={unplaced} />
         {files.length === 0 ? (
           <p className="muted">No files changed.</p>
