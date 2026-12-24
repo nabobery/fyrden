@@ -106,7 +106,10 @@ const USAGE = `usage:
                                      --url, FYRDEN_URL or fyrden auth login, the token from FYRDEN_TOKEN
                                      or the saved login. The API also answers GitHub's REST paths under
                                      /api/v3 for gh api; gh's GraphQL-backed commands do not work
-                                     (docs/operations/limits.md)`;
+                                     (docs/operations/limits.md)
+  fyrden skills install [--dir DIR] [--force]
+                                     write the bundled agent skill to ~/.claude/skills/fyrden/SKILL.md
+                                     (or DIR/SKILL.md); a different file there is kept unless --force`;
 
 function findRepoRoot(from: string): string {
   let dir = resolve(from);
