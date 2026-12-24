@@ -1039,9 +1039,8 @@ describe("a pull request's stack", () => {
     expect(asked.calls).toContain("GET /api/repos/ada/demo/pulls/7/stack");
     for (const label of ["Merged", "Ready", "Draft"]) expect(asked.strip).toContain(label);
     expect(asked.strip).toContain("Readiness read with this page.");
-    expect(asked.strip).toMatch(
-      /href="\/ada\/demo\/pull\/7\?stack=readiness#stack"[^>]*>Check again/,
-    );
+    // The same address with the same fragment is a hash change to the router, which reads nothing.
+    expect(asked.strip).toMatch(/href="\/ada\/demo\/pull\/7\?stack=readiness"[^>]*>Check again/);
     const unchecked = await load({}, three, {
       query: "?stack=readiness",
       readiness: () => json(readinessOf({ 6: "already_merged", 7: "ready", 8: "draft" }, false)),
@@ -1054,7 +1053,7 @@ describe("a pull request's stack", () => {
     });
     expect(unread.strip).toContain("Open");
     expect(unread.strip).toContain("Readiness could not be read.");
-    expect(unread.strip).toContain("Check again");
+    expect(unread.strip).toMatch(/href="\/ada\/demo\/pull\/7\?stack=readiness"[^>]*>Check again/);
   });
 
   it("shows no readiness judged of another stack or head than the page shows", async () => {
@@ -1083,7 +1082,7 @@ describe("a pull request's stack", () => {
       query: "?reviews=r1&stack=readiness",
       readiness: () => json(readinessOf({ 6: "already_merged", 7: "ready", 8: "draft" })),
     });
-    expect(asked.html).not.toMatch(/href="[^"]*reviews=[^"]*stack=readiness[^"#]*"/);
+    expect(asked.html.replace(asked.strip, "")).not.toMatch(/href="[^"]*stack=readiness/);
     expect(html).not.toContain("stack=readiness&amp;");
   });
 

@@ -57,7 +57,13 @@ export function StackStrip({
               ? "Readiness could not be read."
               : ""}
         </span>{" "}
-        <Link to={`${readinessLink}#stack`}>{readiness ? "Check again" : "Check readiness"}</Link>
+        {readiness ? (
+          <Link to={readinessLink} preventScrollReset>
+            Check again
+          </Link>
+        ) : (
+          <Link to={`${readinessLink}#stack`}>Check readiness</Link>
+        )}
       </span>
     </nav>
   );
