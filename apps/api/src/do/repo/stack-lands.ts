@@ -470,7 +470,7 @@ export class StackLands {
     }
     const planned = await this.#plan(found.trunk, found.merged, found.layers, input);
     if (!planned.ok) return planned;
-    const { plan, preview, readiness, state } = planned.value;
+    const { plan, preview, readiness, state, headVersions } = planned.value;
     const reapproval = this.deps.approvalsLostOnPush(plan.trunk)
       ? [...plan.layers.slice(1), ...(plan.above ? [plan.above] : [])].map((l) => l.number)
       : [];
@@ -522,20 +522,14 @@ export class StackLands {
         now,
         now,
       );
-      // Each layer's head as admitted: the land's retarget keeps its approvals only while no
-      // push has moved its branch since, even back to the same commit.
-      const planned = new Map(
-        [...plan.layers, ...(plan.above ? [plan.above] : [])].map((l) => [
-          l.number,
-          l.expectedHeadSha,
-        ]),
-      );
+      // Each layer's branch as planned: the land's retarget keeps its approvals only while no
+      // push has moved it since, even back to the same commit.
       for (const n of numbers)
         storage.sql.exec(
           "INSERT INTO stack_land_pulls (pr_number, land_id, head_version) VALUES (?, ?, ?)",
           n,
           landId,
-          this.#headVersion(n, planned.get(n)),
+          headVersions.get(n) ?? null,
         );
       if (state.status === "running")
         this.deps.git.jobs.ensure("stack_land", stackLandJobId(landId));
@@ -699,8 +693,10 @@ export class StackLands {
       gates: "met",
       headSha: p.headSha,
     }));
+    const headVersions = new Map<number, number | null>();
     for (const layer of layers) {
       const pull = this.deps.pulls.get(layer.number) as PullRecord;
+      headVersions.set(layer.number, this.#headVersion(layer.number, pull.headSha));
       const view = await this.deps.status(layer.number, { checks: input.checks, jobs: false });
       request.push({ ...factsOf(pull, view), headSha: pull.headSha });
     }
@@ -712,7 +708,7 @@ export class StackLands {
       dryRun: input.dryRun,
     });
     if (!planned.ok) return PLAN_REFUSALS[planned.refusal];
-    return { ok: true as const, value: planned };
+    return { ok: true as const, value: { ...planned, headVersions } };
   }
 
   async #slice(job: Job, row: Row): Promise<SliceResult> {
@@ -1347,9 +1343,9 @@ export class StackLands {
     return this.#later(row, this.deps.policy().retryMs);
   }
 
-  #headVersion(number: number, sha: string | undefined): number | null {
+  #headVersion(number: number, sha: string): number | null {
     const pull = this.deps.pulls.get(number);
-    if (!pull || sha === undefined || pull.headRepoId !== null) return null;
+    if (!pull || pull.headRepoId !== null) return null;
     return this.deps.pulls.branchVersion(pull.headRef, sha);
   }
 

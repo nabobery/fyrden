@@ -1334,7 +1334,11 @@ export class RepoDO extends MigratingDO {
               : changed.code,
         };
       },
-      status: (number, sections) => this.#pullStatus.read(number, sections),
+      status: async (number, sections) => {
+        const read = await this.#pullStatus.read(number, sections);
+        await this.stackHooks.afterStatusRead?.(number);
+        return read;
+      },
       statuses: (numbers, sections) => this.#pullStatus.readAll(numbers, sections),
       approvalsLostOnPush: (baseRef) => this.#pullStatus.approvalsLostOnPush(baseRef),
       rebaseRunning: (number) =>
@@ -5005,6 +5009,7 @@ export class RepoDO extends MigratingDO {
   forkPullHooks: { beforePublish?: () => Promise<void> } = {};
 
   mergeHooks: { beforeFinish?: () => Promise<void> } = {};
+  stackHooks: { afterStatusRead?: (number: number) => Promise<void> } = {};
 
   headMergeHooks: { beforeFinish?: () => Promise<void> } = {};
 
