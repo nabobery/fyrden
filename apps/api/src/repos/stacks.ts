@@ -127,7 +127,7 @@ export async function getStackOperation(
     can_land_all: false,
     checks_included: checks,
     diagnostics: [],
-    land: null,
+    land: found.land ? landOutput(found.land) : null,
   };
   if (found.kind === "rejected")
     return {

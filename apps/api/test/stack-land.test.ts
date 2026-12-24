@@ -255,6 +255,33 @@ describe("stacks", () => {
     expect((await pull(three)).merged).toBe(true);
   });
 
+  it("still shows the land under way on a layer it has merged", async () => {
+    const [one, two] = await threeLayers();
+    await undriven();
+    await land(one, { stop_on_layer: two });
+    const stopped = await drive(one);
+    expect(stopped).toMatchObject({ state: "paused", pause: { reason: "stop_on_layer" } });
+    expect((await stack(one)).body).toMatchObject({
+      kind: "not_open",
+      land: { land_id: stopped.land_id, state: "paused" },
+    });
+  });
+
+  it("reads each layer's head with the readiness judged for it", async () => {
+    const [one, two] = await threeLayers();
+    const judged = (await pull(one)).head.sha;
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackHooks.afterStatusRead = async (number) => {
+        if (number !== one) return;
+        r.stackHooks = {};
+        await commitOn("a", [{ path: "later.txt", content: "later\n" }], "Push later");
+      };
+    });
+    const got = await stack(two);
+    expect((await pull(one)).head.sha).not.toBe(judged);
+    expect(got.body.layers.find((l) => l.number === one)?.head_sha).toBe(judged);
+  });
+
   it("pauses on a conflicting rebase with its paths as data, and aborts", async () => {
     await branch("a", base);
     await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");

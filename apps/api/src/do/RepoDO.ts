@@ -1339,7 +1339,11 @@ export class RepoDO extends MigratingDO {
         await this.stackHooks.afterStatusRead?.(number);
         return read;
       },
-      statuses: (numbers, sections) => this.#pullStatus.readAll(numbers, sections),
+      statuses: async (numbers, sections) => {
+        const read = await this.#pullStatus.readAll(numbers, sections);
+        for (const number of numbers) await this.stackHooks.afterStatusRead?.(number);
+        return read;
+      },
       approvalsLostOnPush: (baseRef) => this.#pullStatus.approvalsLostOnPush(baseRef),
       rebaseRunning: (number) =>
         this.rebases.view(number)?.state === "running" && !this.rebases.undriven(number),

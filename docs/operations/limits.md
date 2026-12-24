@@ -1538,7 +1538,7 @@ MCP `get_stack_land`; `POST …/stack/land/abort`, MCP `abort_stack_land`).
 
 | What | Value |
 |---|---|
-| Layers | 50 at most (`MAX_STACK_SIZE`, Proposed), merged layers below the open ones included; a larger stack is refused whole (`too_large`), never truncated |
+| Layers | 50 at most (`MAX_STACK_SIZE`, Proposed), merged layers below the open ones included; a larger stack is refused whole, never truncated. More than 50 open layers is a `rejected` stack with a `too_large` diagnostic, and a land answers `stack_rejected`; more than 50 with the merged layers counted is `too_large` for both |
 | Linking | Through open pull requests' head branches. A bottom layer based on the head branch of a merged pull request, a branch still at the head it was merged at, sits on that merged layer: the trunk is that pull request's base (walked down the same way) |
 | Rejected stacks | A cycle, several open children of one layer, a layer in a fork, two open pull requests from one head branch, a parent's head branch deleted, or too many layers: every reason is listed, and nothing is landed |
 | Forks | A stack with a layer whose head is in a fork is refused (`fork_stack`) |

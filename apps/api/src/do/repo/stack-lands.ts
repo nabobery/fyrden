@@ -178,8 +178,12 @@ export type StackView =
       readonly checksIncluded: boolean;
       readonly land: StackLandView | null;
     }
-  | { readonly kind: "rejected"; readonly diagnostics: readonly StackDiagnostic[] }
-  | { readonly kind: "fork" | "not_open" | "too_large" };
+  | {
+      readonly kind: "rejected";
+      readonly diagnostics: readonly StackDiagnostic[];
+      readonly land: StackLandView | null;
+    }
+  | { readonly kind: "fork" | "not_open" | "too_large"; readonly land: StackLandView | null };
 
 interface Options {
   readonly method: StackMergeMethod;
@@ -343,8 +347,12 @@ export class StackLands {
     const found = this.#landable(number);
     if (found.kind === "not_found") return undefined;
     if (found.kind === "rejected")
-      return { kind: "rejected", diagnostics: found.rejected.diagnostics };
-    if (found.kind !== "stack") return { kind: found.kind };
+      return {
+        kind: "rejected",
+        diagnostics: found.rejected.diagnostics,
+        land: this.latest(number, true),
+      };
+    if (found.kind !== "stack") return { kind: found.kind, land: this.latest(number, true) };
     const { pulls } = this.deps;
     const facts: StackLayerFacts[] = [];
     const layers: StackLayerView[] = [];
@@ -358,7 +366,7 @@ export class StackLands {
       sections,
     );
     found.layers.forEach((layer, i) => {
-      const pull = pulls.get(layer.number) as PullRecord;
+      const pull = views[i]?.pull ?? (pulls.get(layer.number) as PullRecord);
       facts.push(factsOf(pull, views[i]));
       layers.push(this.#layerView(pull, "ready"));
     });
