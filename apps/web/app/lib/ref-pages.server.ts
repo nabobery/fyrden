@@ -86,7 +86,8 @@ export async function readRefsPage(
     refs,
     pages: pageLinks(unflagged, "cursor", listed.next_cursor),
     deleter,
-    outcome: deleted ? { deleted } : null,
+    outcome:
+      deleted && deleter !== null && !rows.some((row) => row.name === deleted) ? { deleted } : null,
   };
 }
 

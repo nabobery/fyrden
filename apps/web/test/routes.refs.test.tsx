@@ -430,6 +430,17 @@ describe("deleting a branch or tag", () => {
     expect(((await load("branches", listing, "", SESSION)).data as RefsPage).outcome).toBeNull();
   });
 
+  it("says nothing was deleted for a link naming a ref the page still lists, or to a viewer who cannot delete", async () => {
+    const listing = (url: URL) =>
+      url.pathname.endsWith("/branches")
+        ? json({ branches: [{ name: "main", commit: { sha: SHA }, protected: false }] })
+        : signedIn(REPO)(url);
+    const still = (await load("branches", listing, "?deleted=main", SESSION)).data as RefsPage;
+    expect(still.outcome).toBeNull();
+    const signedOut = (await load("branches", listing, "?deleted=gone")).data as RefsPage;
+    expect(signedOut.outcome).toBeNull();
+  });
+
   it("shows what came of it", () => {
     const refs = [{ name: "topic", sha: SHA, protected: false }];
     const done = renderPage(Branches, "/ada/demo/branches", page(refs, NONE, "usr_1"), {

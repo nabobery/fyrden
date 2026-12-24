@@ -119,7 +119,9 @@ describe("deleting branches and tags", () => {
       const row = rowOf(plain, "Branches", "again");
       await row.locator("summary").click();
       await row.getByRole("button", { name: "Delete branch again" }).click();
-      await see(statusOf(plain.getByRole("main"))).toHaveText("Branch again deleted.");
+      await see(plain).toHaveURL(/[?&]deleted=again(&|$)/);
+      await see(rowOf(plain, "Branches", "again")).toBeVisible();
+      await see(statusOf(plain.getByRole("main"))).toHaveCount(0);
     });
     expect(answers).toEqual([302, 302]);
     expect(await exists("branches", "again")).toBe(true);
