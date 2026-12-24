@@ -100,7 +100,7 @@ export function auditQuery(url: URL, filters: AuditFilters): string {
 const MAX_PAGE_NUMBER = 100_000;
 
 export function auditPageNumber(url: URL): number | null {
-  if (!url.searchParams.has("cursor")) return 1;
+  if (!url.searchParams.get("cursor")) return 1;
   const page = positiveId(url.searchParams.get("page"));
   return page !== null && page >= 2 && page <= MAX_PAGE_NUMBER ? page : null;
 }

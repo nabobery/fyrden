@@ -247,6 +247,16 @@ describe("the repository's agents page", () => {
     });
     const first = await load("/ada/demo/agents", context);
     expect(first.audit).toMatchObject({ pages: { next: "/ada/demo/agents?cursor=C4&page=2" } });
+    const uncursored = await load("/ada/demo/agents?page=5", context);
+    expect(uncursored.audit).toMatchObject({
+      page: 1,
+      pages: { next: "/ada/demo/agents?cursor=C4&page=2", first: null },
+    });
+    const emptyCursor = await load("/ada/demo/agents?cursor=&page=5", context);
+    expect(emptyCursor.audit).toMatchObject({
+      page: 1,
+      pages: { next: "/ada/demo/agents?cursor=C4&page=2" },
+    });
     const unnumbered = await load("/ada/demo/agents?cursor=C3", context);
     expect(unnumbered.audit).toMatchObject({ pages: { next: "/ada/demo/agents?cursor=C4" } });
     const stale = api(() => json({ code: "cursor_stale", detail: "Restored." }, 409));
