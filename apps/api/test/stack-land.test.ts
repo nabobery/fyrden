@@ -595,7 +595,9 @@ describe("stack lands meeting other writes", () => {
           )
           .toArray()[0];
         if (!row?.rebase_json) return;
-        const at = (JSON.parse(row.rebase_json) as { upload?: unknown }).upload ? "stored" : "planned";
+        const at = (JSON.parse(row.rebase_json) as { upload?: unknown }).upload
+          ? "stored"
+          : "planned";
         if (thrown.has(at)) return;
         thrown.add(at);
         throw new Error(`a passing failure while ${at}`);
