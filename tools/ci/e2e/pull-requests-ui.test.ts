@@ -1226,6 +1226,23 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     expect(await page.evaluate("document.activeElement?.tagName")).not.toBe("DIV");
   });
 
+  it("leaves focus where it was when a file goes after focus left its line comment", async () => {
+    await pushBranch("blurred", pagedFiles("a-blurred.txt"));
+    const number = await openPull("blurred", "Blurred");
+    await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}/files`);
+    const file = page.locator("section.file", { hasText: "a-blurred.txt" });
+    await openLineComment(file);
+    await file.getByLabel(/^Comment \(Markdown/).fill("Kept after a blur.");
+    await page.evaluate("document.activeElement.blur()");
+    const pager = page.getByRole("navigation", { name: "Changed files pages" });
+    await pager.getByRole("link", { name: "Next page" }).dispatchEvent("click");
+    await see(page.getByLabel("Your unsent comment on a-blurred.txt")).toHaveValue(
+      "Kept after a blur.",
+    );
+    await nextFrames(page);
+    expect(await page.evaluate("document.activeElement?.tagName")).toBe("BODY");
+  });
+
   it("keeps the same text written again for other lines while the first comment sends", async () => {
     await pushBranch("resent", { "resent.txt": `${lines(8).join("\n")}\n` });
     const number = await openPull("resent", "Resent");

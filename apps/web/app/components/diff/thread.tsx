@@ -384,8 +384,21 @@ export function UnplacedLineDrafts({
           : null;
       focusedIn.current = form?.dataset.lineComment ?? null;
     };
+    const untrack = (event: FocusEvent) => {
+      const left = event.target;
+      if (event.relatedTarget !== null || !(left instanceof Element)) return;
+      // Removing or disabling what has focus fires focusout too (measured in Chromium): only
+      // an enabled control still in the page was left.
+      queueMicrotask(() => {
+        if (left.isConnected && !left.matches(":disabled")) focusedIn.current = null;
+      });
+    };
     document.addEventListener("focusin", track);
-    return () => document.removeEventListener("focusin", track);
+    document.addEventListener("focusout", untrack);
+    return () => {
+      document.removeEventListener("focusin", track);
+      document.removeEventListener("focusout", untrack);
+    };
   }, []);
   const wasListed = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
