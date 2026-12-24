@@ -58,6 +58,28 @@ flowchart LR
 ### Denial of service
 ### Elevation of privilege
 
+### Anonymous reads
+
+By default every operation, git request and MCP call needs a credential. A
+self-hosted deployment may serve public repositories to clients with none
+(`FYRDEN_ANONYMOUS_READS` for one repository's summary through the API,
+`FYRDEN_ANONYMOUS_GIT` for git fetch and clone; see
+[Anonymous reads](../operations/limits.md#anonymous-reads)). An anonymous
+caller is its own kind of caller (`OpCaller`), never a made-up token: it
+reaches only the handlers written for it, and no check meant for a token
+runs on its behalf. A request with any credential, valid or not, is never
+anonymous. The client address's limit comes before any storage read; the
+repository object decides, per request, whether the repository is public,
+so making it private refuses anonymous callers at once whatever the
+directory cache holds. A git fetch read only because the repository is
+public, with no credential or by a signed-in caller with no role, is
+refused even after admission once it is private: the object asks again as
+it reads the refs and packs and after negotiation. Private and missing
+repositories answer alike, also when the object cannot answer. Anonymous
+answers are `no-store`. Anonymous reads are billed to the owner the object
+names at admission. The limit counts per Cloudflare location,
+so it is no cap on the deployment's spend.
+
 ## 2. Routes outside the registry
 
 ```mermaid

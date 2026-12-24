@@ -203,6 +203,13 @@
       "name": "RATE_LIMIT_EXPENSIVE",
       "namespace_id": "1012",
       "simple": { "limit": 20, "period": 60 }
+    },
+    // Anonymous reads of public repositories (API and git), per client address, before any
+    // storage read. Counted per Cloudflare location, not deployment-wide. Proposed.
+    {
+      "name": "RATE_LIMIT_ANONYMOUS",
+      "namespace_id": "1013",
+      "simple": { "limit": 60, "period": 60 }
     }
   ],
 

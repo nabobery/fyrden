@@ -8,7 +8,7 @@ import {
   type V2CommandRequest,
 } from "@fyrden/git-core";
 import type { RepoEntry } from "../repos/directory.js";
-import { authorizeGit, REPO_NOT_FOUND } from "./auth.js";
+import { authorizeGit, type PublicOnly, publicOnlyRefusal } from "./auth.js";
 import { readRequestBody } from "./body.js";
 import { fetchCommand } from "./fetch/command.js";
 import type { FetchPlanRequest } from "./fetch/wire.js";
@@ -39,19 +39,19 @@ export type UploadPackCommand = (
   request: V2CommandRequest,
   runCommit: string | undefined,
   grant: FetchPlanRequest["grant"],
-  publicGen: number | undefined,
+  publicOnly: PublicOnly,
 ) => Promise<Response>;
 
-const lsRefs: UploadPackCommand = async (c, repo, request, _runCommit, grant, publicGen) => {
+const lsRefs: UploadPackCommand = async (c, repo, request, _runCommit, grant, publicOnly) => {
   const args: LsRefsArgs = parseLsRefsArgs(request.args);
   c.get("metrics").count("do.request", { class: "RepoDO", method: "lsRefs" });
-  const body = await c.env.REPO.getByName(repo.id).lsRefs(args, grant, publicGen);
-  if (body === null) return gitText(c, 404, REPO_NOT_FOUND);
+  const body = await c.env.REPO.getByName(repo.id).lsRefs(args, grant, publicOnly?.gen);
+  if (body === null) return publicOnlyRefusal(c, publicOnly);
   return gitPayload(body as Uint8Array<ArrayBuffer>, contentType.result(SERVICE));
 };
 
-const fetchPack: UploadPackCommand = (c, repo, request, runCommit, grant, publicGen) =>
-  fetchCommand(c, repo, request.args, runCommit, grant, publicGen);
+const fetchPack: UploadPackCommand = (c, repo, request, runCommit, grant, publicOnly) =>
+  fetchCommand(c, repo, request.args, runCommit, grant, publicOnly);
 
 /** Every advertised command has a handler here. */
 export const UPLOAD_PACK_COMMANDS: Readonly<Record<string, UploadPackCommand>> = {
@@ -90,18 +90,22 @@ export async function uploadPack(c: GitContext): Promise<Response> {
 
   const command = UPLOAD_PACK_COMMANDS[request.command];
   if (!command) return gitError(SERVICE, `invalid command '${request.command}'`);
+  const publicOnly: PublicOnly =
+    access.publicGen === undefined
+      ? undefined
+      : { gen: access.publicGen, by: access.auth === null ? "anonymous" : "signed-in" };
   try {
-    return await command(c, access.repo, request, access.runCommit, access.grant, access.publicGen);
+    return await command(c, access.repo, request, access.runCommit, access.grant, publicOnly);
   } catch (error) {
     if (error instanceof ProtocolError) return gitError(SERVICE, error.message);
     // Read only because it is public: a failure tells nothing a missing repository would not.
-    if (access.publicGen !== undefined) {
+    if (publicOnly) {
       c.get("log").warn("a public read's repository object failed", {
         repoId: access.repo.id,
         command: request.command,
         error: error instanceof Error ? error.message : String(error),
       });
-      return gitText(c, 404, REPO_NOT_FOUND);
+      return publicOnlyRefusal(c, publicOnly);
     }
     throw error;
   }
