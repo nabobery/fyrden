@@ -573,10 +573,10 @@ export class StackLands {
       };
       let upload: StoredUpload | null = null;
       const written = this.#update(row, patch, () => {
-        upload = this.#dropRebase(row);
+        upload = this.#dropRebaseObjectsTakingUpload(row);
       });
       if (written) {
-        await this.#discard(upload);
+        await this.#discardUploadOfDroppedRebase(upload);
         return { ok: true, value: this.#view(written) };
       }
     }
@@ -1013,9 +1013,9 @@ export class StackLands {
     const dropping = async (patch: Partial<Row>, from = row) => {
       let upload: StoredUpload | null = null;
       const result = this.#write(job, from, { ...patch, rebase_json: null }, () => {
-        upload = this.#dropRebase(from);
+        upload = this.#dropRebaseObjectsTakingUpload(from);
       });
-      await this.#discard(upload);
+      await this.#discardUploadOfDroppedRebase(upload);
       return result;
     };
     const settle = (outcome: Parameters<typeof target.settle>[0]) =>
@@ -1309,10 +1309,10 @@ export class StackLands {
         row,
         { state: "failed", detail_json: JSON.stringify(BROKEN), rebase_json: null },
         () => {
-          upload = this.#dropRebase(row);
+          upload = this.#dropRebaseObjectsTakingUpload(row);
         },
       );
-      await this.#discard(upload);
+      await this.#discardUploadOfDroppedRebase(upload);
       return failed;
     }
     this.deps.git.context.storage.transactionSync(() =>
@@ -1329,16 +1329,14 @@ export class StackLands {
     return encodeJson({ land: row.land_id });
   }
 
-  /** Drops the row's rebase objects (in the write's transaction): its upload is `#discard`'s. */
-  #dropRebase(row: Row): StoredUpload | null {
+  #dropRebaseObjectsTakingUpload(row: Row): StoredUpload | null {
     if (!row.rebase_json) return null;
     const rebase = JSON.parse(row.rebase_json) as ActiveRebase;
     dropRebaseObjects(this.deps.git, rebase.rebaseId);
     return rebase.upload ?? null;
   }
 
-  /** Aborts a dropped rebase's stored push, once its row no longer names it. */
-  async #discard(upload: StoredUpload | null): Promise<void> {
+  async #discardUploadOfDroppedRebase(upload: StoredUpload | null): Promise<void> {
     if (!upload) return;
     try {
       await discard(await this.deps.writeDeps(), upload);
