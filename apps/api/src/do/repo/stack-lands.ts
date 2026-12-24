@@ -30,15 +30,15 @@ import { oidFromHex, oidToHex } from "@fyrden/git-core";
 import { encodeJson } from "../../git/maintenance/storage.js";
 import type { RequiredChecksView } from "./authority.js";
 import { type Browsed, type BrowseFailure, fail } from "./browse.js";
-import type { FileWriteDeps } from "./file-writes.js";
+import { discard, type FileWriteDeps, type StoredUpload, stepUpload } from "./file-writes.js";
 import {
   dropRebaseObjects,
   type HeadRebase,
   keepRebased,
   planHeadRebase,
-  publishHeadRebase,
   replayed,
   replayHeadRebase,
+  storeHeadRebase,
 } from "./head-rebase.js";
 import type { MergeMade } from "./merge.js";
 import type { MergePullInput } from "./pull-merging.js";
@@ -171,7 +171,11 @@ interface Options {
   readonly stopOnLayer: number | null;
 }
 
-type ActiveRebase = HeadRebase & { readonly revision: number };
+type ActiveRebase = HeadRebase & {
+  readonly revision: number;
+  /** Its push, once stored: indexed over as many slices as it takes, then committed. */
+  readonly upload?: StoredUpload;
+};
 
 type Row = {
   land_id: string;
@@ -514,8 +518,14 @@ export class StackLands {
         rebase_json: null,
         waiting_since: null,
       };
-      const written = this.#update(row, patch, () => this.#dropRebase(row));
-      if (written) return { ok: true, value: this.#view(written) };
+      let upload: StoredUpload | null = null;
+      const written = this.#update(row, patch, () => {
+        upload = this.#dropRebase(row);
+      });
+      if (written) {
+        await this.#discard(upload);
+        return { ok: true, value: this.#view(written) };
+      }
     }
     return fail(409, "busy", "The land kept changing; try again.");
   }
@@ -933,10 +943,16 @@ export class StackLands {
     },
   ): Promise<SliceResult> {
     const { git, pulls } = this.deps;
+    const dropping = async (patch: Partial<Row>, from = row) => {
+      let upload: StoredUpload | null = null;
+      const result = this.#write(job, from, { ...patch, rebase_json: null }, () => {
+        upload = this.#dropRebase(from);
+      });
+      await this.#discard(upload);
+      return result;
+    };
     const settle = (outcome: Parameters<typeof target.settle>[0]) =>
-      this.#write(job, row, { ...target.settle(outcome), rebase_json: null }, () =>
-        this.#dropRebase(row),
-      );
+      dropping(target.settle(outcome));
     const pull = pulls.get(target.number);
     if (pull?.state !== "open")
       return settle({
@@ -958,7 +974,7 @@ export class StackLands {
       });
     const rebase = row.rebase_json ? (JSON.parse(row.rebase_json) as ActiveRebase) : null;
     if (rebase && (rebase.revision !== target.revision || rebase.number !== target.number)) {
-      await this.#write(job, row, { rebase_json: null }, () => this.#dropRebase(row));
+      await dropping({});
       return this.#later(row, 0);
     }
     const writeDeps = await this.deps.writeDeps();
@@ -1029,20 +1045,12 @@ export class StackLands {
         },
       });
       if (end.kind === "refused")
-        return this.#write(
-          job,
-          current,
-          {
-            ...target.settle({ kind: "refused", failure: end.failure }),
-            rebase_json: null,
-          },
-          () => this.#dropRebase(current),
-        );
+        return dropping(target.settle({ kind: "refused", failure: end.failure }), current);
       return { done: false, cursor: this.#cursor(current), runAfterMs: 0, progress: true };
     }
     const trunkTip = pulls.branchTip(row.trunk);
     if (!trunkTip || oidToHex(trunkTip) !== rebase.onto) {
-      await this.#write(job, row, { rebase_json: null }, () => this.#dropRebase(row));
+      await dropping({});
       return this.#later(row, 0);
     }
     const actor = this.#actor(row);
@@ -1053,48 +1061,75 @@ export class StackLands {
       repoId: this.deps.repoId(),
       requestId: actor.requestId ?? null,
     };
+    if (!rebase.upload) {
+      const stored = await storeHeadRebase(writeDeps, writer, rebase);
+      if (stored === "short" || (!stored.ok && stored.code === "busy"))
+        return this.#later(row, this.deps.rebasePolicy().waitMs);
+      if (!stored.ok) return settle({ kind: "refused", failure: stored });
+      const kept = git.context.storage.transactionSync(() =>
+        this.#store(job, row, {
+          rebase_json: JSON.stringify({ ...rebase, upload: stored.value } satisfies ActiveRebase),
+        }),
+      );
+      if (!kept) {
+        await discard(writeDeps, stored.value);
+        return { done: true };
+      }
+      return { done: false, cursor: this.#cursor(kept), runAfterMs: 0, progress: true };
+    }
     const active = rebase;
-    const published = await publishHeadRebase(writeDeps, writer, active, {
-      fence: () => {
-        const now = pulls.get(target.number);
-        if (
-          now?.state !== "open" ||
-          now.generation !== pull.generation ||
-          now.baseRef !== row.trunk ||
-          now.headRef !== pull.headRef
-        )
-          return "the pull request changed while it was rebased";
-        const trunk = pulls.branchTip(row.trunk);
-        if (!trunk || oidToHex(trunk) !== active.onto)
-          return "the trunk moved while the layer was rebased";
-        return this.#row(row.land_id)?.version === row.version
-          ? undefined
-          : "the land changed while the layer was rebased";
+    const stepped = await stepUpload(
+      writeDeps,
+      writer,
+      rebase.upload,
+      {
+        via: "api",
+        fence: () => {
+          const now = pulls.get(target.number);
+          if (
+            now?.state !== "open" ||
+            now.generation !== pull.generation ||
+            now.baseRef !== row.trunk ||
+            now.headRef !== pull.headRef
+          )
+            return "the pull request changed while it was rebased";
+          const trunk = pulls.branchTip(row.trunk);
+          if (!trunk || oidToHex(trunk) !== active.onto)
+            return "the trunk moved while the layer was rebased";
+          return this.#row(row.land_id)?.version === row.version
+            ? undefined
+            : "the land changed while the layer was rebased";
+        },
+        inCommit: () => {
+          if (
+            !this.#store(job, row, {
+              ...target.settle({ kind: "rebased", headSha: active.tip }),
+              rebase_json: null,
+            })
+          )
+            throw new Error("the land is no longer this run's");
+          dropRebaseObjects(git, active.rebaseId);
+        },
       },
-      inCommit: () => {
-        if (
-          !this.#store(job, row, {
-            ...target.settle({ kind: "rebased", headSha: active.tip }),
-            rebase_json: null,
-          })
-        )
-          throw new Error("the land is no longer this run's");
-        dropRebaseObjects(git, active.rebaseId);
-      },
-    });
+      () => !git.jobs.checkpoint(job, this.#cursor(row)),
+    );
+    if (stepped === "indexing") return this.#later(row, this.deps.rebasePolicy().waitMs);
     this.deps.committed();
-    if (published === "short") return this.#later(row, this.deps.policy().retryMs);
-    if (published.ok) {
+    if (stepped.ok) {
       const after = this.#row(row.land_id);
       return after ? this.#next(after) : { done: true };
     }
-    if (["busy", "repo_exporting"].includes(published.code))
+    // The push has settled its upload: made again from the kept objects, or given up.
+    if (["busy", "repo_exporting"].includes(stepped.code)) {
+      const { upload: _, ...kept } = active;
+      this.#write(job, row, { rebase_json: JSON.stringify(kept) });
       return this.#later(row, this.deps.policy().retryMs);
-    if (published.code === "head_moved") {
+    }
+    if (stepped.code === "head_moved") {
       const now = pulls.branchTip(pull.headRef);
       return settle({ kind: "moved", headSha: now ? oidToHex(now) : null });
     }
-    return settle({ kind: "refused", failure: published });
+    return settle({ kind: "refused", failure: stepped });
   }
 
   #atStep(row: Row): () => boolean {
@@ -1183,13 +1218,19 @@ export class StackLands {
     const row = this.#row(entry.land_id);
     if (row?.state !== "running") return { done: true };
     this.#log.error("stack land step failed", { land: row.land_id, error });
-    if (row.failures + 1 >= this.deps.policy().maxFailures)
-      return this.#write(
+    if (row.failures + 1 >= this.deps.policy().maxFailures) {
+      let upload: StoredUpload | null = null;
+      const failed = this.#write(
         job,
         row,
         { state: "failed", detail_json: JSON.stringify(BROKEN), rebase_json: null },
-        () => this.#dropRebase(row),
+        () => {
+          upload = this.#dropRebase(row);
+        },
       );
+      await this.#discard(upload);
+      return failed;
+    }
     this.deps.git.context.storage.transactionSync(() =>
       this.#store(job, row, { failures: row.failures + 1 }),
     );
@@ -1204,9 +1245,23 @@ export class StackLands {
     return encodeJson({ land: row.land_id });
   }
 
-  #dropRebase(row: Row): void {
-    if (!row.rebase_json) return;
-    dropRebaseObjects(this.deps.git, (JSON.parse(row.rebase_json) as HeadRebase).rebaseId);
+  /** Drops the row's rebase objects (in the write's transaction): its upload is `#discard`'s. */
+  #dropRebase(row: Row): StoredUpload | null {
+    if (!row.rebase_json) return null;
+    const rebase = JSON.parse(row.rebase_json) as ActiveRebase;
+    dropRebaseObjects(this.deps.git, rebase.rebaseId);
+    return rebase.upload ?? null;
+  }
+
+  /** Aborts a dropped rebase's stored push, once its row no longer names it. */
+  async #discard(upload: StoredUpload | null): Promise<void> {
+    if (!upload) return;
+    try {
+      await discard(await this.deps.writeDeps(), upload);
+    } catch (error) {
+      // Left to expire with the other uploads.
+      this.#log.warn("discarding a stack rebase's push failed", { error });
+    }
   }
 
   #actor(row: Row): StoredActor {

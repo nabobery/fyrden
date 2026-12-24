@@ -564,8 +564,43 @@ export async function finishUpload(
   }
 }
 
+/**
+ * One step of a stored write that its caller keeps across invocations:
+ * indexed for a step at most (yielding when `yields` says), then, once
+ * indexed, the writer's token checked again and the push committed.
+ * "indexing" leaves the upload for the next step; otherwise the push has
+ * settled it, committed or not.
+ */
+export async function stepUpload(
+  deps: FileWriteDeps,
+  input: WriterOf<FileWriteInput>,
+  upload: StoredUpload,
+  meta: Omit<PushLogMeta, "repoId" | "requestId">,
+  yields: () => boolean,
+): Promise<"indexing" | Browsed<true>> {
+  const progress = await deps.push.status(upload.uploadId, FILE_WRITE_POLICY.indexStepMs, yields);
+  if (progress.state === "indexing") return "indexing";
+  if (progress.state === "done") return refused(readPushReport(progress.response));
+  const decision = await reauthorizeByToken(
+    deps.db,
+    {
+      tokenId: input.tokenId,
+      principal: input.principal,
+      repoId: input.repoId,
+      requestId: input.requestId ?? null,
+    },
+    deps.writerRole,
+  );
+  const response = await deps.push.finalize(upload.uploadId, decision, {
+    ...meta,
+    repoId: input.repoId,
+  });
+  const report = readPushReport(response);
+  return report.ok ? { ok: true, value: true } : refused(report);
+}
+
 /** Aborts an upload and deletes its scratch objects (its row may be gone already). */
-async function discard(deps: FileWriteDeps, upload: StoredUpload): Promise<void> {
+export async function discard(deps: FileWriteDeps, upload: StoredUpload): Promise<void> {
   await deps.push.abort(upload.uploadId);
   deps.metrics.count("r2.class_a", { bucket: BUCKET_NAME, op: "delete_scratch" });
   await deps.git.bucket.delete([...upload.keys]).catch(() => undefined);

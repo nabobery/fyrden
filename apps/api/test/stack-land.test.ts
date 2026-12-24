@@ -3,6 +3,7 @@ import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { STACK_LAND_POLICY } from "../src/do/repo/stack-lands.js";
+import { RepoPush } from "../src/git/push/repo-push.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { recordingMetrics } from "./helpers/fetch-repo.js";
 import { scopedToken } from "./helpers/principals.js";
@@ -485,6 +486,17 @@ describe("stacks found among many pull requests", () => {
   });
 });
 
+/** The push a land's head rebase stored, as the repository's push code sees its storage. */
+const rebaseUpload = (push: RepoPush): string | undefined => {
+  const { git } = push as unknown as { git: RepoDO["git"] };
+  const [row] = git.context.storage.sql
+    .exec<{ rebase_json: string | null }>("SELECT rebase_json FROM stack_lands")
+    .toArray();
+  return row?.rebase_json
+    ? (JSON.parse(row.rebase_json) as { upload?: { uploadId: string } }).upload?.uploadId
+    : undefined;
+};
+
 describe("stack lands meeting other writes", () => {
   const actor = () => ({ principal: owner.principalId, via: "api" as const });
 
@@ -504,6 +516,86 @@ describe("stack lands meeting other writes", () => {
     expect(await drive(one)).toMatchObject({ state: "aborted" });
     expect((await pull(one)).merged).toBe(false);
     expect((await commitAt("main")).sha).toBe(before);
+  });
+
+  it("publishes a rebase indexed over many slices from the one upload it stored", async () => {
+    const [one, two] = await threeLayers();
+    await undriven();
+    await land(one, { up_to_pull: one });
+    const { status } = RepoPush.prototype;
+    const uploads = new Set<string>();
+    let indexing = 8;
+    RepoPush.prototype.status = async function (
+      this: RepoPush,
+      ...args: Parameters<typeof status>
+    ) {
+      const [uploadId] = args;
+      if (rebaseUpload(this) === uploadId) {
+        uploads.add(uploadId);
+        if (indexing > 0) {
+          indexing--;
+          return { state: "indexing", sideband: false };
+        }
+      }
+      return status.apply(this, args);
+    };
+    try {
+      expect(await drive(one)).toMatchObject({ state: "completed", above: two });
+    } finally {
+      RepoPush.prototype.status = status;
+    }
+    expect({ uploads: uploads.size, indexing }).toEqual({ uploads: 1, indexing: 0 });
+    const rebased = await commitAt((await pull(two)).head.sha);
+    expect(rebased.parents[0]?.sha).toBe((await commitAt("main")).sha);
+  });
+
+  it("discards a stored upload when the land is aborted before it is published", async () => {
+    const [one] = await threeLayers();
+    await undriven();
+    await land(one, { up_to_pull: one });
+    const { status } = RepoPush.prototype;
+    RepoPush.prototype.status = async function (
+      this: RepoPush,
+      ...args: Parameters<typeof status>
+    ) {
+      if (rebaseUpload(this) === args[0]) return { state: "indexing", sideband: false };
+      return status.apply(this, args);
+    };
+    let held = false;
+    try {
+      for (let i = 0; i < 12 && !held; i++) {
+        held = await inRepo(stub(), async (r: RepoDO) => {
+          const [row] = r.git.context.storage.sql
+            .exec<{ rebase_json: string | null }>("SELECT rebase_json FROM stack_lands")
+            .toArray();
+          if (row?.rebase_json && JSON.parse(row.rebase_json).upload) return true;
+          r.git.context.storage.sql.exec(
+            "UPDATE jobs SET next_run_at = ? WHERE state = 'queued'",
+            r.git.context.now(),
+          );
+          await r.alarm();
+          return false;
+        });
+      }
+      expect(held).toBe(true);
+      const aborted = await json<Land>(
+        api("POST", `${path}/pulls/${one}/stack/land/abort`, owner.token, {}),
+      );
+      expect(aborted.body).toMatchObject({ state: "aborted" });
+    } finally {
+      RepoPush.prototype.status = status;
+    }
+    const left = await inRepo(stub(), (r: RepoDO) => ({
+      objects: r.git.context.storage.sql
+        .exec<{ n: number }>("SELECT count(*) AS n FROM merge_saga_objects")
+        .one().n,
+      open: r.git.context.storage.sql
+        .exec<{ n: number }>(
+          "SELECT count(*) AS n FROM uploads WHERE state NOT IN ('committed', 'rejected', 'expired')",
+        )
+        .one().n,
+    }));
+    expect(left).toEqual({ objects: 0, open: 0 });
   });
 
   it("leaves a layer someone else retargeted meanwhile, and pauses", async () => {

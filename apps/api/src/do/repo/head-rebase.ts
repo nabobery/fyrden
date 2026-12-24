@@ -6,13 +6,12 @@ import {
   oidToHex,
   WalkLimitError,
 } from "@fyrden/git-core";
-import type { PushLogMeta } from "../../git/push/repo-push.js";
 import { type Browsed, type BrowseFailure, fail } from "./browse.js";
 import {
   type FileWriteDeps,
   type FileWriteInput,
-  finishUpload,
   packOf,
+  type StoredUpload,
   storeUpload,
   type WriterOf,
 } from "./file-writes.js";
@@ -211,12 +210,12 @@ export function dropRebaseObjects(git: FileWriteDeps["git"], rebaseId: string): 
  * fence and writes in the commit's transaction. `short` when the memory
  * for the pack is not free now.
  */
-export async function publishHeadRebase(
+/** The rebase's kept objects as one pack, stored as the push of its head branch. */
+export async function storeHeadRebase(
   writeDeps: FileWriteDeps,
   writer: WriterOf<FileWriteInput>,
   rebase: HeadRebase,
-  meta: Pick<PushLogMeta, "fence" | "inCommit">,
-): Promise<Browsed<true> | "short"> {
+): Promise<Browsed<StoredUpload> | "short"> {
   const { git } = writeDeps;
   const memory = git.memory.tryReserve(3 * rebase.bytes + 1024 * 1024);
   if (!memory) return "short";
@@ -243,6 +242,5 @@ export async function publishHeadRebase(
   } finally {
     memory.release();
   }
-  if (!stored.ok) return stored;
-  return finishUpload(writeDeps, writer, stored.value, { ...meta, via: "api" });
+  return stored;
 }
