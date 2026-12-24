@@ -15,10 +15,16 @@ import {
  */
 export class DraftStore {
   readonly #text = new Map<string, string>();
+  readonly #revisions = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
 
   get(key: string): string {
     return this.#text.get(key) ?? "";
+  }
+
+  /** How many times `key` was written: a text written again reads as another revision. */
+  revision(key: string): number {
+    return this.#revisions.get(key) ?? 0;
   }
 
   under(prefix: string): [string, string][] {
@@ -26,6 +32,7 @@ export class DraftStore {
   }
 
   set(key: string, text: string): void {
+    this.#revisions.set(key, this.revision(key) + 1);
     if (text) this.#text.set(key, text);
     else this.#text.delete(key);
     for (const listener of this.#listeners) listener();
@@ -113,6 +120,13 @@ export function useDraft(key: string): [string, (text: string) => void] {
   const text = useSyncExternalStore(store.subscribe, read, read);
   const write = useCallback((next: string) => store.set(scoped, next), [store, scoped]);
   return [text, write];
+}
+
+/** Reads the revision of the draft kept under `key` as it is now. */
+export function useDraftRevision(key: string): () => number {
+  const { scope, store } = useDrafts();
+  const scoped = `${scope}:${key}`;
+  return useCallback(() => store.revision(scoped), [store, scoped]);
 }
 
 /**

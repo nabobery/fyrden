@@ -1226,6 +1226,35 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     expect(await page.evaluate("document.activeElement?.tagName")).not.toBe("DIV");
   });
 
+  it("keeps the same text written again for other lines while the first comment sends", async () => {
+    await pushBranch("resent", { "resent.txt": `${lines(8).join("\n")}\n` });
+    const number = await openPull("resent", "Resent");
+    await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}/files`);
+    const file = page.locator("section.file", { hasText: "resent.txt" });
+    await openLineComment(file);
+    await file.getByLabel("Line", { exact: true }).fill("3");
+    const body = file.getByLabel(/^Comment \(Markdown/);
+    await body.fill("The same words.");
+    const held = await holdRoute(page, new RegExp(`/pull/${number}/files\\.data`));
+    try {
+      await file.getByRole("button", { name: "Add comment" }).click();
+      await held.arrived;
+      await body.fill("");
+      await file.getByLabel("Line", { exact: true }).fill("5");
+      await body.fill("The same words.");
+    } finally {
+      await held.release();
+    }
+    await see(statusOf(file).filter({ hasText: "Comment added." })).toBeVisible();
+    await see(body).toHaveValue("The same words.");
+    await see(file.getByLabel("Line", { exact: true })).toHaveValue("5");
+    const { comments } = await stack.rest<{ comments: { line: number }[] }>(
+      "GET",
+      `/repos/${handle}/${name}/pulls/${number}/comments`,
+    );
+    expect(comments.map((c) => c.line)).toEqual([3]);
+  });
+
   it("names the gutter's button, which picks a line and drags out a range", async () => {
     await pushBranch("gutter", { "gutter.txt": `${lines(8).join("\n")}\n` });
     const number = await openPull("gutter", "Gutter");

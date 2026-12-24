@@ -1,7 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useFetcher } from "react-router";
 import { type DiffSide, type Thread, when } from "../../lib/pulls.js";
-import { useDraft, useDraftsUnder, useScopedKey, ViewerField } from "../drafts.js";
+import {
+  useDraft,
+  useDraftRevision,
+  useDraftsUnder,
+  useScopedKey,
+  ViewerField,
+} from "../drafts.js";
 import { Markdown } from "../markdown.js";
 import { Message } from "../message.js";
 import { Author } from "../pull-timeline.js";
@@ -251,7 +257,8 @@ const keptRefusals = new WeakSet<RefusedLineComment>();
 
 function useLineCommentSend(path: string) {
   const fetcher = useFetcher<Answer>({ key: useScopedKey(lineCommentKey(path)) });
-  const [draft, setDraft] = useDraft(lineCommentKey(path));
+  const [, setDraft] = useDraft(lineCommentKey(path));
+  const draftRevision = useDraftRevision(lineCommentKey(path));
   const [sent, setSent] = useDraft(lineCommentSentKey(path));
   const [refusal, setRefusal] = useDraft(lineCommentRefusalKey(path));
   useEffect(() => {
@@ -260,14 +267,14 @@ function useLineCommentSend(path: string) {
       return;
     settledAnswers.add(answer);
     if (answer.ok) {
-      if (draft === sent) setDraft("");
+      if (sent !== "" && draftRevision() === Number(sent)) setDraft("");
       setRefusal("");
     } else if (answer.error) setRefusal(answer.error);
     setSent("");
-  }, [fetcher.state, fetcher.data, draft, sent, setDraft, setSent, setRefusal]);
-  const markSent = (body: string) => {
+  }, [fetcher.state, fetcher.data, draftRevision, sent, setDraft, setSent, setRefusal]);
+  const markSent = () => {
     if (fetcher.data) settledAnswers.add(fetcher.data);
-    setSent(body);
+    setSent(String(draftRevision()));
     setRefusal("");
   };
   return { fetcher, refusal, setRefusal, markSent };
@@ -569,7 +576,7 @@ export function LineCommentForm({
           comment: pick its old file's lines again in these changes.
         </p>
       )}
-      <fetcher.Form method="post" onSubmit={() => markSent(body)}>
+      <fetcher.Form method="post" onSubmit={markSent}>
         <input type="hidden" name="intent" value="comment" />
         <ViewerField />
         <input type="hidden" name="path" value={path} />
