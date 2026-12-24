@@ -991,7 +991,11 @@ export async function updateDirectorySettings(
 export const visibilityHooks: {
   queued?: (repoId: string) => void;
   beforeObjectCommit?: (repoId: string) => Promise<void>;
+  /** In the object's commit transaction. */
+  duringObjectCommit?: (repoId: string) => void;
   afterObjectCommit?: (repoId: string) => Promise<void>;
+  /** Before the directory is put back to what the object has, after a change did not commit. */
+  beforeRollback?: (repoId: string) => Promise<void>;
 } = {};
 
 export interface VisibilityState {
@@ -999,9 +1003,21 @@ export interface VisibilityState {
   readonly gen: number;
 }
 
+/** A visibility as a repository object copies it: with its restore generation (`epochGen`). */
+export interface VisibilityCopy extends VisibilityState {
+  readonly epoch: number;
+}
+
+/** True while no restore of the object has outdated `?epoch`, the copy's generation. */
+const OF_CURRENT_EPOCH = (repo: string, epoch: string) =>
+  `coalesce((SELECT epoch_gen FROM source_epochs WHERE source_id = ${repo}), 0) <= ${epoch}`;
+
 /**
  * Copies the repository object's visibility to the directory, unless the
- * directory has a newer one (a higher count); at the same count the
+ * directory has a newer one (a higher count) or a restore of the object
+ * has since outdated the copy's generation (one landing late from the
+ * history it replaced, whose counts the restored object may reuse); at
+ * the same count the
  * object's wins, which repairs a copy left by a change that failed between
  * the two writes. When the copy leaves the repository not public, every
  * runner of its owner (as the directory has it now) searches again: its
@@ -1012,7 +1028,7 @@ export interface VisibilityState {
 export async function syncDirectoryVisibility(
   env: Env,
   repoId: string,
-  state: VisibilityState,
+  state: VisibilityCopy,
   metrics?: Metrics,
 ): Promise<boolean> {
   const db = env.DIRECTORY;
@@ -1021,9 +1037,10 @@ export async function syncDirectoryVisibility(
     db
       .prepare(
         `UPDATE repos SET visibility = ?2, visibility_gen = ?3, updated_at = ?4
-         WHERE id = ?1 AND (visibility_gen < ?3 OR (visibility_gen = ?3 AND visibility <> ?2))`,
+         WHERE id = ?1 AND (visibility_gen < ?3 OR (visibility_gen = ?3 AND visibility <> ?2))
+           AND ${OF_CURRENT_EPOCH("?1", "?5")}`,
       )
-      .bind(repoId, state.visibility, state.gen, clock()),
+      .bind(repoId, state.visibility, state.gen, clock(), state.epoch),
     db
       .prepare(
         `INSERT INTO ci_dispatch (account_id, tasks_version)
@@ -1042,23 +1059,27 @@ export async function syncDirectoryVisibility(
  * change (`reserveVisibilityChange`), so what holds back for a public
  * repository (runner claims, CI secrets scoped to private repositories)
  * does so before anyone else may read it, and no late copy of an earlier
- * change (a lower count) takes it back meanwhile. A directory at `gen` or
- * newer changes nothing. Should the object not take the change,
- * `syncDirectoryVisibility` with what it has (at `gen`) puts it back.
+ * change (a lower count, or a restore generation outdated) takes it back
+ * meanwhile. Answers whether it took: a directory at `gen` or newer, or a
+ * restore since `epoch`, changes nothing, and the object does not make it
+ * public. Should the object not take the change, `syncDirectoryVisibility`
+ * with what it has (at `gen`) puts it back.
  */
 export async function holdBackAsPublic(
   env: Env,
   repoId: string,
   gen: number,
+  epoch: number,
   metrics?: Metrics,
-): Promise<void> {
+): Promise<boolean> {
   metrics?.count("d1.query", { db: "directory", op: "repo_visibility" });
-  await env.DIRECTORY.prepare(
+  const held = await env.DIRECTORY.prepare(
     `UPDATE repos SET visibility = 'public', visibility_gen = ?2, updated_at = ?3
-     WHERE id = ?1 AND visibility_gen < ?2`,
+     WHERE id = ?1 AND visibility_gen < ?2 AND ${OF_CURRENT_EPOCH("?1", "?4")}`,
   )
-    .bind(repoId, gen, clock())
+    .bind(repoId, gen, clock(), epoch)
     .run();
+  return held.meta.changes > 0;
 }
 
 /** Access git asks for: fetch and clone read the contents, push writes them. */

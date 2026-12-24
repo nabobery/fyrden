@@ -37,6 +37,8 @@ export async function setRepoVisibilityOperation(
   const set = await stub.setVisibility({ visibility: input.visibility, actor });
   if (!set.ok) {
     if (set.code === "repo_not_found") throw notFound(input);
+    if (set.code === "visibility_sync_pending")
+      throw new OperationError(503, set.code, set.error, undefined, undefined, 1);
     throw new OperationError(set.status, set.code, set.error);
   }
   if (!set.value.synced)

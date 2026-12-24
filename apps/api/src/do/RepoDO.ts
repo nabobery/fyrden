@@ -502,6 +502,15 @@ function assetRefusal(code: string): AssetFailure {
 }
 
 /** One repository: refs, packs, its events and audit log. Keyed by the immutable repo id. */
+/** A visibility change the directory did not take: sent again, it finishes. */
+const SYNC_PENDING = {
+  ok: false,
+  status: 503,
+  code: "visibility_sync_pending",
+  error:
+    "The directory has not caught up with the repository's visibility. Send the change again, with a new key, to finish it.",
+} as const;
+
 export class RepoDO extends MigratingDO {
   static readonly schema = repoSchema;
 
@@ -1666,8 +1675,11 @@ export class RepoDO extends MigratingDO {
    * point; transitions run one at a time, so no other one's directory
    * write falls between this one's. Making it public writes the directory
    * first (`holdBackAsPublic`), so what holds back for a public repository
-   * there does before reads widen; a transition that does not commit puts
-   * the directory back to what this object has. Making it private turns
+   * there does before reads widen, and the change is made only once the
+   * directory took that; a transition that does not commit (its
+   * transaction failing included) puts the directory back to what this
+   * object has, or, when it cannot, answers 503 `visibility_sync_pending`
+   * (the same change again repairs it). Making it private turns
    * off its plain http:// webhooks in the commit's transaction. `synced`:
    * whether the directory took the copy (the same change again repairs it).
    */
@@ -1675,13 +1687,14 @@ export class RepoDO extends MigratingDO {
     readonly visibility: "public" | "private";
     readonly actor: RefActor;
   }): Promise<
-    Browsed<
-      VisibilityState & {
-        readonly changed: boolean;
-        readonly disabledHooks: number[];
-        readonly synced: boolean;
-      }
-    >
+    | Browsed<
+        VisibilityState & {
+          readonly changed: boolean;
+          readonly disabledHooks: number[];
+          readonly synced: boolean;
+        }
+      >
+    | typeof SYNC_PENDING
   > {
     visibilityHooks.queued?.(this.#repoId());
     return this.#oneAtATime(() =>
@@ -1719,33 +1732,43 @@ export class RepoDO extends MigratingDO {
             ? fail(404, "repo_not_found", "You no longer administer this repository.")
             : undefined;
     };
+    // Not committed: the directory put back to what this object has, or, when it could not be,
+    // the change asked for again (the same change again repairs it).
+    const rolledBack = async () =>
+      (await this.#rollBack().catch(() => false)) ? undefined : SYNC_PENDING;
     const before = this.events.visibilityState();
+    let value: VisibilityState & { readonly changed: boolean; readonly disabledHooks: number[] };
     try {
       if (before && input.visibility === "public" && before.visibility !== "public") {
         const early = refusalNow();
         if (early) return early;
-        await holdBackAsPublic(this.env, this.#repoId(), this.events.reserveVisibilityChange());
+        const held = await holdBackAsPublic(
+          this.env,
+          this.#repoId(),
+          this.events.reserveVisibilityChange(),
+          this.events.epochGen(),
+        );
+        if (!held) return (await rolledBack()) ?? SYNC_PENDING;
       }
       await visibilityHooks.beforeObjectCommit?.(this.#repoId());
+      const refusal = refusalNow();
+      if (refusal) return (await rolledBack()) ?? refusal;
+      value = this.ctx.storage.transactionSync(() => {
+        visibilityHooks.duringObjectCommit?.(this.#repoId());
+        const disabledHooks =
+          input.visibility === "public" ? [] : this.hooks.disableInsecure("insecure_url");
+        const set = this.events.setVisibility(
+          input.visibility,
+          input.actor,
+          disabledHooks.length > 0 ? { disabled_hooks: disabledHooks } : {},
+        );
+        return { visibility: input.visibility, ...set, disabledHooks };
+      });
     } catch (error) {
-      await this.#copyVisibility().catch(() => false);
+      const pending = await rolledBack();
+      if (pending) return pending;
       throw error;
     }
-    const refusal = refusalNow();
-    if (refusal) {
-      await this.#copyVisibility().catch(() => false);
-      return refusal;
-    }
-    const value = this.ctx.storage.transactionSync(() => {
-      const disabledHooks =
-        input.visibility === "public" ? [] : this.hooks.disableInsecure("insecure_url");
-      const set = this.events.setVisibility(
-        input.visibility,
-        input.actor,
-        disabledHooks.length > 0 ? { disabled_hooks: disabledHooks } : {},
-      );
-      return { visibility: input.visibility, ...set, disabledHooks };
-    });
     this.#armOutbox();
     this.#ensureAuditArchive();
     let synced = false;
@@ -1758,10 +1781,18 @@ export class RepoDO extends MigratingDO {
     return { ok: true as const, value: { ...value, synced } };
   }
 
+  async #rollBack(): Promise<boolean> {
+    await visibilityHooks.beforeRollback?.(this.#repoId());
+    return this.#copyVisibility();
+  }
+
   async #copyVisibility(): Promise<boolean> {
     const state = this.events.visibilityState();
     if (!state) return false;
-    await syncDirectoryVisibility(this.env, this.#repoId(), state);
+    await syncDirectoryVisibility(this.env, this.#repoId(), {
+      ...state,
+      epoch: this.events.epochGen(),
+    });
     return true;
   }
 
