@@ -1203,6 +1203,12 @@ export class StackLands {
       this.#write(job, row, { rebase_json: JSON.stringify(kept) });
       return this.#later(row, this.deps.policy().retryMs);
     }
+    // Reopened while it was committed: the commit's fence refused it, and it is rebased again.
+    const now = pulls.get(target.number);
+    if (now?.state === "open" && now.generation !== pull.generation) {
+      await dropping({});
+      return this.#later(row, 0);
+    }
     if (stepped.code === "head_moved") {
       const now = pulls.branchTip(pull.headRef);
       return settle({ kind: "moved", headSha: now ? oidToHex(now) : null });

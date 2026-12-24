@@ -693,6 +693,35 @@ describe("stack lands meeting other writes", () => {
     expect(left).toBe("ready");
   });
 
+  it("rebases a layer reopened as its rebase was committed again, not pausing", async () => {
+    const [one, two] = await threeLayers();
+    await undriven();
+    await land(one, { up_to_pull: one });
+    const { finalize } = RepoPush.prototype;
+    const uploads = new Set<string>();
+    RepoPush.prototype.finalize = async function (
+      this: RepoPush,
+      ...args: Parameters<typeof finalize>
+    ) {
+      const [uploadId] = args;
+      if (rebaseUpload(this) === uploadId && !uploads.has(uploadId)) {
+        uploads.add(uploadId);
+        if (uploads.size === 1)
+          for (const state of ["closed", "open"]) {
+            const changed = await api("PATCH", `${path}/pulls/${two}`, owner.token, { state });
+            expect(changed.status).toBe(200);
+          }
+      }
+      return finalize.apply(this, args);
+    };
+    try {
+      expect(await drive(one)).toMatchObject({ state: "completed", above: two });
+    } finally {
+      RepoPush.prototype.finalize = finalize;
+    }
+    expect(uploads.size).toBe(2);
+  });
+
   it("discards a stored upload when the land is aborted before it is published", async () => {
     const [one] = await threeLayers();
     await undriven();
