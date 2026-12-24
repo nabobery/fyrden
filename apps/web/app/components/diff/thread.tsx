@@ -246,34 +246,31 @@ const lineCommentKey = (path: string) => `${LINE_COMMENT}${path}`;
 const lineCommentSentKey = (path: string) => `line-comment-sent:${path}`;
 const lineCommentRefusalKey = (path: string) => `line-comment-refused:${path}`;
 
+const settledAnswers = new WeakSet<object>();
+const keptRefusals = new WeakSet<RefusedLineComment>();
+
 function useLineCommentSend(path: string) {
   const fetcher = useFetcher<Answer>({ key: useScopedKey(lineCommentKey(path)) });
   const [draft, setDraft] = useDraft(lineCommentKey(path));
   const [sent, setSent] = useDraft(lineCommentSentKey(path));
-  const [, setRefusal] = useDraft(lineCommentRefusalKey(path));
-  const submitted = fetcher.state !== "idle" ? fetcher.formData?.get("body") : undefined;
-  const settled = useRef<Answer>(undefined);
+  const [refusal, setRefusal] = useDraft(lineCommentRefusalKey(path));
   useEffect(() => {
-    const body = sent || (typeof submitted === "string" ? submitted : "");
-    if (fetcher.state === "submitting") {
-      if (body !== sent) setSent(body);
-      setRefusal("");
-      return;
-    }
     const answer = fetcher.data;
-    if (body === "" || (answer !== undefined && answer === settled.current)) return;
-    settled.current = answer;
-    if (answer?.ok) {
-      if (draft === body) setDraft("");
-      setRefusal("");
-    } else if (answer?.error) setRefusal(answer.error);
-    else if (fetcher.state !== "idle") {
-      if (body !== sent) setSent(body);
+    if (fetcher.state === "submitting" || answer === undefined || settledAnswers.has(answer))
       return;
-    }
+    settledAnswers.add(answer);
+    if (answer.ok) {
+      if (draft === sent) setDraft("");
+      setRefusal("");
+    } else if (answer.error) setRefusal(answer.error);
     setSent("");
-  }, [submitted, fetcher.state, fetcher.data, draft, sent, setDraft, setSent, setRefusal]);
-  return { fetcher, setRefusal };
+  }, [fetcher.state, fetcher.data, draft, sent, setDraft, setSent, setRefusal]);
+  const markSent = (body: string) => {
+    if (fetcher.data) settledAnswers.add(fetcher.data);
+    setSent(body);
+    setRefusal("");
+  };
+  return { fetcher, refusal, setRefusal, markSent };
 }
 
 function UnplacedLineDraft({
@@ -356,8 +353,8 @@ export function UnplacedLineDrafts({
   const kept = useDraftsUnder(LINE_COMMENT);
   const shown = new Set(paths);
   const listed = kept.filter(([path]) => !shown.has(path));
-  const [taken, setTaken] = useState<RefusedLineComment | null>(null);
-  const pending = refused !== undefined && refused !== taken ? refused : undefined;
+  const [, setTaken] = useState<RefusedLineComment | null>(null);
+  const pending = refused !== undefined && !keptRefusals.has(refused) ? refused : undefined;
   if (pending && !shown.has(pending.path) && !listed.some(([path]) => path === pending.path))
     listed.push([pending.path, pending.body]);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -379,7 +376,15 @@ export function UnplacedLineDrafts({
   });
   return (
     <>
-      {pending && <KeepRefused refused={pending} onKept={setTaken} />}
+      {pending && (
+        <KeepRefused
+          refused={pending}
+          onKept={(kept) => {
+            keptRefusals.add(kept);
+            setTaken(kept);
+          }}
+        />
+      )}
       {discarded !== null && (
         <div ref={note} tabIndex={-1}>
           <Message tone="info">{`The comment on ${discarded} is discarded.`}</Message>
@@ -446,27 +451,31 @@ export function LineCommentForm({
   /** Refused when sent without a script: its fields and error, shown again. */
   refused?: RefusedLineComment | undefined;
 }) {
-  const { fetcher, setRefusal } = useLineCommentSend(path);
+  const { fetcher, refusal, setRefusal, markSent } = useLineCommentSend(path);
   const [draft, setBody] = useDraft(lineCommentKey(path));
   const id = useId();
   const bodyField = useRef<HTMLTextAreaElement>(null);
-  const [lines, setLines] = useState(() =>
-    refused ? { side: refused.side, start: refused.start, line: refused.line } : fieldsOf(pick),
+  const [fresh] = useState(() =>
+    refused !== undefined && !keptRefusals.has(refused) ? refused : undefined,
   );
-  const [seed, setSeed] = useState(refused?.body ?? "");
+  const [lines, setLines] = useState(() =>
+    fresh ? { side: fresh.side, start: fresh.start, line: fresh.line } : fieldsOf(pick),
+  );
+  const [seed, setSeed] = useState(fresh?.body ?? "");
   const body = draft || seed;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a refused comment is kept once, as the form mounts.
   useEffect(() => {
+    if (fresh) keptRefusals.add(fresh);
     if (seed !== "" && draft === "") {
       setBody(seed);
-      if (refused) setRefusal(refused.error);
-    }
+      if (fresh) setRefusal(fresh.error);
+    } else if (refusal !== "") onToggle(true);
     setSeed("");
   }, []);
   const [shown, setShown] = useState({
     pick,
-    head: refused?.head ?? headSha,
-    base: refused?.base ?? mergeBaseSha,
+    head: fresh?.head ?? headSha,
+    base: fresh?.base ?? mergeBaseSha,
   });
   const [fieldsOpen, setFieldsOpen] = useState(pick === null);
   const [hydrated, setHydrated] = useState(false);
@@ -544,7 +553,7 @@ export function LineCommentForm({
           comment: pick its old file's lines again in these changes.
         </p>
       )}
-      <fetcher.Form method="post">
+      <fetcher.Form method="post" onSubmit={() => markSent(body)}>
         <input type="hidden" name="intent" value="comment" />
         <ViewerField />
         <input type="hidden" name="path" value={path} />
@@ -641,7 +650,10 @@ export function LineCommentForm({
           </button>
         </p>
       </fetcher.Form>
-      <Outcome answer={fetcher.data ?? refused} done="Comment added." />
+      <Outcome
+        answer={fetcher.data ?? (hydrated ? (refusal ? { error: refusal } : undefined) : fresh)}
+        done="Comment added."
+      />
     </details>
   );
 }

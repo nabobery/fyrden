@@ -234,6 +234,53 @@ async function openLineComment(file: Locator): Promise<void> {
   await page.keyboard.press("Enter");
 }
 
+/** `first` and enough files after it to need a second page of changed files. */
+const pagedFiles = (first: string): Record<string, string> => ({
+  [first]: `${lines(4).join("\n")}\n`,
+  ...Object.fromEntries(
+    Array.from({ length: 30 }, (_, i) => [`more/file-${String(i).padStart(2, "0")}.txt`, `${i}\n`]),
+  ),
+});
+
+async function nextFrames(on: Page): Promise<void> {
+  await on.evaluate(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
+}
+
+/**
+ * A new page of pull request `number`'s files where a comment on line 99 of `path` was sent
+ * before the page's scripts ran, refused, and the answer's page then ran its scripts.
+ */
+async function refusedBeforeScripts(number: number, path: string, text: string): Promise<Page> {
+  const early = await page.context().newPage();
+  const scripts = Promise.withResolvers<void>();
+  await route(early, /\.js(\?|$)/, async (held: Route) => {
+    await scripts.promise;
+    await held.continue().catch(() => undefined);
+  });
+  try {
+    const files = `${stack.origin}/${handle}/${name}/pull/${number}/files`;
+    await early.goto(files, { waitUntil: "commit" });
+    const file = early.locator("section.file", { hasText: path });
+    await file.getByText("Comment on lines").click();
+    await file.getByLabel("Line", { exact: true }).fill("99");
+    await file.getByLabel(/^Comment \(Markdown/).fill(text);
+    const answered = early.waitForResponse((r) => r.request().method() === "POST");
+    await file.getByRole("button", { name: "Add comment" }).click();
+    await answered;
+    scripts.resolve();
+    await see(file.locator(".line-fields-toggle")).toBeVisible();
+    await see(file.getByRole("alert")).toBeVisible();
+    await see(file.getByLabel(/^Comment \(Markdown/)).toHaveValue(text);
+    return early;
+  } catch (error) {
+    scripts.resolve();
+    await early.close();
+    throw error;
+  }
+}
+
 beforeAll(async () => {
   stack = await startWebStack(handle, { rateLimits: { RATE_LIMIT_EXPENSIVE: 1_000 } });
   page = stack.page;
@@ -1111,6 +1158,55 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await see(
       page.getByRole("button", { name: "Discard the comment on dropped.txt" }),
     ).toBeFocused();
+  });
+
+  it("keeps a refused line comment cleared once the page's scripts ran cleared when its file goes", async () => {
+    await pushBranch("cleared", {
+      "cleared.txt": `${lines(4).join("\n")}\n`,
+      "stays-too.txt": "stays\n",
+    });
+    const number = await openPull("cleared", "Cleared");
+    const early = await refusedBeforeScripts(number, "cleared.txt", "Refused, then cleared.");
+    try {
+      const file = early.locator("section.file", { hasText: "cleared.txt" });
+      await file.getByLabel(/^Comment \(Markdown/).fill("");
+      await stack.git(["checkout", "-q", "cleared"], work);
+      await stack.git(["rm", "-q", "cleared.txt"], work);
+      await stack.git(["commit", "-q", "-m", "drop cleared"], work);
+      await stack.git(["push", "-q", remote, "cleared"], work);
+      const review = await reviewForm(early);
+      await review.getByLabel(/^Review comment/).fill("Meanwhile.");
+      await review.getByRole("button", { name: "Submit review" }).click();
+      await see(statusOf(review)).toHaveText("Review submitted.");
+      await see(file).toHaveCount(0);
+      await nextFrames(early);
+      await see(early.getByLabel("Your unsent comment on cleared.txt")).toHaveCount(0);
+    } finally {
+      await early.close();
+    }
+  });
+
+  it("explains a refused line comment again when paging brings its file back", async () => {
+    await pushBranch("refused-paged", pagedFiles("a-refused.txt"));
+    const number = await openPull("refused-paged", "Refused, paged");
+    const early = await refusedBeforeScripts(number, "a-refused.txt", "About a missing line.");
+    try {
+      const file = early.locator("section.file", { hasText: "a-refused.txt" });
+      const reason = await file.getByRole("alert").textContent();
+      expect(reason).toBeTruthy();
+      const pager = early.getByRole("navigation", { name: "Changed files pages" });
+      await pager.getByRole("link", { name: "Next page" }).click();
+      await see(early.getByLabel("Your unsent comment on a-refused.txt")).toHaveValue(
+        "About a missing line.",
+      );
+      await pager.getByRole("link", { name: "First page" }).click();
+      await see(file.getByLabel(/^Comment \(Markdown/)).toHaveValue("About a missing line.");
+      await see(file.getByRole("alert")).toHaveText(reason ?? "");
+      await file.getByLabel(/^Comment \(Markdown/).fill("About another line.");
+      await see(file.getByRole("alert")).toHaveCount(0);
+    } finally {
+      await early.close();
+    }
   });
 
   it("names the gutter's button, which picks a line and drags out a range", async () => {
