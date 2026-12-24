@@ -28,7 +28,13 @@ import { openLiveReader, ReadBudgetError } from "../../git/live-reader.js";
 import type { PushDecision } from "../../git/push/commit.js";
 import { ACCESS_LOST, TOKEN_REVOKED } from "../../git/push/reauthorize.js";
 import { reauthorizeByToken } from "../../git/push/reauthorize-token.js";
-import type { PushLogMeta, RepoPush } from "../../git/push/repo-push.js";
+import {
+  PUSH_BUSY,
+  PUSH_CANCELLED,
+  PUSH_EXPIRED,
+  type PushLogMeta,
+  type RepoPush,
+} from "../../git/push/repo-push.js";
 import { BUCKET_NAME, headKey, packKey } from "../../git/push/scratch.js";
 import { type Browsed, type CommitView, fail } from "./browse.js";
 import { REPO_EXPORTING } from "./export-holds.js";
@@ -568,8 +574,10 @@ export async function finishUpload(
  * One step of a stored write that its caller keeps across invocations:
  * indexed for a step at most (yielding when `yields` says), then, once
  * indexed, the writer's token checked again and the push committed.
- * "indexing" leaves the upload for the next step; otherwise the push has
- * settled it, committed or not.
+ * "indexing" leaves the upload for the next step, and "lost" to the caller
+ * that took over once `yields` says this one lost it; otherwise the push has
+ * settled it, committed or not, `busy` when cancelled, expired or kept from
+ * the commit lock, so that it can be made again.
  */
 export async function stepUpload(
   deps: FileWriteDeps,
@@ -577,10 +585,17 @@ export async function stepUpload(
   upload: StoredUpload,
   meta: Omit<PushLogMeta, "repoId" | "requestId">,
   yields: () => boolean,
-): Promise<"indexing" | Browsed<true>> {
+): Promise<"indexing" | "lost" | Browsed<true>> {
+  const settled = (response: Uint8Array): Browsed<true> => {
+    const report = readPushReport(response);
+    if (report.ok) return { ok: true, value: true };
+    if ([PUSH_CANCELLED, PUSH_EXPIRED, PUSH_BUSY].some((m) => report.error.includes(m)))
+      return BUSY;
+    return refused(report);
+  };
   const progress = await deps.push.status(upload.uploadId, FILE_WRITE_POLICY.indexStepMs, yields);
   if (progress.state === "indexing") return "indexing";
-  if (progress.state === "done") return refused(readPushReport(progress.response));
+  if (progress.state === "done") return settled(progress.response);
   const decision = await reauthorizeByToken(
     deps.db,
     {
@@ -591,12 +606,10 @@ export async function stepUpload(
     },
     deps.writerRole,
   );
-  const response = await deps.push.finalize(upload.uploadId, decision, {
-    ...meta,
-    repoId: input.repoId,
-  });
-  const report = readPushReport(response);
-  return report.ok ? { ok: true, value: true } : refused(report);
+  if (yields()) return "lost";
+  return settled(
+    await deps.push.finalize(upload.uploadId, decision, { ...meta, repoId: input.repoId }),
+  );
 }
 
 /** Aborts an upload and deletes its scratch objects (its row may be gone already). */

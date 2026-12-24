@@ -586,6 +586,31 @@ describe("stack lands meeting other writes", () => {
     expect(rebased.parents[0]?.sha).toBe((await commitAt("main")).sha);
   });
 
+  it("makes a rebase's push again when its stored upload was cancelled before it committed", async () => {
+    const [one, two] = await threeLayers();
+    await undriven();
+    await land(one, { up_to_pull: one });
+    const { status } = RepoPush.prototype;
+    const uploads = new Set<string>();
+    RepoPush.prototype.status = async function (
+      this: RepoPush,
+      ...args: Parameters<typeof status>
+    ) {
+      const [uploadId] = args;
+      if (rebaseUpload(this) === uploadId && !uploads.has(uploadId)) {
+        uploads.add(uploadId);
+        if (uploads.size === 1) await this.abort(uploadId);
+      }
+      return status.apply(this, args);
+    };
+    try {
+      expect(await drive(one)).toMatchObject({ state: "completed", above: two });
+    } finally {
+      RepoPush.prototype.status = status;
+    }
+    expect(uploads.size).toBe(2);
+  });
+
   it("discards a stored upload when the land is aborted before it is published", async () => {
     const [one] = await threeLayers();
     await undriven();

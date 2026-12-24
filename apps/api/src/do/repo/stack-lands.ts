@@ -1168,12 +1168,14 @@ export class StackLands {
       () => !git.jobs.checkpoint(job, this.#cursor(row)),
     );
     if (stepped === "indexing") return this.#later(row, this.deps.rebasePolicy().waitMs);
+    if (stepped === "lost") return { done: true };
     this.deps.committed();
     if (stepped.ok) {
       const after = this.#row(row.land_id);
       return after ? this.#next(after) : { done: true };
     }
-    // The push has settled its upload: made again from the kept objects, or given up.
+    // The push has settled its upload: made again from the kept objects (cancelled, expired,
+    // kept from the commit lock or an export), or given up.
     if (["busy", "repo_exporting"].includes(stepped.code)) {
       const { upload: _, ...kept } = active;
       this.#write(job, row, { rebase_json: JSON.stringify(kept) });
