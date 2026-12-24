@@ -1332,7 +1332,7 @@ export class RepoDO extends MigratingDO {
       },
       status: (number, sections) => this.#pullStatus.read(number, sections),
       statuses: (numbers, sections) => this.#pullStatus.readAll(numbers, sections),
-      approvalRules: (baseRef) => this.#pullStatus.approvalRules(baseRef),
+      approvalsLostOnPush: (baseRef) => this.#pullStatus.approvalsLostOnPush(baseRef),
       rebaseRunning: (number) => this.rebases.view(number)?.state === "running",
       requiredChecks: (pull) => this.#authority.pullRequiredChecks(pull),
       internalCalls: () => currentInvocation()?.tally.internal ?? 0,

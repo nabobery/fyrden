@@ -1,7 +1,6 @@
 import type { RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import {
   type ApprovalInput,
-  type ApprovalSettings,
   evaluateApprovals,
   type MergeAsks,
   type MergeMethod,
@@ -136,9 +135,18 @@ export class PullStatusReader {
     );
   }
 
-  /** The strictest approval rules of the rulesets on `baseRef`. */
-  approvalRules(baseRef: string): ApprovalSettings {
-    return strictestApprovals(this.#asks(baseRef).pullRules);
+  /**
+   * Whether a push to a pull request onto `baseRef` leaves it short of the
+   * approvals a rule there asks: one that wants the last push approved, or one
+   * that dismisses stale reviews and asks for approvals or the code owners'.
+   */
+  approvalsLostOnPush(baseRef: string): boolean {
+    const asks = this.#asks(baseRef);
+    return asks.pullRules.some(
+      (rule) =>
+        rule.requireLastPushApproval ||
+        (rule.dismissStale && (rule.required > 0 || asks.requireCodeOwnerReview)),
+    );
   }
 
   /**
@@ -324,7 +332,8 @@ export class PullStatusReader {
       changesRequested: new Set(outcomes.flatMap((o) => o.changesRequested)).size,
       commented: this.deps.reviews.commenters(pull.number),
       ...settings,
-      satisfied: asks.requireCodeOwnerReview ? null : met,
+      // Short of the approvals whatever the code owners say; met, it waits on them.
+      satisfied: asks.requireCodeOwnerReview && met ? null : met,
       status: asks.requireCodeOwnerReview ? "pending" : "ready",
     };
   }

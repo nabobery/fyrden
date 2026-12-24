@@ -809,6 +809,30 @@ describe("stack lands under approval rules", () => {
       for (const n of [one, two, three]) expect((await pull(n)).merged).toBe(true);
     });
 
+  it("foresees and pauses for the code owners' approvals a rebase dismisses", async () => {
+    await commitOn(
+      "main",
+      [{ path: ".github/CODEOWNERS", content: `* @${carol.handle}\n` }],
+      "Own",
+    );
+    await ruleset({
+      required_approving_review_count: 0,
+      dismiss_stale_reviews_on_push: true,
+      require_code_owner_review: true,
+    });
+    const [one, two, three] = await threeLayers();
+    await approve(one, two, three);
+    expect((await land(one, { dry_run: true })).body).toMatchObject({ reapproval: [two, three] });
+    await ruleset({ dismiss_stale_reviews_on_push: true, require_code_owner_review: true });
+    await undriven();
+    await land(one);
+    expect(await drive(one)).toMatchObject({
+      state: "paused",
+      pause: { reason: "layer_not_ready", number: two },
+      detail: { code: "approval_required" },
+    });
+  });
+
   it("drops the approvals of a layer pushed to before the land retargets it", async () => {
     await ruleset({});
     const [one, two] = await threeLayers();

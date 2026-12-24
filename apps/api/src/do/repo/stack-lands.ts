@@ -1,7 +1,6 @@
 import type { Job, JobHandler, RefActor, SliceResult } from "@fyrden/adapters-cloudflare/git";
 import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import {
-  type ApprovalSettings,
   advanceStackLand,
   atLeast,
   type CommitIdentity,
@@ -242,7 +241,7 @@ export interface StackLandDeps {
     numbers: readonly number[],
     sections: PullStatusSections,
   ) => Promise<(PullStatusView | undefined)[]>;
-  readonly approvalRules: (baseRef: string) => ApprovalSettings;
+  readonly approvalsLostOnPush: (baseRef: string) => boolean;
   readonly rebaseRunning: (number: number) => boolean;
   readonly requiredChecks: (pull: PullRecord) => RequiredChecksView;
   readonly internalCalls: () => number;
@@ -463,11 +462,9 @@ export class StackLands {
     const planned = await this.#plan(found.trunk, found.merged, found.layers, input);
     if (!planned.ok) return planned;
     const { plan, preview, readiness, state } = planned.value;
-    const rules = this.deps.approvalRules(plan.trunk);
-    const reapproval =
-      rules.requireLastPushApproval || (rules.dismissStale && rules.required > 0)
-        ? [...plan.layers.slice(1), ...(plan.above ? [plan.above] : [])].map((l) => l.number)
-        : [];
+    const reapproval = this.deps.approvalsLostOnPush(plan.trunk)
+      ? [...plan.layers.slice(1), ...(plan.above ? [plan.above] : [])].map((l) => l.number)
+      : [];
     if (state === null)
       return {
         ok: true,
