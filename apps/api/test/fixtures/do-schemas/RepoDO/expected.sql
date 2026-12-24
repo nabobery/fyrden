@@ -1215,6 +1215,7 @@ CREATE TABLE shallow (
 CREATE TABLE stack_land_pulls (
         pr_number INTEGER NOT NULL,
         land_id TEXT NOT NULL,
+        head_version INTEGER,
         PRIMARY KEY (pr_number, land_id)
       ) STRICT, WITHOUT ROWID;
 CREATE TABLE stack_lands (

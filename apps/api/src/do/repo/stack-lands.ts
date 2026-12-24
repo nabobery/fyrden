@@ -187,6 +187,15 @@ interface Options {
   readonly stopOnLayer: number | null;
 }
 
+/** A land's retarget of a layer onto the trunk, from its planned base, at its admitted head. */
+export interface StackRetarget {
+  readonly from: string;
+  readonly to: string;
+  readonly expectedHead: string;
+  /** Its branch's ref version when admitted (`RepoPulls.branchVersion`); null keeps no approvals. */
+  readonly expectedHeadVersion: number | null;
+}
+
 type ActiveRebase = HeadRebase & {
   readonly revision: number;
   /** The pull request's generation it was planned in: a reopened one is rebased again. */
@@ -228,7 +237,7 @@ export interface StackLandDeps {
   /** Retargets from `from` to `to` (done when already there) while `guard` holds, checked with the change. */
   readonly retarget: (
     number: number,
-    change: { readonly from: string; readonly to: string; readonly expectedHead: string },
+    change: StackRetarget,
     actor: RefActor,
     guard: () => boolean,
   ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly code: string }>;
@@ -513,11 +522,20 @@ export class StackLands {
         now,
         now,
       );
+      // Each layer's head as admitted: the land's retarget keeps its approvals only while no
+      // push has moved its branch since, even back to the same commit.
+      const planned = new Map(
+        [...plan.layers, ...(plan.above ? [plan.above] : [])].map((l) => [
+          l.number,
+          l.expectedHeadSha,
+        ]),
+      );
       for (const n of numbers)
         storage.sql.exec(
-          "INSERT INTO stack_land_pulls (pr_number, land_id) VALUES (?, ?)",
+          "INSERT INTO stack_land_pulls (pr_number, land_id, head_version) VALUES (?, ?, ?)",
           n,
           landId,
+          this.#headVersion(n, planned.get(n)),
         );
       if (state.status === "running")
         this.deps.git.jobs.ensure("stack_land", stackLandJobId(landId));
@@ -638,6 +656,14 @@ export class StackLands {
         waiting_since: null,
         failures: 0,
       });
+      const accepted = land.pause?.number;
+      if (now && input.acceptHeadSha !== null && accepted !== undefined)
+        this.deps.git.context.storage.sql.exec(
+          "UPDATE stack_land_pulls SET head_version = ? WHERE land_id = ? AND pr_number = ?",
+          this.#headVersion(accepted, input.acceptHeadSha),
+          row.land_id,
+          accepted,
+        );
       if (now && resumed.action !== null)
         this.deps.git.jobs.ensure("stack_land", stackLandJobId(row.land_id));
       return now;
@@ -861,10 +887,18 @@ export class StackLands {
     const below = land.plan.layers[land.position];
     const from = below && this.deps.pulls.get(below.number)?.headRef;
     if (!from) return this.#later(row, this.deps.policy().retryMs);
+    const pinned = this.deps.git.context.storage.sql
+      .exec<{ head_version: number | null }>(
+        "SELECT head_version FROM stack_land_pulls WHERE land_id = ? AND pr_number = ?",
+        row.land_id,
+        action.number,
+      )
+      .toArray()[0];
     const done = await this.#retarget(row, action.number, {
       from,
       to: action.baseRef,
       expectedHead: action.expectedHeadSha,
+      expectedHeadVersion: pinned?.head_version ?? null,
     });
     if (done === "later") return this.#later(row, this.deps.policy().retryMs);
     if (done.ok) return this.#advance(job, row, land, { ...issued, type: "retargeted" });
@@ -883,7 +917,7 @@ export class StackLands {
   async #retarget(
     row: Row,
     number: number,
-    change: { readonly from: string; readonly to: string; readonly expectedHead: string },
+    change: StackRetarget,
   ): Promise<"later" | { readonly ok: true } | { readonly ok: false; readonly code: string }> {
     const pull = this.deps.pulls.get(number);
     if (pull?.state !== "open") return { ok: false, code: "wrong_state" };
@@ -1319,6 +1353,12 @@ export class StackLands {
       this.#store(job, row, { failures: row.failures + 1 }),
     );
     return this.#later(row, this.deps.policy().retryMs);
+  }
+
+  #headVersion(number: number, sha: string | undefined): number | null {
+    const pull = this.deps.pulls.get(number);
+    if (!pull || sha === undefined || pull.headRepoId !== null) return null;
+    return this.deps.pulls.branchVersion(pull.headRef, sha);
   }
 
   #later(row: Row, runAfterMs: number): SliceResult {

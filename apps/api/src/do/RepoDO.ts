@@ -1284,7 +1284,7 @@ export class RepoDO extends MigratingDO {
         await this.references.prepare([this.pulls.get(input.number)?.body]);
         return this.#merging.merge(input, actor);
       },
-      retarget: async (number, { from, to, expectedHead }, actor, guard) => {
+      retarget: async (number, { from, to, expectedHead, expectedHeadVersion }, actor, guard) => {
         const changed = await this.#pullChange(
           "stackRetarget",
           actor,
@@ -1295,13 +1295,17 @@ export class RepoDO extends MigratingDO {
             if (now?.state !== "open") return { ok: false as const, code: "wrong_state" };
             if (now.baseRef === to) return { ok: true as const };
             if (now.baseRef !== from) return { ok: false as const, code: "base_changed" };
-            // Approvals are kept for the head the land verified; a head pushed since gets the
-            // reset any retarget gives.
+            // Approvals are kept for the head the land admitted; a push since, even one back to
+            // the same commit, gets the reset any retarget gives.
+            const admitted =
+              now.headSha === expectedHead &&
+              expectedHeadVersion !== null &&
+              this.pulls.branchVersion(now.headRef, now.headSha) === expectedHeadVersion;
             return this.pulls.change(
               number,
               { base: to },
               caller,
-              now.headSha === expectedHead ? "keep_approvals" : "drop_approvals",
+              admitted ? "keep_approvals" : "drop_approvals",
             );
           },
           undefined,

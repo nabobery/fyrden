@@ -933,6 +933,21 @@ export class RepoPulls {
     return this.#read(`${BRANCHES}${branch}`);
   }
 
+  /**
+   * The repository-wide ref version a branch was last moved at, while it is
+   * at `sha` (null otherwise): any push since, even one back to `sha`,
+   * gives a higher one.
+   */
+  branchVersion(branch: string, sha: string): number | null {
+    const row = this.deps.git.context.storage.sql
+      .exec<{ version: number; oid: ArrayBuffer | null }>(
+        "SELECT version, oid FROM refs WHERE name = ? AND kind = 'direct'",
+        `${BRANCHES}${branch}`,
+      )
+      .toArray()[0];
+    return row?.oid && oidToHex(oidFromBytes(new Uint8Array(row.oid))) === sha ? row.version : null;
+  }
+
   /** A direct ref's value, or null when it does not exist; one row read. */
   #read(ref: string): Oid | null {
     const row = this.deps.git.context.storage.sql

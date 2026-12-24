@@ -941,6 +941,39 @@ describe("stack lands under approval rules", () => {
     expect(await approvals(two)).toMatchObject({ approvals: 0, satisfied: false });
   });
 
+  it("drops the approvals of a layer pushed away and back before the land retargets it", async () => {
+    await ruleset({});
+    await branch("a", base);
+    await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");
+    await branch("b", (await commitAt("a")).sha);
+    await commitOn("b", [{ path: "b.txt", content: "b\n" }], "Add b");
+    const one = await open("a", "main");
+    const two = await open("b", "a");
+    await approve(one);
+    const planned = (await pull(two)).head.sha;
+    await undriven();
+    await inRepo(stub(), (r: RepoDO) => {
+      r.mergeHooks = {
+        beforeFinish: async () => {
+          r.mergeHooks = {};
+          await commitOn("b", [{ path: "away.txt", content: "away\n" }], "Push away");
+          await approve(two);
+          const gone = await api("DELETE", `${path}/git/refs/heads/b`, owner.token);
+          expect(gone.status).toBe(204);
+          await branch("b", planned);
+        },
+      };
+    });
+    await land(one);
+    expect((await pull(two)).head.sha).toBe(planned);
+    expect(await drive(one)).toMatchObject({
+      state: "paused",
+      pause: { reason: "layer_not_ready", number: two },
+      detail: { code: "approval_required" },
+    });
+    expect((await pull(two)).base.ref).toBe("main");
+  });
+
   it("still drops the approvals of a layer someone retargets by hand", async () => {
     await ruleset({});
     const [, two] = await threeLayers();
