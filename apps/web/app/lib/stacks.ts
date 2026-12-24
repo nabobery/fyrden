@@ -1,6 +1,3 @@
-// A pull request's stack as fyrden-api answers it: its summary (`GET …/pulls/{n}/stack/summary`)
-// on every page, each layer's readiness (`GET …/pulls/{n}/stack`) only when asked for.
-
 export interface StackSummaryLayer {
   readonly number: number;
   readonly title: string;
@@ -24,12 +21,31 @@ export type StackLayerStatus =
 
 export interface StackReadiness {
   readonly kind: string;
+  readonly trunk: string | null;
   readonly checks_included: boolean;
-  readonly layers: readonly { readonly number: number; readonly status: StackLayerStatus }[];
+  readonly layers: readonly {
+    readonly number: number;
+    readonly status: StackLayerStatus;
+    readonly head_sha: string;
+    readonly base_ref: string;
+    readonly draft: boolean;
+  }[];
 }
 
-/** Query parameter that asks the page for each layer's readiness. */
+/** Each layer's readiness as the page asked for it: read, or asked for and not read. */
+export type AskedReadiness =
+  { readonly state: "read"; readonly body: StackReadiness } | { readonly state: "unread" };
+
 export const STACK_READINESS = "stack";
+
+/** `url` asking for each layer's readiness, or (`asked` false) not. */
+export function withReadiness(url: URL, asked: boolean): string {
+  const query = new URLSearchParams(url.search);
+  if (asked) query.set(STACK_READINESS, "readiness");
+  else query.delete(STACK_READINESS);
+  const search = query.toString();
+  return search ? `${url.pathname}?${search}` : url.pathname;
+}
 
 const READINESS: Record<StackLayerStatus, string> = {
   ready: "Ready",
@@ -71,7 +87,6 @@ const PAUSE: Record<string, string> = {
   checks_failed: "checks failed",
 };
 
-/** A land under way, in a few words; null once it is over. */
 export function landSummary(land: StackSummary["land"]): string | null {
   if (!land) return null;
   const at = land.current ? ` at #${land.current.number}` : "";
@@ -81,12 +96,32 @@ export function landSummary(land: StackSummary["land"]): string | null {
   return null;
 }
 
-/** A stack worth showing: two or more layers. */
 export function shownStack(stack: StackSummary | null): StackSummary | null {
   return stack?.kind === "stack" && stack.trunk !== null && stack.layers.length > 1 ? stack : null;
 }
 
-/** Readiness of the same stack, or none. */
-export function shownReadiness(readiness: StackReadiness | null): StackReadiness | null {
-  return readiness?.kind === "stack" ? readiness : null;
+/**
+ * Readiness judged of the stack and pull request shown (the same trunk, layers in the same
+ * order, and this pull request at the same head, base and draft state), else unread: a
+ * retarget or push between the two reads judged another.
+ */
+export function readinessOf(
+  readiness: StackReadiness,
+  stack: StackSummary,
+  pull: {
+    readonly number: number;
+    readonly headSha: string;
+    readonly baseRef: string;
+    readonly draft: boolean;
+  },
+): AskedReadiness {
+  const self = readiness.layers.find((l) => l.number === pull.number);
+  const same =
+    readiness.kind === "stack" &&
+    readiness.trunk === stack.trunk &&
+    readiness.layers.map((l) => l.number).join() === stack.layers.map((l) => l.number).join() &&
+    self?.head_sha === pull.headSha &&
+    self.base_ref === pull.baseRef &&
+    self.draft === pull.draft;
+  return same ? { state: "read", body: readiness } : { state: "unread" };
 }

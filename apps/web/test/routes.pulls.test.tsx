@@ -959,13 +959,22 @@ describe("a pull request's stack", () => {
     layers,
     land,
   });
-  const readinessOf = (statuses: Record<number, string>, checks = true) => ({
+  const readinessOf = (
+    statuses: Record<number, string>,
+    checks = true,
+    self: Record<string, unknown> = {},
+  ) => ({
     kind: "stack",
     trunk: "main",
     layers: Object.entries(statuses).map(([number, status]) => ({
       number: Number(number),
       title: `Layer ${number}`,
+      base_ref: number === "7" ? "main" : `l${Number(number) - 1}`,
+      head_ref: `l${number}`,
+      head_sha: "b".repeat(40),
+      draft: status === "draft",
       status,
+      ...(number === "7" ? self : {}),
     })),
     landable_up_to: null,
     blocking_layer: null,
@@ -1016,7 +1025,7 @@ describe("a pull request's stack", () => {
     expect(strip).toContain('href="/ada/demo/pull/8"');
     for (const label of ["Merged", "Open", "Draft"]) expect(strip).toContain(label);
     expect(strip).not.toContain("Ready");
-    expect(strip).toContain('href="/ada/demo/pull/7?stack=readiness"');
+    expect(strip).toContain('href="/ada/demo/pull/7?stack=readiness#stack"');
     expect(calls).not.toContain("GET /api/repos/ada/demo/pulls/7/stack");
     expect(html).not.toMatch(ACTIVE_TAG);
     expect(html).toContain(escaped(HOSTILE));
@@ -1029,7 +1038,10 @@ describe("a pull request's stack", () => {
     });
     expect(asked.calls).toContain("GET /api/repos/ada/demo/pulls/7/stack");
     for (const label of ["Merged", "Ready", "Draft"]) expect(asked.strip).toContain(label);
-    expect(asked.strip).not.toContain("Check readiness");
+    expect(asked.strip).toContain("Readiness read with this page.");
+    expect(asked.strip).toMatch(
+      /href="\/ada\/demo\/pull\/7\?stack=readiness#stack"[^>]*>Check again/,
+    );
     const unchecked = await load({}, three, {
       query: "?stack=readiness",
       readiness: () => json(readinessOf({ 6: "already_merged", 7: "ready", 8: "draft" }, false)),
@@ -1041,7 +1053,38 @@ describe("a pull request's stack", () => {
       readiness: () => json({}, 503),
     });
     expect(unread.strip).toContain("Open");
-    expect(unread.strip).toContain("Check readiness");
+    expect(unread.strip).toContain("Readiness could not be read.");
+    expect(unread.strip).toContain("Check again");
+  });
+
+  it("shows no readiness judged of another stack or head than the page shows", async () => {
+    for (const readiness of [
+      // #7 retargeted between the reads: judged standalone.
+      { ...readinessOf({ 7: "ready" }), layers: readinessOf({ 7: "ready" }).layers },
+      // #7 pushed to between the reads.
+      readinessOf({ 6: "already_merged", 7: "ready", 8: "draft" }, true, {
+        head_sha: "c".repeat(40),
+      }),
+      readinessOf({ 6: "already_merged", 7: "ready", 8: "draft" }, true, { base_ref: "l6" }),
+    ]) {
+      const { strip } = await load({}, three, {
+        query: "?stack=readiness",
+        readiness: () => json(readiness),
+      });
+      expect(strip).not.toContain("Ready");
+      expect(strip).toContain("Readiness could not be read.");
+    }
+  });
+
+  it("asks for readiness from the page as it is, and pages the timeline without asking again", async () => {
+    const { strip, html } = await load({}, three, { query: "?reviews=r1" });
+    expect(strip).toContain('href="/ada/demo/pull/7?reviews=r1&amp;stack=readiness#stack"');
+    const asked = await load({}, three, {
+      query: "?reviews=r1&stack=readiness",
+      readiness: () => json(readinessOf({ 6: "already_merged", 7: "ready", 8: "draft" })),
+    });
+    expect(asked.html).not.toMatch(/href="[^"]*reviews=[^"]*stack=readiness[^"#]*"/);
+    expect(html).not.toContain("stack=readiness&amp;");
   });
 
   it("says how a land under way stands", async () => {

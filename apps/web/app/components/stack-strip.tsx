@@ -1,12 +1,6 @@
 import { Link } from "react-router";
 import { pullPage } from "../lib/pulls.js";
-import {
-  landSummary,
-  layerStatus,
-  STACK_READINESS,
-  type StackReadiness,
-  type StackSummary,
-} from "../lib/stacks.js";
+import { type AskedReadiness, landSummary, layerStatus, type StackSummary } from "../lib/stacks.js";
 import { BranchName } from "./pull-header.js";
 import "./stack-strip.css";
 
@@ -16,22 +10,26 @@ export function StackStrip({
   number,
   stack,
   readiness,
+  readinessLink,
 }: {
   owner: string;
   repo: string;
   number: number;
   stack: StackSummary;
-  readiness: StackReadiness | null;
+  readiness: AskedReadiness | null;
+  /** This page asking for each layer's readiness. */
+  readinessLink: string;
 }) {
   const land = landSummary(stack.land);
+  const judged = readiness?.state === "read" ? readiness.body : null;
   return (
-    <nav className="stack-strip" aria-label="Stack">
+    <nav className="stack-strip" aria-label="Stack" id="stack">
       <span className="stack-strip-trunk">
         Stack on <BranchName name={stack.trunk ?? ""} />
       </span>
       <ol className="stack-strip-layers">
         {stack.layers.map((layer) => {
-          const { status, label } = layerStatus(layer, readiness);
+          const { status, label } = layerStatus(layer, judged);
           return (
             <li key={layer.number} data-status={status}>
               <Link
@@ -51,14 +49,16 @@ export function StackStrip({
           {land}
         </span>
       )}
-      {!readiness && (
-        <Link
-          className="stack-strip-readiness"
-          to={`${pullPage(owner, repo, number)}?${STACK_READINESS}=readiness`}
-        >
-          Check readiness
-        </Link>
-      )}
+      <span className="stack-strip-readiness">
+        <span role="status">
+          {readiness?.state === "read"
+            ? "Readiness read with this page."
+            : readiness?.state === "unread"
+              ? "Readiness could not be read."
+              : ""}
+        </span>{" "}
+        <Link to={`${readinessLink}#stack`}>{readiness ? "Check again" : "Check readiness"}</Link>
+      </span>
     </nav>
   );
 }

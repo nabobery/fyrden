@@ -57,5 +57,6 @@
   }
   .stack-strip-readiness {
     margin-left: auto;
+    color: var(--muted);
   }
 }
