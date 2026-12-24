@@ -167,6 +167,52 @@ export const getStack = defineOperation({
   },
 });
 
+export const getStackSummary = defineOperation({
+  id: "stacks.summary",
+  method: "GET",
+  path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/summary",
+  summary: "Get a pull request's stack without readiness",
+  description:
+    "Fyrden: the stack `stacks.get` finds, each layer's title and state only: no layer's readiness is judged (no mergeability, reviews, rules or checks are read), so it costs a lookup of the repository's own records. `land` is the land under way that holds the pull request, if any: its state, the step under way or paused at, the layers merged so far and why it paused. Ask `stacks.get` for readiness.",
+  input: z.object({ ...RepoInput, pull_number: PullNumber }),
+  output: z.object({
+    kind: z
+      .enum(["stack", "rejected", "fork", "not_open", "too_large"])
+      .describe("As `stacks.get` answers it."),
+    trunk: z.string().nullable(),
+    layers: z
+      .array(
+        z.object({
+          number: z.number().int(),
+          title: z.string(),
+          state: z.enum(["open", "closed", "merged"]),
+          draft: z.boolean(),
+        }),
+      )
+      .describe("Merged layers first, then the open ones, bottom first; empty unless a stack."),
+    land: z
+      .object({
+        land_id: z.string(),
+        state: z.enum(["running", "paused"]),
+        current: z.object({ number: z.number().int(), step: z.enum(STACK_LAND_STEPS) }).nullable(),
+        merged: z.array(z.number().int()).describe("The layers it has merged so far."),
+        pause_reason: z.string().nullable(),
+      })
+      .nullable(),
+  }),
+  permission: "pull_requests:read",
+  principals: ["user", "agent"],
+  rateLimit: "read",
+  idempotency: "none",
+  mcp: {
+    tool: "get_stack_summary",
+    title: "Get a pull request's stack without readiness",
+    description:
+      "Get the stack of linked pull requests a pull request is in, bottom first, each layer's title and state, and the progress of any land under way, without judging readiness (use get_stack for that).",
+    readOnly: true,
+  },
+});
+
 export const landStack = defineOperation({
   id: "stacks.land",
   method: "POST",

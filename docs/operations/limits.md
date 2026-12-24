@@ -1342,17 +1342,17 @@ every credential was listed all 275 tools, 805,281 bytes.
 
 | Credential | Tools | Bytes |
 |---|---|---|
-| Instance administrator's token (no scopes: all its rights) | 292 | 871,575 |
-| User's token (no scopes) | 285 | 861,862 |
-| Agent's own token (no scopes) | 254 | 803,284 |
-| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 93 | 352,764 |
+| Instance administrator's token (no scopes: all its rights) | 293 | 873,740 |
+| User's token (no scopes) | 286 | 864,027 |
+| Agent's own token (no scopes) | 255 | 805,449 |
+| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 94 | 354,836 |
 | Delegated token, grant of `metadata:read` and `contents:read` | 77 | 268,677 |
 | User's token, `?toolset=code` | 25 | 78,681 |
-| User's token, `?toolset=pulls` | 36 | 193,423 |
+| User's token, `?toolset=pulls` | 37 | 195,588 |
 
 | What | Value |
 |---|---|
-| Tools | 292 (see above for what `tools/list` answers) |
+| Tools | 293 (see above for what `tools/list` answers) |
 | Browser requests | Only from the deployment's own hosts (`Origin`, against DNS rebinding): on `workers.dev`, both Fyrden Workers on the request's account subdomain; the hosts in `FYRDEN_OWN_HOSTS`; loopback. Native clients send no `Origin` |
 | Request body | 8 MiB, as REST |
 | CPU per request | **Measured** on Workers Free (2026-10-14, `wrangler tail`): `tools/list` 5 ms on a warm isolate with 63 tools (45 to 160 ms before tool schemas were converted once per isolate); `whoami` 32 ms and `resources/read` 16 ms (measured before that change) |
@@ -1554,6 +1554,7 @@ MCP `get_stack_land`; `POST …/stack/land/abort`, MCP `abort_stack_land`).
 | Lands at once | One land holds a layer at a time (`land_in_progress`); 5 lands under way in one repository (Proposed) |
 | Failures | 3 unexpected errors in a row fail the land (Proposed) |
 | Finding a stack | Reads only the pull requests linked to the one asked for: open ones above, below and sharing a head branch, and the latest merged one of each head branch below; more than 5,000 (Proposed) answers `too_large`, never a part of the stack |
+| Reading a stack | `stacks.summary` answers the layers' titles and states and a land's progress from the repository's own records only (no directory or storage reads, no readiness), at the `read` rate; `stacks.get` judges each layer's readiness, its reviewers' activity read in one directory query for all its layers, at the `expensive` rate |
 
 ## Issues
 

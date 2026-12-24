@@ -728,6 +728,56 @@ describe("stack lands under approval rules", () => {
 });
 
 describe("stack lands' reads", () => {
+  it("summarizes a stack and its land from the repository's own records alone", async () => {
+    const [one, two, three] = await threeLayers();
+    const metrics = recordingMetrics();
+    await inRepo(stub(), (r: RepoDO) => {
+      r.metricsDataset = metrics.dataset;
+    });
+    type Summary = {
+      kind: string;
+      trunk: string | null;
+      layers: { number: number; title: string; state: string; draft: boolean }[];
+      land: {
+        land_id: string;
+        state: string;
+        current: { number: number; step: string } | null;
+        merged: number[];
+        pause_reason: string | null;
+      } | null;
+    };
+    const summary = async (n: number) =>
+      json<Summary>(api("GET", `${path}/pulls/${n}/stack/summary`, owner.token));
+    const read = await summary(two);
+    expect(read.status).toBe(200);
+    expect(read.body).toEqual({
+      kind: "stack",
+      trunk: "main",
+      layers: [
+        { number: one, title: "Layer a", state: "open", draft: false },
+        { number: two, title: "Layer b", state: "open", draft: false },
+        { number: three, title: "Layer c", state: "open", draft: false },
+      ],
+      land: null,
+    });
+    expect(metrics.points.filter((p) => p.name === "d1.query")).toEqual([]);
+    await undriven();
+    await land(one, { stop_on_layer: two });
+    await drive(one);
+    expect((await summary(three)).body.land).toEqual({
+      land_id: expect.any(String),
+      state: "paused",
+      current: { number: two, step: "verify_head" },
+      merged: [one],
+      pause_reason: "stop_on_layer",
+    });
+    await branch("lone", base);
+    await commitOn("lone", [{ path: "l.txt", content: "l\n" }], "Add l");
+    const lone = await open("lone", "main");
+    expect((await summary(lone)).body).toMatchObject({ kind: "stack", layers: [{ number: lone }] });
+    expect((await summary(999)).status).toBe(404);
+  });
+
   it("squashes each layer as its author, resumed by another with the default method", async () => {
     const carol = await user();
     await api("PUT", `${path}/collaborators/${carol.handle}`, owner.token, { permission: "push" });

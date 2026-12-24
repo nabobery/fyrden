@@ -121,6 +121,7 @@ update_pull_request_branch  pulls.branch.update  pulls  !read  idempotent  destr
 list_pull_request_files  pulls.files.list  pulls  read  idempotent  -
 list_pull_request_commits  pulls.commits.list  pulls  read  idempotent  -
 get_stack  stacks.get  pulls  read  idempotent  -
+get_stack_summary  stacks.summary  pulls  read  idempotent  -
 land_stack  stacks.land  pulls  !read  !idempotent  destructive
 get_stack_land  stacks.land.get  pulls  read  idempotent  -
 abort_stack_land  stacks.land.abort  pulls  !read  !idempotent  !destructive

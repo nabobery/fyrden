@@ -2,6 +2,7 @@ import type {
   abortStackLand,
   getStack,
   getStackLand,
+  getStackSummary,
   Input,
   landStack,
   Output,
@@ -153,6 +154,33 @@ export async function getStackOperation(
     checks_included: found.checksIncluded,
     diagnostics: [],
     land: found.land ? landOutput(found.land) : null,
+  };
+}
+
+export async function getStackSummaryOperation(
+  ctx: OpContext,
+  input: Input<typeof getStackSummary>,
+): Promise<Output<typeof getStackSummary>> {
+  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
+  ctx.metrics.count("do.request", { class: "RepoDO", method: "stackSummary" });
+  const found = await ctx.env.REPO.getByName(entry.id).stackSummary(input.pull_number);
+  if (found === null) throw repoNotFound(entry);
+  if (found === undefined) throw pullNotFound(input.pull_number);
+  const land = found.land && landOutput(found.land);
+  return {
+    kind: found.kind,
+    trunk: found.trunk,
+    layers: found.layers.map((l) => ({ ...l })),
+    land:
+      land && (land.state === "running" || land.state === "paused")
+        ? {
+            land_id: land.land_id,
+            state: land.state,
+            current: land.current,
+            merged: land.merged.map((m) => m.number),
+            pause_reason: land.pause?.reason ?? null,
+          }
+        : null,
   };
 }
 

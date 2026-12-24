@@ -369,6 +369,7 @@ import {
   StackLands,
   type StackLandView,
   type StackLayerAuthor,
+  type StackSummaryView,
   type StackView,
 } from "./repo/stack-lands.js";
 import { StorageCharges } from "./repo/storage-charges.js";
@@ -1973,6 +1974,13 @@ export class RepoDO extends MigratingDO {
   stackOf(number: number, sections: PullStatusSections): Promise<StackView | undefined | null> {
     return this.#measured("stackOf", async () =>
       this.#refusesReads() ? null : this.#stackLands.stack(number, sections),
+    );
+  }
+
+  /** The stack pull request `number` is in, without readiness; undefined without it, null once the repository is gone. */
+  stackSummary(number: number): Promise<StackSummaryView | undefined | null> {
+    return this.#measured("stackSummary", async () =>
+      this.#refusesReads() ? null : this.#stackLands.summary(number),
     );
   }
 

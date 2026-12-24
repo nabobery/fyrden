@@ -370,6 +370,7 @@ import {
   abortStackLandOperation,
   getStackLandOperation,
   getStackOperation,
+  getStackSummaryOperation,
   landStackOperation,
 } from "../repos/stacks.js";
 import { listStarredOperation, starRepoOperation, unstarRepoOperation } from "../repos/stars.js";
@@ -741,6 +742,7 @@ export const handlers: Handlers = {
   "pulls.conflicts.resolve": resolvePullConflictsOperation,
   "pulls.branch.update": updatePullBranchOperation,
   "stacks.get": getStackOperation,
+  "stacks.summary": getStackSummaryOperation,
   "stacks.land": landStackOperation,
   "stacks.land.get": getStackLandOperation,
   "stacks.land.abort": abortStackLandOperation,

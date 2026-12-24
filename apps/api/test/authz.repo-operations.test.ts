@@ -272,6 +272,7 @@ const CASES: Record<
   "pulls.required_checks.get": { input: {}, expected: { status: 404, code: "pull_not_found" } },
   "pulls.status.get": { input: {}, expected: { status: 404, code: "pull_not_found" } },
   "stacks.get": { input: {}, expected: { status: 404, code: "pull_not_found" } },
+  "stacks.summary": { input: {}, expected: { status: 404, code: "pull_not_found" } },
   "stacks.land": { input: {}, expected: { status: 404, code: "pull_not_found" } },
   "stacks.land.get": { input: {}, expected: { status: 404, code: "land_not_found" } },
   "stacks.land.abort": { input: {}, expected: { status: 404, code: "land_not_found" } },

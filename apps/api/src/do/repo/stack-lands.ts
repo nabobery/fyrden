@@ -148,6 +148,19 @@ export interface StackLayerView {
   readonly authorAct: readonly string[];
 }
 
+export interface StackSummaryView {
+  readonly kind: "stack" | "rejected" | "fork" | "not_open" | "too_large";
+  readonly trunk: string | null;
+  /** Merged layers first, then the open ones, bottom first. */
+  readonly layers: readonly {
+    readonly number: number;
+    readonly title: string;
+    readonly state: PullRecord["state"];
+    readonly draft: boolean;
+  }[];
+  readonly land: StackLandView | null;
+}
+
 export interface StackLayerAuthor {
   readonly number: number;
   readonly authorId: string;
@@ -349,6 +362,19 @@ export class StackLands {
       checksIncluded: sections.checks,
       land: this.latest(number, true),
     };
+  }
+
+  /** The stack pull request `number` is in, without readiness (none read but SQLite's); undefined without it. */
+  summary(number: number): StackSummaryView | undefined {
+    const found = this.#landable(number);
+    if (found.kind === "not_found") return undefined;
+    const land = this.latest(number, true);
+    if (found.kind !== "stack") return { kind: found.kind, trunk: null, layers: [], land };
+    const layers = [...found.merged, ...found.layers].map((layer) => {
+      const pull = this.deps.pulls.get(layer.number) as PullRecord;
+      return { number: pull.number, title: pull.title, state: pull.state, draft: pull.draft };
+    });
+    return { kind: "stack", trunk: found.trunk, layers, land };
   }
 
   /** The open layers of the stack pull request `number` is in, with their authors (none read but SQLite's). */

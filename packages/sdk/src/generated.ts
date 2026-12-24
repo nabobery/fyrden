@@ -4853,6 +4853,41 @@ export type StacksGetOutput = {
   } | null;
 };
 
+/** Input of `stacks.summary`: Get a pull request's stack without readiness. */
+export type StacksSummaryInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** A pull request of the stack (any layer). */
+  pull_number: number;
+};
+
+/** Output of `stacks.summary`. */
+export type StacksSummaryOutput = {
+  /** As `stacks.get` answers it. */
+  kind: "stack" | "rejected" | "fork" | "not_open" | "too_large";
+  trunk: string | null;
+  /** Merged layers first, then the open ones, bottom first; empty unless a stack. */
+  layers: ({
+    number: number;
+    title: string;
+    state: "open" | "closed" | "merged";
+    draft: boolean;
+  })[];
+  land: {
+    land_id: string;
+    state: "running" | "paused";
+    current: {
+      number: number;
+      step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+    } | null;
+    /** The layers it has merged so far. */
+    merged: number[];
+    pause_reason: string | null;
+  } | null;
+};
+
 /** Input of `stacks.land`: Land a stack of pull requests. */
 export type StacksLandInput = {
   /** The owner's handle. */
@@ -12762,6 +12797,7 @@ export const OPERATIONS = {
   "pulls.files.list": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/files", pathParams: ["owner","repo","pull_number"], idempotent: false, items: "files" },
   "pulls.commits.list": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/commits", pathParams: ["owner","repo","pull_number"], idempotent: false, items: "commits" },
   "stacks.get": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack", pathParams: ["owner","repo","pull_number"], idempotent: false },
+  "stacks.summary": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/summary", pathParams: ["owner","repo","pull_number"], idempotent: false },
   "stacks.land": { method: "POST", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land", pathParams: ["owner","repo","pull_number"], idempotent: true },
   "stacks.land.get": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land", pathParams: ["owner","repo","pull_number"], idempotent: false },
   "stacks.land.abort": { method: "POST", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land/abort", pathParams: ["owner","repo","pull_number"], idempotent: true },
@@ -13266,6 +13302,8 @@ export interface Operations {
   "pulls.commits.list": { input: PullsCommitsListInput; output: PullsCommitsListOutput };
   /** Get a pull request's stack. Fyrden: the stack an open pull request is in: open same-repository pull requests linked through their branches (each based on the head branch of the one below), bottom first, below them the merged layers they still sit on (a merged pull request's head branch still at its merged head), with each layer's readiness. A pull request linked to no other is a stack of one. `rejected` when the linked pull requests do not form one linear stack (a cycle, several open children of one layer, a layer in a fork, two pull requests from one head branch, a deleted parent branch, or more than 50 layers), with every reason found. Readiness is judged from what is worked out already (mergeability in the background, reviews, threads and rules as `pulls.status.get` judges them); required checks count only with `statuses:read` (`checks_included`). `land` is the land under way that holds the pull request, if any. */
   "stacks.get": { input: StacksGetInput; output: StacksGetOutput };
+  /** Get a pull request's stack without readiness. Fyrden: the stack `stacks.get` finds, each layer's title and state only: no layer's readiness is judged (no mergeability, reviews, rules or checks are read), so it costs a lookup of the repository's own records. `land` is the land under way that holds the pull request, if any: its state, the step under way or paused at, the layers merged so far and why it paused. Ask `stacks.get` for readiness. */
+  "stacks.summary": { input: StacksSummaryInput; output: StacksSummaryOutput };
   /** Land a stack of pull requests. Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased the same way, its pauses and resumes too. The land merges only the layers it was asked for: one opened above meanwhile stays on its parent's branch. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`. */
   "stacks.land": { input: StacksLandInput; output: StacksLandOutput };
   /** Get the land of a pull request's stack. Fyrden: the latest land that held the pull request, under way or finished: where it is, why it paused, failed or was aborted, and what it merged. */
