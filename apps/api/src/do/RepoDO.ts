@@ -5559,12 +5559,15 @@ export class RepoDO extends MigratingDO {
    * call: whether it reads the repository now and whether it watches it,
    * or that the repository is gone or taking its watchers back. `publicGen`:
    * it reads with no role, only because the repository is public, at this
-   * count of visibility changes (as `readerOf`).
+   * count of visibility changes (as `readerOf`); `role`: it reads with its
+   * role.
    */
   async watchedBy(
     principal: string,
   ): Promise<
-    { status: "gone" | "recovering" } | { status: "ok"; watching: boolean; publicGen?: number }
+    | { status: "gone" | "recovering" }
+    | { status: "ok"; watching: boolean; role: true }
+    | { status: "ok"; watching: boolean; publicGen: number }
   > {
     // Before the measured wrapper, which refuses a repository being erased outright.
     if (this.#gone()) return { status: "gone" };
@@ -5578,7 +5581,7 @@ export class RepoDO extends MigratingDO {
       if (this.watching.recovering()) return { status: "recovering" as const };
       const watching = this.watching.get(principal)?.level === "watching";
       return withRole || !state
-        ? { status: "ok" as const, watching }
+        ? { status: "ok" as const, watching, role: true as const }
         : { status: "ok" as const, watching, publicGen: state.gen };
     });
   }

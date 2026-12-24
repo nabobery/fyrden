@@ -13,6 +13,7 @@ import { invalidCursor, openCursor, sealCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import {
   allowedWithRole,
+  authorize,
   defaultBranchOf,
   entryOf,
   REPO_COLUMNS,
@@ -269,7 +270,11 @@ export async function listSubscriptionsOperation(
       const answer = await env.REPO.getByName(entry.id).watchedBy(auth.principalId);
       if (answer.status === "recovering") throw recovering();
       if (answer.status !== "ok" || !answer.watching) return false;
-      if (answer.publicGen !== undefined) publicReads.admit(entry.id, answer.publicGen);
+      if ("publicGen" in answer && typeof answer.publicGen === "number")
+        publicReads.admit(entry.id, answer.publicGen);
+      else if (!("role" in answer && answer.role === true))
+        // An earlier object's answer, saying not why it reads: only with a role.
+        return authorize(env, auth, entry, "metadata:read", metrics);
       return true;
     }),
   );

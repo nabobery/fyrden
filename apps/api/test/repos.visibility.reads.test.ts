@@ -87,13 +87,10 @@ async function makePrivateAndWrite(): Promise<void> {
   await ok(api("PUT", `/user/starred/${owner.handle}/${name}`, owner.token));
 }
 
-/**
- * `env.REPO` whose first access check (the repository object's answer of
- * the caller's role, or of one of `checks`) returns its answer only after
- * the repository was made private and written to.
- */
-function flippedAfterAccessCheck(checks: readonly string[] = ["roleOf", "readerOf"]) {
-  let flipped = false;
+type Method = (...args: unknown[]) => unknown;
+
+/** `env.REPO` whose stubs' methods `wrap` may replace (given the stub's own `method`). */
+function rerouted(wrap: (key: string, method: Method) => Method | undefined) {
   return new Proxy(env.REPO, {
     get(repos, prop) {
       if (prop === "getByName")
@@ -103,18 +100,9 @@ function flippedAfterAccessCheck(checks: readonly string[] = ["roleOf", "readerO
             get(target, key) {
               // A stub is returned from async functions: it is no thenable.
               if (key === "then") return undefined;
-              const method = (...args: unknown[]) =>
-                (target as unknown as Record<string | symbol, (...a: unknown[]) => unknown>)[key]?.(
-                  ...args,
-                );
-              if (typeof key === "string" && checks.includes(key) && !flipped)
-                return async (...args: unknown[]) => {
-                  const answer = await method(...args);
-                  flipped = true;
-                  await makePrivateAndWrite();
-                  return answer;
-                };
-              return method;
+              const method: Method = (...args) =>
+                (target as unknown as Record<string | symbol, Method>)[key]?.(...args);
+              return (typeof key === "string" && wrap(key, method)) || method;
             },
           });
         };
@@ -123,6 +111,44 @@ function flippedAfterAccessCheck(checks: readonly string[] = ["roleOf", "readerO
     },
   });
 }
+
+/**
+ * `env.REPO` whose first access check (the repository object's answer of
+ * the caller's role, or of one of `checks`) returns its answer only after
+ * `flip` ran: by default, the repository made private and written to.
+ */
+function flippedAfterAccessCheck(
+  checks: readonly string[] = ["roleOf", "readerOf"],
+  flip: () => Promise<void> = makePrivateAndWrite,
+) {
+  let flipped = false;
+  return rerouted((key, method) =>
+    checks.includes(key) && !flipped
+      ? async (...args) => {
+          const answer = await method(...args);
+          flipped = true;
+          await flip();
+          return answer;
+        }
+      : undefined,
+  );
+}
+
+/** Made private and written to, then public again. */
+async function roundTrip(): Promise<void> {
+  await makePrivateAndWrite();
+  await ok(api("PUT", `${path}/visibility`, owner.token, { visibility: "public" }));
+}
+
+/** `env.REPO` whose `methods` reject. */
+const rejecting = (...methods: string[]) =>
+  rerouted((key) =>
+    methods.includes(key)
+      ? async () => {
+          throw new Error("the repository object is unavailable");
+        }
+      : undefined,
+  );
 
 /** A request to the app with `overrides` on its env: its status, headers and body as text. */
 async function call(url: string, init: RequestInit, overrides: Partial<Env> = {}) {
@@ -137,9 +163,15 @@ async function call(url: string, init: RequestInit, overrides: Partial<Env> = {}
   return { status: res.status, headers: res.headers, text };
 }
 
+/** Headers that differ from one response to the next. */
+const UNSTABLE = new Set(["x-request-id", "date", "server-timing", "traceparent"]);
+
 /** What an answer tells apart, with the repository's name taken out. */
-const shape = (answer: { status: number; text: string }, repoName: string) => ({
+const shape = (answer: { status: number; headers: Headers; text: string }, repoName: string) => ({
   status: answer.status,
+  headers: [...answer.headers]
+    .filter(([k]) => !UNSTABLE.has(k))
+    .map(([k, v]) => [k, v.replaceAll(repoName, "<name>")]),
   body: answer.text
     .replaceAll(repoName, "<name>")
     .replace(/request_id\\*":\\*"[^"\\]*/g, "request_id"),
@@ -282,6 +314,54 @@ describe("a public read made private after its access check", () => {
     },
   );
 
+  it.each(READS)(
+    "$op over REST refuses one made private and public again after its access check",
+    async ({ rest }) => {
+      const held = await call(`/api${rest(path)}`, bearer(stranger.token), {
+        REPO: flippedAfterAccessCheck(undefined, roundTrip),
+      });
+      const missingName = uniqueId("r");
+      const missing = await call(
+        `/api${rest(`/repos/${owner.handle}/${missingName}`)}`,
+        bearer(stranger.token),
+      );
+      expect([held.status, leaks(held.text)]).toEqual([404, false]);
+      expect(shape(held, name)).toEqual(shape(missing, missingName));
+    },
+  );
+
+  it.each(READS)(
+    "$op over REST answers as for a missing repository when its object cannot say it stayed public",
+    async ({ rest }) => {
+      const held = await call(`/api${rest(path)}`, bearer(stranger.token), {
+        REPO: rejecting("visibilityState"),
+      });
+      const missingName = uniqueId("r");
+      const missing = await call(
+        `/api${rest(`/repos/${owner.handle}/${missingName}`)}`,
+        bearer(stranger.token),
+      );
+      expect(shape(held, name)).toEqual(shape(missing, missingName));
+    },
+  );
+
+  it("over MCP refuses one made private and public again, or whose object cannot say", async () => {
+    const ask = (repo: string) =>
+      mcp(stranger.token, "tools/call", "get_repo", {
+        name: "get_repo",
+        arguments: { owner: owner.handle, repo },
+      });
+    const missingName = uniqueId("r");
+    const missing = shape(await call("/mcp", ask(missingName)), missingName);
+    const unsure = await call("/mcp", ask(name), { REPO: rejecting("visibilityState") });
+    expect(shape(unsure, name)).toEqual(missing);
+    const held = await call("/mcp", ask(name), {
+      REPO: flippedAfterAccessCheck(undefined, roundTrip),
+    });
+    expect(leaks(held.text)).toBe(false);
+    expect(shape(held, name)).toEqual(missing);
+  });
+
   it("a file resource over MCP answers as for a missing repository", async () => {
     const ask = (repo: string) => {
       const uri = `fyrden://repos/${owner.handle}/${repo}/files/a.txt`;
@@ -329,6 +409,33 @@ describe("a public read made private after its access check", () => {
       false,
       false,
     ]);
+  });
+
+  it("a watched repository an earlier object answers for is listed only with a role", async () => {
+    const collaborator = `${path}/collaborators/${stranger.handle}`;
+    const added = await api("PUT", collaborator, owner.token, { permission: "pull" });
+    expect(added.status).toBeLessThan(300);
+    await ok(api("PUT", `${path}/subscription`, stranger.token, { subscribed: true }));
+    await ok(api("PUT", `${path}/subscription`, owner.token, { subscribed: true }));
+    expect((await api("DELETE", collaborator, owner.token)).status).toBeLessThan(300);
+    // An earlier object's answer: whether it watches, never why it reads.
+    const earlier = rerouted((key, method) =>
+      key === "watchedBy"
+        ? async (...args) => {
+            const {
+              role: _,
+              publicGen: __,
+              ...rest
+            } = (await method(...args)) as Record<string, unknown>;
+            return rest;
+          }
+        : undefined,
+    );
+    const listed = (who: Who) =>
+      call("/api/user/subscriptions", bearer(who.token), { REPO: earlier });
+    expect((await listed(owner)).text).toContain(`"name":"${name}"`);
+    const held = await listed(stranger);
+    expect([held.status, held.text.includes(name)]).toEqual([200, false]);
   });
 
   it("still answers a collaborator", async () => {
@@ -390,6 +497,24 @@ describe("a signed-in stranger's git fetch of a repository made private", () => 
       REPO: flippedAfterAccessCheck(),
     });
     expect(held.status).toBe(404);
+  });
+
+  it("answers as for a missing repository when its object fails, a role's caller as before", async () => {
+    const missingName = uniqueId("r");
+    for (const [body, method] of [
+      [LS_REFS, "lsRefs"],
+      [fetchBody(commit), "planFetch"],
+    ] as const) {
+      const held = await call(gitPath(name), uploadPack(stranger.token, body), {
+        REPO: rejecting(method),
+      });
+      const missing = await call(gitPath(missingName), uploadPack(stranger.token, body));
+      expect(shape(held, name)).toEqual(shape(missing, missingName));
+      const owned = await call(gitPath(name), uploadPack(owner.token, body), {
+        REPO: rejecting(method),
+      });
+      expect(owned.status).toBe(500);
+    }
   });
 
   it("refuses one already under way once the repository is made private", async () => {

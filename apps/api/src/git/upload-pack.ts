@@ -101,6 +101,15 @@ export async function uploadPack(c: GitContext): Promise<Response> {
     );
   } catch (error) {
     if (error instanceof ProtocolError) return gitError(SERVICE, error.message);
+    // Read only because it is public: a failure tells nothing a missing repository would not.
+    if (access.publicOnly) {
+      c.get("log").warn("a public read's repository object failed", {
+        repoId: access.repo.id,
+        command: request.command,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return gitText(c, 404, REPO_NOT_FOUND);
+    }
     throw error;
   }
 }
