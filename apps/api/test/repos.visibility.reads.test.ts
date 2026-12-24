@@ -1,0 +1,377 @@
+// A signed-in caller with no role reads a public repository only while it
+// stays public: made private (and written to) after the access check let
+// the caller in, every public read answers as for a missing repository,
+// over REST, MCP and git, and shows nothing written after.
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { uniqueId } from "@fyrden/testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "../src/app.js";
+import { lsRefsHooks } from "../src/git/advertise.js";
+import { fetchPlanHooks } from "../src/git/fetch/plan.js";
+import { api, json, user, type Who } from "./helpers/api.js";
+import { basic } from "./helpers/git-http.js";
+
+const SECRET = "secret";
+const SECRET_B64 = btoa(`${SECRET}\n`);
+
+let owner: Who;
+let stranger: Who;
+let name: string;
+let path: string;
+let releaseId: number;
+let commit: string;
+
+const ok = async (res: Promise<Response>, status = 200) => {
+  const answered = await res;
+  expect(answered.status, await answered.clone().text()).toBe(status);
+  return answered;
+};
+
+beforeEach(async () => {
+  owner = await user();
+  stranger = await user();
+  name = uniqueId("r");
+  path = `/repos/${owner.handle}/${name}`;
+  await ok(api("POST", "/user/repos", owner.token, { name }), 201);
+  const made = await json<{ commit: { sha: string } }>(
+    ok(
+      api("POST", `${path}/file-commits`, owner.token, {
+        branch: "main",
+        message: "shown",
+        changes: [
+          { path: "a.txt", content: "a\n" },
+          { path: "README.md", content: "shown\n" },
+        ],
+      }),
+      201,
+    ),
+  );
+  commit = made.body.commit.sha;
+  await ok(api("POST", `${path}/git/refs`, owner.token, { ref: "refs/tags/v1", sha: commit }), 201);
+  releaseId = (
+    await json<{ id: number }>(
+      ok(api("POST", `${path}/releases`, owner.token, { tag_name: "v1", body: "shown" }), 201),
+    )
+  ).body.id;
+  await ok(api("PUT", `${path}/visibility`, owner.token, { visibility: "public" }));
+});
+
+afterEach(() => {
+  delete lsRefsHooks.beforeSnapshot;
+  delete fetchPlanHooks.afterSnapshot;
+});
+
+/** Made private, then written to: a commit, a tag, a branch and a release's notes. */
+async function makePrivateAndWrite(): Promise<void> {
+  await ok(api("PUT", `${path}/visibility`, owner.token, { visibility: "private" }));
+  const after = await json<{ commit: { sha: string } }>(
+    ok(
+      api("POST", `${path}/file-commits`, owner.token, {
+        branch: "main",
+        message: SECRET,
+        changes: [
+          { path: "a.txt", content: `${SECRET}\n` },
+          { path: "README.md", content: `${SECRET}\n` },
+          { path: `${SECRET}.txt`, content: `${SECRET}\n` },
+        ],
+      }),
+      201,
+    ),
+  );
+  const sha = after.body.commit.sha;
+  await ok(api("POST", `${path}/git/refs`, owner.token, { ref: `refs/tags/${SECRET}`, sha }), 201);
+  await ok(api("POST", `${path}/git/refs`, owner.token, { ref: `refs/heads/${SECRET}`, sha }), 201);
+  await ok(api("PATCH", `${path}/releases/${releaseId}`, owner.token, { body: SECRET }));
+  await ok(api("PATCH", path, owner.token, { description: SECRET }));
+}
+
+/**
+ * `env.REPO` whose first access check (the repository object's answer of
+ * the caller's role) returns its answer only after the repository was made
+ * private and written to.
+ */
+function flippedAfterAccessCheck() {
+  let flipped = false;
+  return new Proxy(env.REPO, {
+    get(repos, prop) {
+      if (prop === "getByName")
+        return (id: string) => {
+          const stub = repos.getByName(id);
+          return new Proxy(stub, {
+            get(target, key) {
+              // A stub is returned from async functions: it is no thenable.
+              if (key === "then") return undefined;
+              const method = (...args: unknown[]) =>
+                (target as unknown as Record<string | symbol, (...a: unknown[]) => unknown>)[key]?.(
+                  ...args,
+                );
+              if ((key === "roleOf" || key === "readerOf") && !flipped)
+                return async (...args: unknown[]) => {
+                  const answer = await method(...args);
+                  flipped = true;
+                  await makePrivateAndWrite();
+                  return answer;
+                };
+              return method;
+            },
+          });
+        };
+      const value = Reflect.get(repos, prop);
+      return typeof value === "function" ? value.bind(repos) : value;
+    },
+  });
+}
+
+/** A request to the app with `overrides` on its env: its status, headers and body as text. */
+async function call(url: string, init: RequestInit, overrides: Partial<Env> = {}) {
+  const ctx = createExecutionContext();
+  const res = await createApp().fetch(
+    new Request(`https://fyrden.test${url}`, init),
+    { ...env, ...overrides } as Env,
+    ctx,
+  );
+  const text = await res.text();
+  await waitOnExecutionContext(ctx);
+  return { status: res.status, headers: res.headers, text };
+}
+
+/** What an answer tells apart, with the repository's name taken out. */
+const shape = (answer: { status: number; text: string }, repoName: string) => ({
+  status: answer.status,
+  body: answer.text
+    .replaceAll(repoName, "<name>")
+    .replace(/request_id\\*":\\*"[^"\\]*/g, "request_id"),
+});
+
+const leaks = (text: string) => text.includes(SECRET) || text.includes(SECRET_B64);
+
+const bearer = (token: string): RequestInit => ({ headers: { Authorization: `Bearer ${token}` } });
+
+function mcp(token: string, method: string, mcpName: string, params: Record<string, unknown>) {
+  return {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": "2026-07-28",
+      "Mcp-Method": method,
+      "Mcp-Name": mcpName,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "fyrden-test", version: "0.0.0" },
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }),
+  } satisfies RequestInit;
+}
+
+/** Every operation a public repository lets a caller with no role make (`publicRead`). */
+const READS: readonly {
+  readonly op: string;
+  readonly rest: (repo: string) => string;
+  readonly tool: string;
+  readonly args: () => Record<string, unknown>;
+}[] = [
+  { op: "repos.get", rest: (r) => r, tool: "get_repo", args: () => ({}) },
+  {
+    op: "repos.branches.list",
+    rest: (r) => `${r}/branches`,
+    tool: "list_branches",
+    args: () => ({}),
+  },
+  {
+    op: "repos.branches.get",
+    rest: (r) => `${r}/branches/main`,
+    tool: "get_branch",
+    args: () => ({ branch: "main" }),
+  },
+  { op: "repos.tags.list", rest: (r) => `${r}/tags`, tool: "list_tags", args: () => ({}) },
+  { op: "repos.commits.list", rest: (r) => `${r}/commits`, tool: "list_commits", args: () => ({}) },
+  {
+    op: "repos.commits.get",
+    rest: (r) => `${r}/commits/main`,
+    tool: "get_commit",
+    args: () => ({ ref: "main" }),
+  },
+  {
+    op: "repos.contents.get",
+    rest: (r) => `${r}/contents/a.txt`,
+    tool: "get_file_contents",
+    args: () => ({ path: "a.txt" }),
+  },
+  {
+    op: "repos.contents.root",
+    rest: (r) => `${r}/contents`,
+    tool: "get_root_contents",
+    args: () => ({}),
+  },
+  { op: "repos.readme.get", rest: (r) => `${r}/readme`, tool: "get_readme", args: () => ({}) },
+  {
+    op: "repos.trees.get",
+    rest: (r) => `${r}/git/trees/main`,
+    tool: "list_files",
+    args: () => ({ tree_sha: "main" }),
+  },
+  { op: "releases.list", rest: (r) => `${r}/releases`, tool: "list_releases", args: () => ({}) },
+  {
+    op: "releases.latest",
+    rest: (r) => `${r}/releases/latest`,
+    tool: "get_latest_release",
+    args: () => ({}),
+  },
+  {
+    op: "releases.get_by_tag",
+    rest: (r) => `${r}/releases/tags/v1`,
+    tool: "get_release_by_tag",
+    args: () => ({ tag: "v1" }),
+  },
+  {
+    op: "releases.get",
+    rest: (r) => `${r}/releases/${releaseId}`,
+    tool: "get_release",
+    args: () => ({ release_id: releaseId }),
+  },
+];
+
+describe("a public read made private after its access check", () => {
+  it.each(READS)("$op over REST answers as for a missing repository", async ({ rest }) => {
+    const shown = await call(`/api${rest(path)}`, bearer(stranger.token));
+    expect([shown.status, leaks(shown.text)]).toEqual([200, false]);
+
+    const held = await call(`/api${rest(path)}`, bearer(stranger.token), {
+      REPO: flippedAfterAccessCheck(),
+    });
+    const missingName = uniqueId("r");
+    const missing = await call(
+      `/api${rest(`/repos/${owner.handle}/${missingName}`)}`,
+      bearer(stranger.token),
+    );
+    expect([held.status, leaks(held.text)]).toEqual([404, false]);
+    expect(shape(held, name)).toEqual(shape(missing, missingName));
+  });
+
+  it.each(READS)(
+    "$op over MCP ($tool) answers as for a missing repository",
+    async ({ tool, args }) => {
+      const ask = (repo: string) =>
+        mcp(stranger.token, "tools/call", tool, {
+          name: tool,
+          arguments: { owner: owner.handle, repo, ...args() },
+        });
+      const shown = await call("/mcp", ask(name));
+      expect([shown.status, shown.text.includes('"isError":true')]).toEqual([200, false]);
+      const held = await call("/mcp", ask(name), { REPO: flippedAfterAccessCheck() });
+      const missingName = uniqueId("r");
+      const missing = await call("/mcp", ask(missingName));
+      expect(leaks(held.text)).toBe(false);
+      expect(shape(held, name)).toEqual(shape(missing, missingName));
+    },
+  );
+
+  it("a file resource over MCP answers as for a missing repository", async () => {
+    const ask = (repo: string) => {
+      const uri = `fyrden://repos/${owner.handle}/${repo}/files/a.txt`;
+      return mcp(stranger.token, "resources/read", uri, { uri });
+    };
+    expect((await call("/mcp", ask(name))).text).toContain('"text":"a\\n"');
+    const held = await call("/mcp", ask(name), { REPO: flippedAfterAccessCheck() });
+    const missingName = uniqueId("r");
+    const missing = await call("/mcp", ask(missingName));
+    expect(leaks(held.text)).toBe(false);
+    expect(shape(held, name)).toEqual(shape(missing, missingName));
+  });
+
+  it("still answers a collaborator", async () => {
+    const held = await call(`/api${path}/branches/main`, bearer(owner.token), {
+      REPO: flippedAfterAccessCheck(),
+    });
+    expect(held.status).toBe(200);
+  });
+});
+
+const LS_REFS = "0014command=ls-refs\n0017object-format=sha1\n0001000csymrefs\n000bunborn\n0000";
+const fetchBody = (want: string) =>
+  `0012command=fetch\n0017object-format=sha1\n00010032want ${want}\n0009done\n0000`;
+const uploadPack = (token: string, body: string): RequestInit => ({
+  method: "POST",
+  headers: {
+    Authorization: basic(token),
+    "Content-Type": "application/x-git-upload-pack-request",
+    "Git-Protocol": "version=2",
+  },
+  body,
+});
+const gitPath = (repo: string) => `/${owner.handle}/${repo}.git/git-upload-pack`;
+
+/** Holds the next `hooks[at]` until `release`; `holding` once it is held. */
+function holdSnapshot<K extends string>(
+  hooks: Partial<Record<K, () => Promise<void> | void>>,
+  at: K,
+) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered = () => {};
+  const holding = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  hooks[at] = async () => {
+    delete hooks[at];
+    entered();
+    await held;
+  };
+  return { holding, release };
+}
+
+describe("a signed-in stranger's git fetch of a repository made private", () => {
+  it("lists no ref written after the access check, as for a missing repository", async () => {
+    const held = await call(gitPath(name), uploadPack(stranger.token, LS_REFS), {
+      REPO: flippedAfterAccessCheck(),
+    });
+    const missingName = uniqueId("r");
+    const missing = await call(gitPath(missingName), uploadPack(stranger.token, LS_REFS));
+    expect([held.status, leaks(held.text)]).toEqual([404, false]);
+    expect(shape(held, name)).toEqual(shape(missing, missingName));
+  });
+
+  it("sends no pack once private after the access check", async () => {
+    const held = await call(gitPath(name), uploadPack(stranger.token, fetchBody(commit)), {
+      REPO: flippedAfterAccessCheck(),
+    });
+    expect(held.status).toBe(404);
+  });
+
+  it("refuses one already under way once the repository is made private", async () => {
+    const ls = holdSnapshot(lsRefsHooks, "beforeSnapshot");
+    const listing = call(gitPath(name), uploadPack(stranger.token, LS_REFS));
+    await ls.holding;
+    await makePrivateAndWrite();
+    ls.release();
+    const listed = await listing;
+    expect([listed.status, leaks(listed.text)]).toEqual([404, false]);
+    expect((await call(gitPath(name), uploadPack(owner.token, LS_REFS))).status).toBe(200);
+  });
+
+  it("refuses one whose repository is made private while it negotiates, as a missing one", async () => {
+    const plan = holdSnapshot(fetchPlanHooks, "afterSnapshot");
+    const fetching = call(gitPath(name), uploadPack(stranger.token, fetchBody(commit)));
+    await plan.holding;
+    await ok(api("PUT", `${path}/visibility`, owner.token, { visibility: "private" }));
+    plan.release();
+    const held = await fetching;
+    const missingName = uniqueId("r");
+    const missing = await call(gitPath(missingName), uploadPack(stranger.token, fetchBody(commit)));
+    expect(shape(held, name)).toEqual(shape(missing, missingName));
+  });
+});

@@ -37,7 +37,7 @@ export async function repoFor(
   if (
     !entry ||
     !(await authorize(ctx.env, ctx.auth, entry, permission, ctx.metrics, {
-      publicRead: ctx.publicRead === true,
+      publicRead: ctx.publicReads,
     }))
   )
     throw new OperationError(404, "repo_not_found", `No repository ${owner}/${repo} was found.`);

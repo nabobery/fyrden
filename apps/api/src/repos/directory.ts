@@ -16,6 +16,7 @@ import { AUTHORITY_HOLDS, authorityParams, type CallerAuthority } from "../auth/
 import { chargeRepositoryOwner } from "../costs/payer.js";
 import { OperationError } from "../ops/execute.js";
 import { clock } from "../services.js";
+import type { PublicReads } from "./public-reads.js";
 
 /** A name `repos.create` would accept; anything else cannot exist. */
 export function isValidRepoName(name: string): boolean {
@@ -1164,8 +1165,9 @@ export async function ownListable(
  * one); else the repository object, which knows its owner, decides.
  * `publicRead` (a public read: an operation that declares it, or a git
  * fetch): a public repository gives a principal without a role `read`, as
- * its object has the visibility now (never a cached entry's). There is no
- * anonymous read.
+ * its object has the visibility now (never a cached entry's), and the
+ * repository joins `publicRead` at its object's count of visibility changes
+ * (see `PublicReads`). There is no anonymous read.
  */
 export async function authorize(
   env: Env,
@@ -1173,39 +1175,32 @@ export async function authorize(
   repo: Pick<RepoEntry, "id" | "ownerId">,
   permission: RepoPermission,
   metrics?: Metrics,
-  options: { readonly publicRead?: boolean } = {},
+  options: { readonly publicRead?: PublicReads | undefined } = {},
 ): Promise<boolean> {
   // The token's limits need no call: no role widens them.
   if (!allowedWithRole(auth, repo, permission, "admin")) return false;
   const purpose = PERMISSIONS[permission].writes ? "write" : "read";
-  const orPublic = options.publicRead === true && purpose === "read";
-  if (
-    !allowedWithRole(
-      auth,
-      repo,
-      permission,
-      await roleOf(env, repo, auth.principalId, purpose, metrics, orPublic),
-    )
-  )
-    return false;
+  const asPublic = purpose === "read" ? options.publicRead : undefined;
+  const publicGens: number[] = [];
+  const roleFor = async (principalId: string) => {
+    if (!asPublic) return roleOf(env, repo, principalId, purpose, metrics);
+    const reader = await readerOf(env, repo, principalId, metrics);
+    if (reader === null) return null;
+    if ("role" in reader) return reader.role;
+    publicGens.push(reader.publicGen);
+    return "read";
+  };
+  if (!allowedWithRole(auth, repo, permission, await roleFor(auth.principalId))) return false;
   for (const owner of new Set(auth.ceilingIds ?? []))
-    if (
-      !allowedWithRole(
-        auth,
-        repo,
-        permission,
-        await roleOf(env, repo, owner, purpose, metrics, orPublic),
-      )
-    )
-      return false;
+    if (!allowedWithRole(auth, repo, permission, await roleFor(owner))) return false;
+  for (const gen of publicGens) asPublic?.admit(repo.id, gen);
   chargeRepositoryOwner(repo.ownerId);
   return true;
 }
 
 /**
  * `principalId`'s role on `repo` for `purpose`, as `authorize` reads it
- * (null: none, or no answer); `orPublic`: `read` without one on a public
- * repository.
+ * (null: none, or no answer).
  */
 async function roleOf(
   env: Env,
@@ -1213,16 +1208,33 @@ async function roleOf(
   principalId: string,
   purpose: "read" | "write",
   metrics?: Metrics,
-  orPublic = false,
 ): Promise<RepoRole | null> {
   // Only from an answer that names the owner for sure; else the repository object decides.
   if (currentOwner.has(repo) && principalId === repo.ownerId) return "admin";
   metrics?.count("do.request", { class: "RepoDO", method: "roleOf" });
   try {
-    return await env.REPO.getByName(repo.id).roleOf(principalId, purpose, repo.ownerId, orPublic);
+    return await env.REPO.getByName(repo.id).roleOf(principalId, purpose, repo.ownerId);
   } catch {
     // The repository object could not answer: deny (fail closed).
     return null;
+  }
+}
+
+/** How `principalId` may read `repo` (`RepoDO.readerOf`), as `authorize` reads it. */
+async function readerOf(
+  env: Env,
+  repo: Pick<RepoEntry, "id" | "ownerId">,
+  principalId: string,
+  metrics?: Metrics,
+): Promise<{ readonly role: RepoRole } | { readonly publicGen: number } | null> {
+  if (currentOwner.has(repo) && principalId === repo.ownerId) return { role: "admin" };
+  metrics?.count("do.request", { class: "RepoDO", method: "readerOf" });
+  try {
+    return await env.REPO.getByName(repo.id).readerOf(principalId, repo.ownerId);
+  } catch {
+    // An earlier object (while a deploy rolls out) has no readerOf: its role alone, no public read.
+    const role = await roleOf(env, repo, principalId, "read", metrics);
+    return role === null ? null : { role };
   }
 }
 

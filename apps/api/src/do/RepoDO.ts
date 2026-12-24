@@ -1578,15 +1578,28 @@ export class RepoDO extends MigratingDO {
    * The protocol v2 `ls-refs` response for the current refs, pkt-lines and
    * flush. Annotated tags are peeled from the packs when `peel` is asked.
    */
-  async lsRefs(args: LsRefsArgs, grant?: FetchPlanRequest["grant"]): Promise<Uint8Array | null> {
+  async lsRefs(
+    args: LsRefsArgs,
+    grant?: FetchPlanRequest["grant"],
+    publicOnly?: true,
+  ): Promise<Uint8Array | null> {
     const memoryBlocks = this.#memoryBlocks();
-    return this.#measured("lsRefs", () =>
-      lsRefsResponse(
+    return this.#measured("lsRefs", async () => {
+      if (publicOnly) await this.checkEpoch();
+      return lsRefsResponse(
         { git: this.git, memoryBlocks },
         args,
-        grant && (() => this.events.ownedAsGranted(grant)),
-      ),
-    );
+        grant || publicOnly
+          ? () =>
+              (!grant || this.events.ownedAsGranted(grant)) &&
+              (!publicOnly || this.#readsPublicly())
+          : undefined,
+      );
+    });
+  }
+
+  #readsPublicly(): boolean {
+    return !this.#gone() && !this.#refusesReads() && this.events.visibility() === "public";
   }
 
   /** The repository's details this object holds: the ref HEAD points at (`refs/heads/<default branch>`, or null when it is not set) and the description. */
@@ -1603,21 +1616,33 @@ export class RepoDO extends MigratingDO {
    * snapshot, pulled again past its window; null when none is usable).
    * `directoryOwner` (the owner the directory named) counts only for an
    * object without an identity, which no transfer can have moved.
-   * `orPublic`: for a read, `read` when there is no role and the repository
-   * is public now, as this object has it (the commit point of visibility).
    */
   roleOf(
     principalId: string,
     purpose: AclPurpose,
     directoryOwner?: string,
-    orPublic = false,
   ): Promise<RepoRole | null> {
-    return this.#measured("roleOf", async () => {
-      const role = await this.acl.roleOf(principalId, purpose, directoryOwner);
-      if (role !== null || !orPublic || purpose !== "read") return role;
+    return this.#measured("roleOf", () => this.acl.roleOf(principalId, purpose, directoryOwner));
+  }
+
+  /**
+   * How `principalId` may read the repository: with its role (as `roleOf`
+   * reads it), or, with none, while the repository is public now as this
+   * object has it (the commit point of visibility), at the count of its
+   * visibility changes then: what such a read shows stands only while that
+   * count holds (`PublicReads`). Null for neither.
+   */
+  readerOf(
+    principalId: string,
+    directoryOwner?: string,
+  ): Promise<{ readonly role: RepoRole } | { readonly publicGen: number } | null> {
+    return this.#measured("readerOf", async () => {
+      const role = await this.acl.roleOf(principalId, "read", directoryOwner);
+      if (role !== null) return { role };
       if (this.#refusesReads()) return null;
       await this.checkEpoch();
-      return !this.#refusesReads() && this.events.visibility() === "public" ? "read" : null;
+      const state = this.events.visibilityState();
+      return this.#readsPublicly() && state ? { publicGen: state.gen } : null;
     });
   }
 
@@ -4223,16 +4248,19 @@ export class RepoDO extends MigratingDO {
    */
   async planFetch(request: FetchPlanRequest): Promise<FetchPlanReply> {
     const memoryBlocks = this.#memoryBlocks();
-    return this.#measured("planFetch", () =>
-      answerFetchPlan(
+    return this.#measured("planFetch", async () => {
+      if (request.publicOnly) await this.checkEpoch();
+      return answerFetchPlan(
         {
           git: this.git,
           memoryBlocks,
           ownedAsGranted: (grant) => this.events.ownedAsGranted(grant),
+          publicGeneration: () =>
+            this.#readsPublicly() ? (this.events.visibilityState()?.gen ?? null) : null,
         },
         request,
-      ),
-    );
+      );
+    });
   }
 
   /**

@@ -579,14 +579,12 @@ export const handlers: Handlers = {
       await ownListable(env, auth, metrics),
     ),
 
-  "repos.get": async ({ env, auth, metrics, publicRead }, { owner, repo }) => {
+  "repos.get": async ({ env, auth, metrics, publicReads }, { owner, repo }) => {
     const entry = await resolveRepo(env, owner, repo, { metrics });
     // Missing and not visible look the same, so private names do not leak.
     if (
       !entry ||
-      !(await authorize(env, auth, entry, "metadata:read", metrics, {
-        publicRead: publicRead === true,
-      }))
+      !(await authorize(env, auth, entry, "metadata:read", metrics, { publicRead: publicReads }))
     )
       throw new OperationError(404, "repo_not_found", `No repository ${owner}/${repo} was found.`);
     // HEAD is the repository object's (an import or a fork sets it from its source).
