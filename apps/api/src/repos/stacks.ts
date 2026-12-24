@@ -81,6 +81,7 @@ function pauseOf(land: StackLandState): Land["pause"] {
 
 export function landOutput(view: StackLandView): Land {
   const { land } = view;
+  const below = land.plan.startsMerged ? 1 : 0;
   return {
     land_id: view.landId,
     state: view.state,
@@ -89,15 +90,15 @@ export function landOutput(view: StackLandView): Land {
     up_to_pull: view.upToPull,
     stop_on_layer: view.stopOnLayer,
     pulls: [...view.numbers],
-    layers: land ? land.plan.layers.map((l) => l.number) : [],
-    above: land?.plan.above?.number ?? null,
-    merged: land
-      ? land.merged.map((m) => ({ number: m.number, merge_commit_sha: m.mergeCommitSha }))
-      : [],
-    current: land ? currentOf(land) : null,
-    status: land?.status ?? null,
-    pause: land ? pauseOf(land) : null,
-    abort: land?.abort ?? null,
+    layers: land.plan.layers.slice(below).map((l) => l.number),
+    above: land.plan.above?.number ?? null,
+    merged: land.merged
+      .slice(below)
+      .map((m) => ({ number: m.number, merge_commit_sha: m.mergeCommitSha })),
+    current: currentOf(land),
+    status: land.status,
+    pause: pauseOf(land),
+    abort: land.abort,
     detail: view.detail,
     created_at: view.createdAt,
     updated_at: view.updatedAt,
@@ -155,7 +156,10 @@ export async function getStackOperation(
   };
 }
 
-/** The commit identities a land's merges use: the caller's, and for a squash each layer author's. */
+/**
+ * The commit identities a land's merges use: the caller's, and for a squash each open layer
+ * author's (a resumed land keeps those it was asked with).
+ */
 async function identitiesFor(
   ctx: OpContext,
   entry: RepoEntry,
@@ -169,24 +173,19 @@ async function identitiesFor(
   const merger = await commitIdentityOf(ctx);
   const authors: Record<string, CommitIdentity> = {};
   if (squash) {
-    ctx.metrics.count("do.request", { class: "RepoDO", method: "stackOf" });
-    const found = await ctx.env.REPO.getByName(entry.id).stackOf(number, {
-      checks: false,
-      jobs: false,
-    });
+    ctx.metrics.count("do.request", { class: "RepoDO", method: "stackAuthors" });
+    const layers = (await ctx.env.REPO.getByName(entry.id).stackAuthors(number)) ?? [];
     const byAuthor = new Map<string, Promise<CommitIdentity>>();
-    if (found && found.kind === "stack")
-      for (const layer of found.layers) {
-        if (layer.status === "already_merged") continue;
-        const act = layer.authorAct[0] ?? null;
-        const key = `${layer.authorId}:${act ?? ""}`;
-        let identity = byAuthor.get(key);
-        if (!identity) {
-          identity = commitIdentityFor(ctx, layer.authorId, act);
-          byAuthor.set(key, identity);
-        }
-        authors[String(layer.number)] = await identity;
+    for (const layer of layers) {
+      const act = layer.authorAct[0] ?? null;
+      const key = `${layer.authorId}:${act ?? ""}`;
+      let identity = byAuthor.get(key);
+      if (!identity) {
+        identity = commitIdentityFor(ctx, layer.authorId, act);
+        byAuthor.set(key, identity);
       }
+      authors[String(layer.number)] = await identity;
+    }
   }
   return { merger, authors, ownerHandle: entry.ownerHandle };
 }
@@ -208,7 +207,7 @@ export async function landStackOperation(
     ctx,
     entry,
     input.pull_number,
-    (input.merge_method === "squash" || input.resume) && !input.dry_run,
+    input.merge_method === "squash" && !input.resume && !input.dry_run,
   );
   ctx.metrics.count("do.request", { class: "RepoDO", method: "landStack" });
   const result = await ctx.env.REPO.getByName(entry.id).landStack(
@@ -238,6 +237,7 @@ export async function landStackOperation(
           layers: readiness.layers.map((l) => ({ number: l.number, status: l.status })),
         }
       : null,
+    reapproval: result.value.reapproval ? [...result.value.reapproval] : null,
     land: result.value.land ? landOutput(result.value.land) : null,
   };
 }

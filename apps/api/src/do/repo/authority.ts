@@ -67,6 +67,20 @@ export const ACTIVE_BATCH = 1_000;
  */
 export const MAX_ACTIVITY_PRINCIPALS = 20_000;
 
+/** Directory reads one request shares across the pull requests it judges: each read once. */
+export interface ActivityMemo {
+  /** Principals whose activity was read, active or not. */
+  readonly read: Set<string>;
+  readonly active: Map<string, string[]>;
+  readonly ceilings: Map<string, Promise<string[]>>;
+}
+
+export const activityMemo = (): ActivityMemo => ({
+  read: new Set(),
+  active: new Map(),
+  ceilings: new Map(),
+});
+
 /** Stands for a commit not made yet in a ruleset precheck (only the update's kind matters there). */
 export const ZERO_ID = "0".repeat(40);
 
@@ -165,8 +179,13 @@ export class RepoAuthority {
    * grant's chain, or an agent's own owner; none for a user's own token.
    * From the directory's primary (a grant or an owner may change at any time).
    */
-  ceilingsOf(principal: string, grantId: string | null): Promise<string[]> {
-    return ceilingsOf(this.deps.env(), principal, grantId, this.deps.git.context.metrics);
+  ceilingsOf(principal: string, grantId: string | null, memo?: ActivityMemo): Promise<string[]> {
+    const key = `${principal}:${grantId ?? ""}`;
+    const known = memo?.ceilings.get(key);
+    if (known) return known;
+    const read = ceilingsOf(this.deps.env(), principal, grantId, this.deps.git.context.metrics);
+    memo?.ceilings.set(key, read);
+    return read;
   }
 
   /**
@@ -176,9 +195,12 @@ export class RepoAuthority {
    * directory's primary in batches, with all their roles pulled fresh: a
    * few queries however many principals there are.
    */
-  async activeOwnersPulled(principals: readonly string[]): Promise<Map<string, string[]>> {
+  async activeOwnersPulled(
+    principals: readonly string[],
+    memo?: ActivityMemo,
+  ): Promise<Map<string, string[]>> {
     const owners = new Map<string, string[]>();
-    const unique = [...new Set(principals)];
+    const unique = [...new Set(principals)].filter((id) => !memo?.read.has(id));
     const db = this.deps.env().DIRECTORY.withSession("first-primary");
     // As one JSON array a query (one bound parameter), so reviewers, their roots and the agents
     // their reviews went through cost a query a thousand, within Free's 50 a request.
@@ -198,6 +220,14 @@ export class RepoAuthority {
           row.id,
           principalTypeOf(row.id) === "agent" && row.owner_id ? [row.owner_id] : [],
         );
+    }
+    if (memo) {
+      for (const id of unique) memo.read.add(id);
+      for (const [id, of] of owners) memo.active.set(id, of);
+      for (const id of new Set(principals)) {
+        const of = memo.active.get(id);
+        if (of) owners.set(id, of);
+      }
     }
     for (const id of new Set([...owners.keys(), ...[...owners.values()].flat()]))
       await this.deps.acl.roleOf(id, "write");
@@ -223,6 +253,7 @@ export class RepoAuthority {
   >(
     reviews: readonly R[],
     max = MAX_ACTIVITY_PRINCIPALS,
+    memo?: ActivityMemo,
   ): Promise<{ kept: R[]; left: string[]; active: Map<string, string[]> } | undefined> {
     await this.deps.acl.pullForWrite();
     const writes = this.writersNow();
@@ -233,7 +264,11 @@ export class RepoAuthority {
       else left.add(r.reviewerRoot).add(r.reviewerId);
     const principals = new Set(kept.flatMap((r) => [r.reviewerRoot, r.reviewerId, ...r.actChain]));
     if (principals.size > max) return undefined;
-    return { kept, left: [...left], active: await this.activeOwnersPulled([...principals]) };
+    return {
+      kept,
+      left: [...left],
+      active: await this.activeOwnersPulled([...principals], memo),
+    };
   }
 
   /**

@@ -1,6 +1,7 @@
 import type { Job, JobHandler, RefActor, SliceResult } from "@fyrden/adapters-cloudflare/git";
 import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import {
+  type ApprovalSettings,
   advanceStackLand,
   atLeast,
   type CommitIdentity,
@@ -61,7 +62,7 @@ export const stackLandJobId = (landId: string) => `stack-land:${landId}`;
 
 /** Limits and waits of stacked pull request lands. Proposed: not measured on a deployment. */
 export const STACK_LAND_POLICY = {
-  /** Lands one repository has preparing, running or paused at once. */
+  /** Lands one repository has running or paused at once. */
   maxActive: 5,
   /** Between looks at a layer's mergeability or checks while waiting for them. */
   pollMs: 30_000,
@@ -79,8 +80,7 @@ export const STACK_LAND_POLICY = {
 } as const;
 export type StackLandPolicy = { readonly [K in keyof typeof STACK_LAND_POLICY]: number };
 
-export type StackLandRowState =
-  "preparing" | "running" | "paused" | "completed" | "aborted" | "failed";
+export type StackLandRowState = "running" | "paused" | "completed" | "aborted" | "failed";
 export type StackMergeMethod = "merge" | "squash" | "rebase";
 
 export interface StackLandIdentities {
@@ -117,10 +117,7 @@ export interface StackLandView {
   readonly stopOnLayer: number | null;
   /** Every pull request the land holds, bottom first: merged ones below, the one above last. */
   readonly numbers: readonly number[];
-  /** The domain's state once planned; null while preparing (and for a land failed then). */
-  readonly land: StackLandState | null;
-  /** The layer prepared, while preparing. */
-  readonly preparing: { readonly number: number; readonly step: PrepareStep } | null;
+  readonly land: StackLandState;
   readonly detail: StackLandDetail | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -130,6 +127,8 @@ export interface StackLandAnswer {
   readonly dryRun: boolean;
   readonly preview: readonly StackLandPreviewStep[] | null;
   readonly readiness: StackReadiness | null;
+  /** Layers the land rebases whose approvals the trunk's rules then no longer count. */
+  readonly reapproval: readonly number[] | null;
   readonly land: StackLandView | null;
 }
 
@@ -141,6 +140,12 @@ export interface StackLayerView {
   readonly headSha: string;
   readonly draft: boolean;
   readonly status: StackLayerStatus;
+  readonly authorId: string;
+  readonly authorAct: readonly string[];
+}
+
+export interface StackLayerAuthor {
+  readonly number: number;
   readonly authorId: string;
   readonly authorAct: readonly string[];
 }
@@ -160,20 +165,6 @@ export type StackView =
   | { readonly kind: "rejected"; readonly diagnostics: readonly StackDiagnostic[] }
   | { readonly kind: "fork" | "not_open" | "too_large" };
 
-type PrepareStep = "retarget" | "rebase" | "plan";
-
-interface Prepare {
-  readonly number: number;
-  readonly step: PrepareStep;
-  readonly headSha: string;
-  /** The branch the layer is based on: the head branch of the merged layer below. */
-  readonly fromBase: string;
-  /** Heads of the merged layers below (boundaries of the rebase). */
-  readonly boundaries: readonly string[];
-  /** The layers planned when the land was asked for, the one above last: planned again, the same. */
-  readonly admitted: readonly { readonly number: number; readonly headSha: string }[];
-}
-
 interface Options {
   readonly method: StackMergeMethod;
   readonly upToPull: number | null;
@@ -191,8 +182,7 @@ type Row = {
   options_json: string;
   actor_json: string;
   identities_json: string;
-  prepare_json: string | null;
-  land_json: string | null;
+  land_json: string;
   rebase_json: string | null;
   detail_json: string | null;
   waiting_since: number | null;
@@ -224,6 +214,12 @@ export interface StackLandDeps {
     number: number,
     sections: PullStatusSections,
   ) => Promise<PullStatusView | undefined>;
+  /** The statuses of several pull requests, read together. */
+  readonly statuses: (
+    numbers: readonly number[],
+    sections: PullStatusSections,
+  ) => Promise<(PullStatusView | undefined)[]>;
+  readonly approvalRules: (baseRef: string) => ApprovalSettings;
   readonly rebaseRunning: (number: number) => boolean;
   readonly requiredChecks: (pull: PullRecord) => RequiredChecksView;
   readonly internalCalls: () => number;
@@ -231,8 +227,6 @@ export interface StackLandDeps {
   readonly policy: () => StackLandPolicy;
   readonly rebasePolicy: () => RebasePolicy;
 }
-
-const ACTIVE = ["preparing", "running", "paused"] as const;
 
 const BROKEN: StackLandDetail = {
   code: "land_failed",
@@ -328,11 +322,15 @@ export class StackLands {
       facts.push(factsOf(pull, undefined));
       layers.push(this.#layerView(pull, "already_merged"));
     }
-    for (const layer of found.layers) {
+    const views = await this.deps.statuses(
+      found.layers.map((l) => l.number),
+      sections,
+    );
+    found.layers.forEach((layer, i) => {
       const pull = pulls.get(layer.number) as PullRecord;
-      facts.push(factsOf(pull, await this.deps.status(layer.number, sections)));
+      facts.push(factsOf(pull, views[i]));
       layers.push(this.#layerView(pull, "ready"));
-    }
+    });
     const readiness = computeStackReadiness(facts);
     return {
       kind: "stack",
@@ -343,6 +341,16 @@ export class StackLands {
       checksIncluded: sections.checks,
       land: this.latest(number, true),
     };
+  }
+
+  /** The open layers of the stack pull request `number` is in, with their authors (none read but SQLite's). */
+  authors(number: number): StackLayerAuthor[] {
+    const found = this.#landable(number);
+    if (found.kind !== "stack") return [];
+    return found.layers.map((layer) => {
+      const pull = this.deps.pulls.get(layer.number) as PullRecord;
+      return { number: pull.number, authorId: pull.authorId, authorAct: pull.authorAct };
+    });
   }
 
   /** The latest land holding pull request `number` (active ones only, with `active`). */
@@ -394,41 +402,23 @@ export class StackLands {
               `The pull requests linked to ${input.number} do not form a linear stack: ${found.rejected.diagnostics.map((d) => d.kind).join(", ")}.`,
             );
     }
-    const prepare = found.merged.length > 0;
-    const planned = await this.#plan(found.trunk, found.merged, found.layers, {
-      ...input,
-      dryRun: input.dryRun || prepare,
-    });
+    const planned = await this.#plan(found.trunk, found.merged, found.layers, input);
     if (!planned.ok) return planned;
-    const admitted = [
-      ...planned.value.plan.layers.map((l) => ({ number: l.number, headSha: l.expectedHeadSha })),
-      ...(planned.value.plan.above
-        ? [
-            {
-              number: planned.value.plan.above.number,
-              headSha: planned.value.plan.above.expectedHeadSha,
-            },
-          ]
-        : []),
-    ];
-    const preview: StackLandPreviewStep[] = [
-      ...(prepare
-        ? [
-            { step: "retarget_next" as const, number: found.layers[0]?.number ?? 0 },
-            { step: "rebase_next" as const, number: found.layers[0]?.number ?? 0 },
-          ]
-        : []),
-      ...planned.value.preview,
-    ];
-    if (input.dryRun)
+    const { plan, preview, readiness, state } = planned.value;
+    const rules = this.deps.approvalRules(plan.trunk);
+    const reapproval =
+      rules.requireLastPushApproval || (rules.dismissStale && rules.required > 0)
+        ? [...plan.layers.slice(1), ...(plan.above ? [plan.above] : [])].map((l) => l.number)
+        : [];
+    if (state === null)
       return {
         ok: true,
-        value: { dryRun: true, preview, readiness: planned.value.readiness, land: null },
+        value: { dryRun: true, preview: [...preview], readiness, reapproval, land: null },
       };
     if (input.method === "squash") {
-      const missing = planned.value.plan.layers.find(
-        (l) => input.identities.authors[String(l.number)] === undefined,
-      );
+      const missing = plan.layers
+        .slice(plan.startsMerged ? 1 : 0)
+        .find((l) => input.identities.authors[String(l.number)] === undefined);
       if (missing)
         return fail(
           409,
@@ -437,23 +427,12 @@ export class StackLands {
         );
     }
     const numbers = [
-      ...found.merged.map((p) => p.number),
-      ...planned.value.plan.layers.map((l) => l.number),
-      ...(planned.value.plan.above ? [planned.value.plan.above.number] : []),
+      ...new Set([
+        ...found.merged.map((p) => p.number),
+        ...plan.layers.map((l) => l.number),
+        ...(plan.above ? [plan.above.number] : []),
+      ]),
     ];
-    const state = planned.value.state;
-    const first = found.layers[0];
-    const prepared: Prepare | null =
-      prepare && first
-        ? {
-            number: first.number,
-            step: "retarget",
-            headSha: first.headSha,
-            fromBase: first.baseRef,
-            boundaries: found.merged.map((p) => p.headSha),
-            admitted,
-          }
-        : null;
     const landId = crypto.randomUUID().replaceAll("-", "");
     const now = this.deps.git.context.now();
     const { storage } = this.deps.git.context;
@@ -462,10 +441,10 @@ export class StackLands {
       if (this.#activeCount() >= this.deps.policy().maxActive) return "busy" as const;
       storage.sql.exec(
         `INSERT INTO stack_lands (land_id, state, version, numbers, trunk, options_json,
-           actor_json, identities_json, prepare_json, land_json, created_at, updated_at)
-         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           actor_json, identities_json, land_json, created_at, updated_at)
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
         landId,
-        state ? state.status : "preparing",
+        state.status,
         JSON.stringify(numbers),
         found.trunk,
         JSON.stringify({
@@ -475,12 +454,17 @@ export class StackLands {
         } satisfies Options),
         JSON.stringify(storedActor(actor)),
         JSON.stringify(input.identities),
-        prepared ? JSON.stringify(prepared) : null,
-        state ? JSON.stringify(state) : null,
+        JSON.stringify(state),
         now,
         now,
       );
-      if (state === null || state.status === "running")
+      for (const n of numbers)
+        storage.sql.exec(
+          "INSERT INTO stack_land_pulls (pr_number, land_id) VALUES (?, ?)",
+          n,
+          landId,
+        );
+      if (state.status === "running")
         this.deps.git.jobs.ensure("stack_land", stackLandJobId(landId));
       return "inserted" as const;
     });
@@ -497,8 +481,9 @@ export class StackLands {
       ok: true,
       value: {
         dryRun: false,
-        preview,
-        readiness: planned.value.readiness,
+        preview: [...preview],
+        readiness,
+        reapproval,
         land: this.#view(this.#row(landId) as Row),
       },
     };
@@ -513,21 +498,22 @@ export class StackLands {
       if (!row)
         return fail(404, "land_not_found", `No land under way holds pull request ${number}.`);
       const land = this.#state(row);
-      const action = land && nextStackLandAction(land);
+      const action = nextStackLandAction(land);
       if (action?.type === "merge_layer" && this.deps.rebaseRunning(action.number))
         return fail(
           409,
           "merge_in_progress",
           `The rebase merge of pull request ${action.number} is under way; abort once it ends.`,
         );
-      const patch: Partial<Row> = { detail_json: null, rebase_json: null, waiting_since: null };
-      if (land === null) patch.state = "aborted";
-      else {
-        const t = advanceStackLand(land, { type: "abort" });
-        if (!t.ok) return fail(409, "land_finished", "The land has finished.");
-        patch.state = t.state.status;
-        patch.land_json = JSON.stringify(t.state);
-      }
+      const t = advanceStackLand(land, { type: "abort" });
+      if (!t.ok) return fail(409, "land_finished", "The land has finished.");
+      const patch: Partial<Row> = {
+        state: t.state.status,
+        land_json: JSON.stringify(t.state),
+        detail_json: null,
+        rebase_json: null,
+        waiting_since: null,
+      };
       const written = this.#update(row, patch, () => this.#dropRebase(row));
       if (written) return { ok: true, value: this.#view(written) };
     }
@@ -539,8 +525,7 @@ export class StackLands {
       runSlice: async (job) => {
         const landId = job.jobId.slice("stack-land:".length);
         const row = this.#row(landId);
-        if (!row || !(ACTIVE as readonly string[]).includes(row.state) || row.state === "paused")
-          return { done: true };
+        if (row?.state !== "running") return { done: true };
         try {
           return await this.#slice(job, row);
         } catch (error) {
@@ -554,7 +539,13 @@ export class StackLands {
   async #resume(input: StackLandInput, actor: RefActor): Promise<Browsed<StackLandAnswer>> {
     const answer = (row: Row): Browsed<StackLandAnswer> => ({
       ok: true,
-      value: { dryRun: false, preview: null, readiness: null, land: this.#view(row) },
+      value: {
+        dryRun: false,
+        preview: null,
+        readiness: null,
+        reapproval: null,
+        land: this.#view(row),
+      },
     });
     const row = this.#rowHolding(input.number, true);
     if (!row)
@@ -564,7 +555,7 @@ export class StackLands {
         return fail(409, "land_not_paused", "The land is not paused: there is no head to accept.");
       return answer(row);
     }
-    const land = this.#state(row) as StackLandState;
+    const land = this.#state(row);
     const resumed = resumeStackLand(land, { acceptHeadSha: input.acceptHeadSha });
     if (!resumed.ok)
       return resumed.refusal === "finished"
@@ -575,7 +566,11 @@ export class StackLands {
         state: resumed.state.status,
         land_json: JSON.stringify(resumed.state),
         actor_json: JSON.stringify(storedActor(actor)),
-        identities_json: JSON.stringify(input.identities),
+        // The layers' authors are as the land was asked for; the merger is who resumes.
+        identities_json: JSON.stringify({
+          ...input.identities,
+          authors: (JSON.parse(row.identities_json) as StackLandIdentities).authors,
+        } satisfies StackLandIdentities),
         detail_json: null,
         waiting_since: null,
         failures: 0,
@@ -642,8 +637,7 @@ export class StackLands {
   async #slice(job: Job, row: Row): Promise<SliceResult> {
     await this.deps.checkEpoch();
     if (this.deps.writeRefusal()) return this.#later(row, this.deps.policy().retryMs);
-    if (row.state === "preparing") return this.#prepare(job, row);
-    const land = this.#state(row) as StackLandState;
+    const land = this.#state(row);
     const action = nextStackLandAction(land);
     if (action === null) return { done: true };
     switch (action.type) {
@@ -693,13 +687,26 @@ export class StackLands {
       !this.#waitedOut(job, row, this.deps.policy().verifyWaitMs)
     )
       return this.#later(row, this.deps.policy().pollMs);
-    return this.#advance(job, row, land, {
+    const event: StackLandEvent = {
       ...issued,
       type: "head_observed",
       ...facts,
       headSha: pull.headSha,
       baseRef: pull.baseRef,
-    });
+    };
+    const next = advanceStackLand(land, event);
+    return this.#advance(
+      job,
+      row,
+      land,
+      event,
+      next.ok && next.state.pause?.reason === "layer_not_ready" && view?.reviews.satisfied === false
+        ? {
+            code: "approval_required",
+            message: `Pull request ${action.number}'s reviews do not meet the rules of ${action.expectedBaseRef}: approve it, then resume.`,
+          }
+        : undefined,
+    );
   }
 
   async #merge(
@@ -908,92 +915,6 @@ export class StackLands {
     );
   }
 
-  async #prepare(job: Job, row: Row): Promise<SliceResult> {
-    const prepare = JSON.parse(row.prepare_json as string) as Prepare;
-    const failed = (detail: StackLandDetail) =>
-      this.#write(
-        job,
-        row,
-        { state: "failed", detail_json: JSON.stringify(detail), rebase_json: null },
-        () => this.#dropRebase(row),
-      );
-    switch (prepare.step) {
-      case "retarget": {
-        const done = await this.#retarget(row, prepare.number, prepare.fromBase, row.trunk);
-        if (done === "later") return this.#later(row, this.deps.policy().retryMs);
-        if (!done.ok)
-          return failed({
-            code: done.code,
-            message: `Pull request ${prepare.number} could not be retargeted to ${row.trunk}.`,
-          });
-        return this.#write(job, row, {
-          prepare_json: JSON.stringify({ ...prepare, step: "rebase" } satisfies Prepare),
-        });
-      }
-      case "rebase": {
-        const planned = (headSha: string) =>
-          ({ ...prepare, step: "plan", headSha }) satisfies Prepare;
-        return this.#rebase(job, row, {
-          revision: -1,
-          number: prepare.number,
-          expectedHead: prepare.headSha,
-          onto: row.trunk,
-          boundaries: prepare.boundaries,
-          settle: (outcome) => {
-            if (outcome.kind === "rebased")
-              return { prepare_json: JSON.stringify(planned(outcome.headSha)) };
-            return {
-              state: "failed",
-              detail_json: JSON.stringify(
-                outcome.kind === "moved"
-                  ? {
-                      code: "head_moved",
-                      message: `Pull request ${prepare.number}'s head moved while it was prepared.`,
-                    }
-                  : detailOf(outcome.failure),
-              ),
-            };
-          },
-        });
-      }
-      case "plan": {
-        const found = this.#landable(prepare.number);
-        const options = JSON.parse(row.options_json) as Options;
-        if (found.kind !== "stack" || found.trunk !== row.trunk)
-          return failed({
-            code: "stack_changed",
-            message: "The stack changed while it was prepared.",
-          });
-        const started = await this.#plan(found.trunk, found.merged, found.layers, {
-          ...options,
-          dryRun: false,
-          checks: true,
-        });
-        if (!started.ok) return failed(detailOf(started));
-        const { state } = started.value;
-        if (state === null) return failed(BROKEN);
-        const now = [...state.plan.layers, ...(state.plan.above ? [state.plan.above] : [])];
-        if (
-          now.length !== prepare.admitted.length ||
-          now.some(
-            (l, i) =>
-              l.number !== prepare.admitted[i]?.number ||
-              l.expectedHeadSha !== (i === 0 ? prepare.headSha : prepare.admitted[i]?.headSha),
-          )
-        )
-          return failed({
-            code: "stack_changed",
-            message: "The stack changed while it was prepared; land it again.",
-          });
-        return this.#write(job, row, {
-          state: state.status,
-          land_json: JSON.stringify(state),
-          prepare_json: null,
-        });
-      }
-    }
-  }
-
   async #rebase(
     job: Job,
     row: Row,
@@ -1179,11 +1100,7 @@ export class StackLands {
   #atStep(row: Row): () => boolean {
     return () => {
       const now = this.#row(row.land_id);
-      return (
-        now?.state === row.state &&
-        now.land_json === row.land_json &&
-        now.prepare_json === row.prepare_json
-      );
+      return now?.state === row.state && now.land_json === row.land_json;
     };
   }
 
@@ -1220,7 +1137,7 @@ export class StackLands {
   }
 
   #next(row: Row): SliceResult {
-    if (row.state !== "running" && row.state !== "preparing") return { done: true };
+    if (row.state !== "running") return { done: true };
     return { done: false, cursor: this.#cursor(row), runAfterMs: 0, progress: true };
   }
 
@@ -1264,7 +1181,7 @@ export class StackLands {
 
   async #failedSlice(job: Job, entry: Row, error: unknown): Promise<SliceResult> {
     const row = this.#row(entry.land_id);
-    if (row?.state !== "running" && row?.state !== "preparing") return { done: true };
+    if (row?.state !== "running") return { done: true };
     this.#log.error("stack land step failed", { land: row.land_id, error });
     if (row.failures + 1 >= this.deps.policy().maxFailures)
       return this.#write(
@@ -1296,13 +1213,12 @@ export class StackLands {
     return JSON.parse(row.actor_json) as StoredActor;
   }
 
-  #state(row: Row): StackLandState | null {
-    return row.land_json === null ? null : StackLandStateSchema.parse(JSON.parse(row.land_json));
+  #state(row: Row): StackLandState {
+    return StackLandStateSchema.parse(JSON.parse(row.land_json));
   }
 
   #view(row: Row): StackLandView {
     const options = JSON.parse(row.options_json) as Options;
-    const prepare = row.prepare_json ? (JSON.parse(row.prepare_json) as Prepare) : null;
     return {
       landId: row.land_id,
       state: row.state,
@@ -1312,10 +1228,6 @@ export class StackLands {
       stopOnLayer: options.stopOnLayer,
       numbers: JSON.parse(row.numbers) as number[],
       land: this.#state(row),
-      preparing:
-        prepare && row.state === "preparing"
-          ? { number: prepare.number, step: prepare.step }
-          : null,
       detail: row.detail_json ? (JSON.parse(row.detail_json) as StackLandDetail) : null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -1343,21 +1255,13 @@ export class StackLands {
   }
 
   #rowHolding(number: number, active: boolean): Row | undefined {
-    return this.deps.git.context.storage.sql
-      .exec<Row>(
-        `SELECT * FROM stack_lands
-         WHERE EXISTS (SELECT 1 FROM json_each(stack_lands.numbers) WHERE value = ?)
-           ${active ? "AND state IN ('preparing', 'running', 'paused')" : ""}
-         ORDER BY created_at DESC, land_id DESC LIMIT 1`,
-        number,
-      )
-      .toArray()[0];
+    return this.deps.git.context.storage.sql.exec<Row>(holdingSql(active), number).toArray()[0];
   }
 
   #activeCount(): number {
     return this.deps.git.context.storage.sql
       .exec<{ n: number }>(
-        "SELECT count(*) AS n FROM stack_lands WHERE state IN ('preparing', 'running', 'paused')",
+        "SELECT count(*) AS n FROM stack_lands WHERE state IN ('running', 'paused')",
       )
       .one().n;
   }
@@ -1365,10 +1269,6 @@ export class StackLands {
   #landable(number: number): ReturnType<typeof resolveLandableStack> {
     const { pulls } = this.deps;
     const bound = this.deps.policy().maxPulls;
-    // The pull request and those linked to it: open ones above, below and sharing a head branch,
-    // and below the open and merged ones the latest merged one of each base branch; the latest
-    // closed or merged one of each open one's base branch, never walked through. Never the
-    // trunk's other pull requests.
     const rows = this.deps.git.context.storage.sql
       .exec<{
         number: number;
@@ -1380,39 +1280,7 @@ export class StackLands {
         head_sha: string;
         head_ref_deleted: number;
         linked: number;
-      }>(
-        `WITH RECURSIVE linked(number) AS (
-           SELECT ?1
-           UNION
-           SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
-             JOIN pull_requests p ON p.state = 'open' AND (p.base_ref = c.head_ref
-               OR (p.head_ref = c.head_ref AND p.head_repo_id IS NULL))
-           WHERE c.state = 'open' AND c.head_repo_id IS NULL
-           UNION
-           SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
-             JOIN pull_requests p ON p.head_ref = c.base_ref AND p.state = 'open'
-           WHERE c.state = 'open' AND p.head_repo_id IS NULL
-           UNION
-           SELECT (SELECT max(m.number) FROM pull_requests m
-                   WHERE m.head_ref = c.base_ref AND m.state = 'merged' AND m.head_repo_id IS NULL)
-           FROM linked JOIN pull_requests c ON c.number = linked.number
-           WHERE c.state IN ('open', 'merged')
-           LIMIT ?2
-         ),
-         gone(number) AS (
-           SELECT (SELECT max(m.number) FROM pull_requests m
-                   WHERE m.head_ref = c.base_ref AND m.state <> 'open' AND m.head_repo_id IS NULL)
-           FROM linked JOIN pull_requests c ON c.number = linked.number
-           WHERE c.state = 'open'
-         )
-         SELECT number, state, draft, base_ref, head_ref, head_repo_id, head_sha, head_ref_deleted,
-           (SELECT count(number) FROM linked) AS linked
-         FROM pull_requests
-         WHERE number IN (SELECT number FROM linked) OR number IN (SELECT number FROM gone)
-         ORDER BY number`,
-        number,
-        bound + 2,
-      )
+      }>(LANDABLE_SQL, number, bound + 2)
       .toArray();
     const linked = rows[0]?.linked ?? 0;
     if (linked > bound) return { kind: "too_large", size: linked };
@@ -1436,6 +1304,53 @@ export class StackLands {
     return resolveLandableStack(found, tips, number);
   }
 }
+
+/**
+ * The pull request ?1 and those linked to it (bounded by ?2): open ones above, below and
+ * sharing a head branch, and below the open and merged ones the latest merged one of each base
+ * branch; the latest closed or merged one of each open one's base branch, never walked through.
+ * Never the trunk's other pull requests: each term looks up its branch's index (`+` keeps the
+ * planner off the fork and state indexes, which most pull requests share).
+ */
+export const LANDABLE_SQL = `
+  WITH RECURSIVE linked(number) AS (
+    SELECT ?1
+    UNION
+    SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
+      JOIN pull_requests p ON p.base_ref = c.head_ref AND p.state = 'open'
+    WHERE c.state = 'open' AND +c.head_repo_id IS NULL
+    UNION
+    SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
+      JOIN pull_requests p ON p.head_ref = c.head_ref AND p.state = 'open'
+    WHERE c.state = 'open' AND +c.head_repo_id IS NULL AND +p.head_repo_id IS NULL
+    UNION
+    SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
+      JOIN pull_requests p ON p.head_ref = c.base_ref AND p.state = 'open'
+    WHERE c.state = 'open' AND +p.head_repo_id IS NULL
+    UNION
+    SELECT (SELECT max(m.number) FROM pull_requests m
+            WHERE m.head_ref = c.base_ref AND m.state = 'merged' AND +m.head_repo_id IS NULL)
+    FROM linked JOIN pull_requests c ON c.number = linked.number
+    WHERE c.state IN ('open', 'merged')
+    LIMIT ?2
+  ),
+  gone(number) AS (
+    SELECT (SELECT max(m.number) FROM pull_requests m
+            WHERE m.head_ref = c.base_ref AND m.state <> 'open' AND +m.head_repo_id IS NULL)
+    FROM linked JOIN pull_requests c ON c.number = linked.number
+    WHERE c.state = 'open'
+  )
+  SELECT number, state, draft, base_ref, head_ref, head_repo_id, head_sha, head_ref_deleted,
+    (SELECT count(number) FROM linked) AS linked
+  FROM pull_requests
+  WHERE number IN (SELECT number FROM linked UNION SELECT number FROM gone)
+  ORDER BY number`;
+
+/** The latest land holding a pull request (active ones only, with `active`). */
+export const holdingSql = (active: boolean) =>
+  `SELECT l.* FROM stack_land_pulls s JOIN stack_lands l ON l.land_id = s.land_id
+   WHERE s.pr_number = ? ${active ? "AND l.state IN ('running', 'paused')" : ""}
+   ORDER BY l.created_at DESC, l.land_id DESC LIMIT 1`;
 
 function storedActor(actor: RefActor): StoredActor {
   return {

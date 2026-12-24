@@ -368,6 +368,7 @@ import {
   type StackLandPolicy,
   StackLands,
   type StackLandView,
+  type StackLayerAuthor,
   type StackView,
 } from "./repo/stack-lands.js";
 import { StorageCharges } from "./repo/storage-charges.js";
@@ -1291,7 +1292,7 @@ export class RepoDO extends MigratingDO {
             if (now?.state !== "open") return { ok: false as const, code: "wrong_state" };
             if (now.baseRef === to) return { ok: true as const };
             if (now.baseRef !== from) return { ok: false as const, code: "base_changed" };
-            return this.pulls.change(number, { base: to }, caller);
+            return this.pulls.change(number, { base: to }, caller, "keep_approvals");
           },
           undefined,
           [],
@@ -1320,6 +1321,8 @@ export class RepoDO extends MigratingDO {
         };
       },
       status: (number, sections) => this.#pullStatus.read(number, sections),
+      statuses: (numbers, sections) => this.#pullStatus.readAll(numbers, sections),
+      approvalRules: (baseRef) => this.#pullStatus.approvalRules(baseRef),
       rebaseRunning: (number) => this.rebases.view(number)?.state === "running",
       requiredChecks: (pull) => this.#authority.pullRequiredChecks(pull),
       internalCalls: () => currentInvocation()?.tally.internal ?? 0,
@@ -1968,6 +1971,13 @@ export class RepoDO extends MigratingDO {
   stackOf(number: number, sections: PullStatusSections): Promise<StackView | undefined | null> {
     return this.#measured("stackOf", async () =>
       this.#refusesReads() ? null : this.#stackLands.stack(number, sections),
+    );
+  }
+
+  /** The open layers of the stack pull request `number` is in, with their authors; null once the repository is gone. */
+  stackAuthors(number: number): Promise<readonly StackLayerAuthor[] | null> {
+    return this.#measured("stackAuthors", async () =>
+      this.#refusesReads() ? null : this.#stackLands.authors(number),
     );
   }
 

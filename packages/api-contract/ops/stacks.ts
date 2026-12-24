@@ -48,10 +48,8 @@ const Diagnostic = z.object({
 const StackLand = z.object({
   land_id: z.string(),
   state: z
-    .enum(["preparing", "running", "paused", "completed", "aborted", "failed"])
-    .describe(
-      "`preparing`: the bottom open layer, still on a merged layer's branch, is retargeted to the trunk and rebased before the land is planned; `failed`: it stopped after errors, or its preparation was refused (see `detail`).",
-    ),
+    .enum(["running", "paused", "completed", "aborted", "failed"])
+    .describe("`failed`: it stopped after repeated errors (see `detail`)."),
   trunk: z.string().describe("The branch the layers are merged into."),
   merge_method: z.enum(["merge", "squash", "rebase"]),
   up_to_pull: z.number().int().nullable(),
@@ -61,9 +59,7 @@ const StackLand = z.object({
     .describe(
       "The pull requests the land holds, bottom first: merged ones, those it merges, the one above.",
     ),
-  layers: z
-    .array(z.number().int())
-    .describe("The layers it merges, bottom first (empty while preparing)."),
+  layers: z.array(z.number().int()).describe("The layers it merges, bottom first."),
   above: z
     .number()
     .int()
@@ -84,12 +80,9 @@ const StackLand = z.object({
     .object({ number: z.number().int(), step: z.enum(STACK_LAND_STEPS) })
     .nullable()
     .describe(
-      "The step under way or paused at, and its layer; null once finished or while preparing.",
+      "The step under way or paused at, and its layer (a land above merged layers starts at `retarget_next` of its bottom open layer); null once finished.",
     ),
-  status: z
-    .enum(STACK_LAND_STATUSES)
-    .nullable()
-    .describe("The plan's status; null while preparing."),
+  status: z.enum(STACK_LAND_STATUSES).describe("The plan's status."),
   pause: z
     .object({
       reason: z.enum([
@@ -180,7 +173,7 @@ export const landStack = defineOperation({
   path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land",
   summary: "Land a stack of pull requests",
   description:
-    "Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased (`preparing`); the land fails (`stack_changed`) if its layers or their heads then differ from those planned. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`.",
+    "Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased the same way, its pauses and resumes too. The land merges only the layers it was asked for: one opened above meanwhile stays on its parent's branch. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`.",
   input: z.object({
     ...RepoInput,
     pull_number: PullNumber,
@@ -222,6 +215,12 @@ export const landStack = defineOperation({
         ),
       })
       .nullable(),
+    reapproval: z
+      .array(z.number().int())
+      .nullable()
+      .describe(
+        "Layers the land rebases whose approvals the trunk's rules (`dismiss_stale_reviews_on_push` with approvals required, or `require_last_push_approval`) then no longer count: the land pauses before each (`layer_not_ready`, detail `approval_required`) until it is approved again. Null for a resume.",
+      ),
     land: StackLand.nullable().describe("Null for a dry run."),
   }),
   permission: "contents:write",

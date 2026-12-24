@@ -14,7 +14,12 @@ import {
 } from "@fyrden/domain";
 import { type BlockCache, oidFromHex, oidToHex } from "@fyrden/git-core";
 import type { TeamAudience } from "../OrgDO.js";
-import { ACTIVE_BATCH, MAX_ACTIVITY_PRINCIPALS, type RepoAuthority } from "./authority.js";
+import {
+  ACTIVE_BATCH,
+  type ActivityMemo,
+  MAX_ACTIVITY_PRINCIPALS,
+  type RepoAuthority,
+} from "./authority.js";
 import { type BrowseFailure, RepoBrowse } from "./browse.js";
 import type { CodeOwnerFacts } from "./code-owner-facts.js";
 import { rawFile } from "./contents.js";
@@ -190,10 +195,10 @@ export class PullDiscussion {
    * owners (`writers` asks again, in the commit's transaction). Undefined
    * when more of them matter than one read of their activity covers.
    */
-  async reviewersNow(number: number): Promise<ReviewersNow | undefined> {
+  async reviewersNow(number: number, memo?: ActivityMemo): Promise<ReviewersNow | undefined> {
     const { reviews, authority } = this.deps;
     const standing = reviews.standing(number);
-    const read = await authority.reviewerActivity(standing.reviews);
+    const read = await authority.reviewerActivity(standing.reviews, undefined, memo);
     if (!read) return undefined;
     const { kept, left, active } = read;
     const writers = (of: ReadonlySet<string>) => {

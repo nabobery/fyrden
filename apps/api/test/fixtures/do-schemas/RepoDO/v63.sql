@@ -707,18 +707,22 @@ CREATE TABLE rulesets (
 CREATE TABLE shallow (
     oid BLOB PRIMARY KEY CHECK (length(oid) = 20)
   ) STRICT, WITHOUT ROWID;
+CREATE TABLE stack_land_pulls (
+        pr_number INTEGER NOT NULL,
+        land_id TEXT NOT NULL,
+        PRIMARY KEY (pr_number, land_id)
+      ) STRICT, WITHOUT ROWID;
 CREATE TABLE stack_lands (
         land_id TEXT PRIMARY KEY,
         state TEXT NOT NULL
-          CHECK (state IN ('preparing', 'running', 'paused', 'completed', 'aborted', 'failed')),
+          CHECK (state IN ('running', 'paused', 'completed', 'aborted', 'failed')),
         version INTEGER NOT NULL,
         numbers TEXT NOT NULL CHECK (json_valid(numbers)),
         trunk TEXT NOT NULL,
         options_json TEXT NOT NULL CHECK (json_valid(options_json)),
         actor_json TEXT NOT NULL CHECK (json_valid(actor_json)),
         identities_json TEXT NOT NULL CHECK (json_valid(identities_json)),
-        prepare_json TEXT CHECK (prepare_json IS NULL OR json_valid(prepare_json)),
-        land_json TEXT CHECK (land_json IS NULL OR json_valid(land_json)),
+        land_json TEXT NOT NULL CHECK (json_valid(land_json)),
         rebase_json TEXT CHECK (rebase_json IS NULL OR json_valid(rebase_json)),
         detail_json TEXT CHECK (detail_json IS NULL OR json_valid(detail_json)),
         waiting_since INTEGER,

@@ -4801,8 +4801,8 @@ export type StacksGetOutput = {
   })[];
   land: {
     land_id: string;
-    /** `preparing`: the bottom open layer, still on a merged layer's branch, is retargeted to the trunk and rebased before the land is planned; `failed`: it stopped after errors, or its preparation was refused (see `detail`). */
-    state: "preparing" | "running" | "paused" | "completed" | "aborted" | "failed";
+    /** `failed`: it stopped after repeated errors (see `detail`). */
+    state: "running" | "paused" | "completed" | "aborted" | "failed";
     /** The branch the layers are merged into. */
     trunk: string;
     merge_method: "merge" | "squash" | "rebase";
@@ -4810,7 +4810,7 @@ export type StacksGetOutput = {
     stop_on_layer: number | null;
     /** The pull requests the land holds, bottom first: merged ones, those it merges, the one above. */
     pulls: number[];
-    /** The layers it merges, bottom first (empty while preparing). */
+    /** The layers it merges, bottom first. */
     layers: number[];
     /** The layer above the last one merged: retargeted to the trunk and rebased, not merged. */
     above: number | null;
@@ -4819,13 +4819,13 @@ export type StacksGetOutput = {
       /** Null when the layer was found merged without its merge being seen. */
       merge_commit_sha: string | null;
     })[];
-    /** The step under way or paused at, and its layer; null once finished or while preparing. */
+    /** The step under way or paused at, and its layer (a land above merged layers starts at `retarget_next` of its bottom open layer); null once finished. */
     current: {
       number: number;
       step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
     } | null;
-    /** The plan's status; null while preparing. */
-    status: "running" | "paused" | "completed" | "aborted" | null;
+    /** The plan's status. */
+    status: "running" | "paused" | "completed" | "aborted";
     pause: {
       reason: "stop_on_layer" | "head_drift" | "base_changed" | "layer_not_ready" | "merge_refused" | "retarget_refused" | "rebase_conflicted" | "rebase_refused" | "checks_failed";
       number: number;
@@ -4891,11 +4891,13 @@ export type StacksLandOutput = {
       status: "ready" | "blocked_downstack" | "waiting" | "conflicted" | "draft" | "already_merged" | "closed";
     })[];
   } | null;
+  /** Layers the land rebases whose approvals the trunk's rules (`dismiss_stale_reviews_on_push` with approvals required, or `require_last_push_approval`) then no longer count: the land pauses before each (`layer_not_ready`, detail `approval_required`) until it is approved again. Null for a resume. */
+  reapproval: number[] | null;
   /** Null for a dry run. */
   land: {
     land_id: string;
-    /** `preparing`: the bottom open layer, still on a merged layer's branch, is retargeted to the trunk and rebased before the land is planned; `failed`: it stopped after errors, or its preparation was refused (see `detail`). */
-    state: "preparing" | "running" | "paused" | "completed" | "aborted" | "failed";
+    /** `failed`: it stopped after repeated errors (see `detail`). */
+    state: "running" | "paused" | "completed" | "aborted" | "failed";
     /** The branch the layers are merged into. */
     trunk: string;
     merge_method: "merge" | "squash" | "rebase";
@@ -4903,7 +4905,7 @@ export type StacksLandOutput = {
     stop_on_layer: number | null;
     /** The pull requests the land holds, bottom first: merged ones, those it merges, the one above. */
     pulls: number[];
-    /** The layers it merges, bottom first (empty while preparing). */
+    /** The layers it merges, bottom first. */
     layers: number[];
     /** The layer above the last one merged: retargeted to the trunk and rebased, not merged. */
     above: number | null;
@@ -4912,13 +4914,13 @@ export type StacksLandOutput = {
       /** Null when the layer was found merged without its merge being seen. */
       merge_commit_sha: string | null;
     })[];
-    /** The step under way or paused at, and its layer; null once finished or while preparing. */
+    /** The step under way or paused at, and its layer (a land above merged layers starts at `retarget_next` of its bottom open layer); null once finished. */
     current: {
       number: number;
       step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
     } | null;
-    /** The plan's status; null while preparing. */
-    status: "running" | "paused" | "completed" | "aborted" | null;
+    /** The plan's status. */
+    status: "running" | "paused" | "completed" | "aborted";
     pause: {
       reason: "stop_on_layer" | "head_drift" | "base_changed" | "layer_not_ready" | "merge_refused" | "retarget_refused" | "rebase_conflicted" | "rebase_refused" | "checks_failed";
       number: number;
@@ -4959,8 +4961,8 @@ export type StacksLandGetInput = {
 /** Output of `stacks.land.get`. */
 export type StacksLandGetOutput = {
   land_id: string;
-  /** `preparing`: the bottom open layer, still on a merged layer's branch, is retargeted to the trunk and rebased before the land is planned; `failed`: it stopped after errors, or its preparation was refused (see `detail`). */
-  state: "preparing" | "running" | "paused" | "completed" | "aborted" | "failed";
+  /** `failed`: it stopped after repeated errors (see `detail`). */
+  state: "running" | "paused" | "completed" | "aborted" | "failed";
   /** The branch the layers are merged into. */
   trunk: string;
   merge_method: "merge" | "squash" | "rebase";
@@ -4968,7 +4970,7 @@ export type StacksLandGetOutput = {
   stop_on_layer: number | null;
   /** The pull requests the land holds, bottom first: merged ones, those it merges, the one above. */
   pulls: number[];
-  /** The layers it merges, bottom first (empty while preparing). */
+  /** The layers it merges, bottom first. */
   layers: number[];
   /** The layer above the last one merged: retargeted to the trunk and rebased, not merged. */
   above: number | null;
@@ -4977,13 +4979,13 @@ export type StacksLandGetOutput = {
     /** Null when the layer was found merged without its merge being seen. */
     merge_commit_sha: string | null;
   })[];
-  /** The step under way or paused at, and its layer; null once finished or while preparing. */
+  /** The step under way or paused at, and its layer (a land above merged layers starts at `retarget_next` of its bottom open layer); null once finished. */
   current: {
     number: number;
     step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
   } | null;
-  /** The plan's status; null while preparing. */
-  status: "running" | "paused" | "completed" | "aborted" | null;
+  /** The plan's status. */
+  status: "running" | "paused" | "completed" | "aborted";
   pause: {
     reason: "stop_on_layer" | "head_drift" | "base_changed" | "layer_not_ready" | "merge_refused" | "retarget_refused" | "rebase_conflicted" | "rebase_refused" | "checks_failed";
     number: number;
@@ -5023,8 +5025,8 @@ export type StacksLandAbortInput = {
 /** Output of `stacks.land.abort`. */
 export type StacksLandAbortOutput = {
   land_id: string;
-  /** `preparing`: the bottom open layer, still on a merged layer's branch, is retargeted to the trunk and rebased before the land is planned; `failed`: it stopped after errors, or its preparation was refused (see `detail`). */
-  state: "preparing" | "running" | "paused" | "completed" | "aborted" | "failed";
+  /** `failed`: it stopped after repeated errors (see `detail`). */
+  state: "running" | "paused" | "completed" | "aborted" | "failed";
   /** The branch the layers are merged into. */
   trunk: string;
   merge_method: "merge" | "squash" | "rebase";
@@ -5032,7 +5034,7 @@ export type StacksLandAbortOutput = {
   stop_on_layer: number | null;
   /** The pull requests the land holds, bottom first: merged ones, those it merges, the one above. */
   pulls: number[];
-  /** The layers it merges, bottom first (empty while preparing). */
+  /** The layers it merges, bottom first. */
   layers: number[];
   /** The layer above the last one merged: retargeted to the trunk and rebased, not merged. */
   above: number | null;
@@ -5041,13 +5043,13 @@ export type StacksLandAbortOutput = {
     /** Null when the layer was found merged without its merge being seen. */
     merge_commit_sha: string | null;
   })[];
-  /** The step under way or paused at, and its layer; null once finished or while preparing. */
+  /** The step under way or paused at, and its layer (a land above merged layers starts at `retarget_next` of its bottom open layer); null once finished. */
   current: {
     number: number;
     step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
   } | null;
-  /** The plan's status; null while preparing. */
-  status: "running" | "paused" | "completed" | "aborted" | null;
+  /** The plan's status. */
+  status: "running" | "paused" | "completed" | "aborted";
   pause: {
     reason: "stop_on_layer" | "head_drift" | "base_changed" | "layer_not_ready" | "merge_refused" | "retarget_refused" | "rebase_conflicted" | "rebase_refused" | "checks_failed";
     number: number;
@@ -13264,7 +13266,7 @@ export interface Operations {
   "pulls.commits.list": { input: PullsCommitsListInput; output: PullsCommitsListOutput };
   /** Get a pull request's stack. Fyrden: the stack an open pull request is in: open same-repository pull requests linked through their branches (each based on the head branch of the one below), bottom first, below them the merged layers they still sit on (a merged pull request's head branch still at its merged head), with each layer's readiness. A pull request linked to no other is a stack of one. `rejected` when the linked pull requests do not form one linear stack (a cycle, several open children of one layer, a layer in a fork, two pull requests from one head branch, a deleted parent branch, or more than 50 layers), with every reason found. Readiness is judged from what is worked out already (mergeability in the background, reviews, threads and rules as `pulls.status.get` judges them); required checks count only with `statuses:read` (`checks_included`). `land` is the land under way that holds the pull request, if any. */
   "stacks.get": { input: StacksGetInput; output: StacksGetOutput };
-  /** Land a stack of pull requests. Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased (`preparing`); the land fails (`stack_changed`) if its layers or their heads then differ from those planned. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`. */
+  /** Land a stack of pull requests. Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased the same way, its pauses and resumes too. The land merges only the layers it was asked for: one opened above meanwhile stays on its parent's branch. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`. */
   "stacks.land": { input: StacksLandInput; output: StacksLandOutput };
   /** Get the land of a pull request's stack. Fyrden: the latest land that held the pull request, under way or finished: where it is, why it paused, failed or was aborted, and what it merged. */
   "stacks.land.get": { input: StacksLandGetInput; output: StacksLandGetOutput };

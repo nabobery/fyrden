@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { STACK_LAND_POLICY } from "../src/do/repo/stack-lands.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import { recordingMetrics } from "./helpers/fetch-repo.js";
 import { scopedToken } from "./helpers/principals.js";
 import { inRepo } from "./helpers/repo-git.js";
 
@@ -47,7 +48,11 @@ type Pull = {
   head: { ref: string; sha: string };
   merge_commit_sha: string | null;
 };
-type Commit = { sha: string; parents: { sha: string }[]; commit: { message: string } };
+type Commit = {
+  sha: string;
+  parents: { sha: string }[];
+  commit: { message: string; author: { name: string; email: string } };
+};
 
 let owner: Who;
 let repo: { id: string; name: string };
@@ -95,7 +100,7 @@ const landOf = async (number: number) =>
 async function drive(number: number): Promise<Land> {
   for (let i = 0; i < 80; i++) {
     const now = await landOf(number);
-    if (now.state !== "running" && now.state !== "preparing") return now;
+    if (now.state !== "running") return now;
     await inRepo(stub(), async (r: RepoDO) => {
       r.git.context.storage.sql.exec(
         "UPDATE jobs SET next_run_at = ? WHERE state = 'queued'",
@@ -330,14 +335,20 @@ describe("stacks", () => {
       [three, expect.any(String)],
     ]);
     const planned = await land(two, { dry_run: true });
-    expect(planned.body.preview?.slice(0, 3)).toEqual([
+    expect(planned.body.preview?.slice(0, 4)).toEqual([
       { step: "retarget_next", number: two },
       { step: "rebase_next", number: two },
+      { step: "await_checks", number: two },
       { step: "verify_head", number: two },
     ]);
     await undriven();
     const started = await land(two);
-    expect(started.body.land).toMatchObject({ state: "preparing" });
+    expect(started.body.land).toMatchObject({
+      state: "running",
+      layers: [two, three],
+      merged: [],
+      current: { number: two },
+    });
     const done = await drive(two);
     expect(done).toMatchObject({ state: "completed", detail: null });
     expect(done.merged.map((m) => m.number)).toEqual([two, three]);
@@ -345,6 +356,37 @@ describe("stacks", () => {
     expect(rebased.commit.message).toBe("Add b");
     expect(rebased.parents.map((p) => p.sha)).toEqual([squashed.body.sha]);
     for (const name of ["a.txt", "b.txt", "c.txt"]) expect(await file(name)).toBeDefined();
+  });
+
+  it("pauses a prepared layer's conflicting rebase, and lands the head it is given", async () => {
+    await branch("a", base);
+    await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");
+    await branch("b", (await commitAt("a")).sha);
+    await commitOn("b", [{ path: "base.txt", content: "from b\n" }], "Change base in b");
+    const one = await open("a", "main");
+    const two = await open("b", "a");
+    await json(api("PUT", `${path}/pulls/${one}/merge`, owner.token, { merge_method: "squash" }));
+    await commitOn("main", [{ path: "base.txt", content: "from main\n" }], "Change base");
+    await undriven();
+    await land(two);
+    expect(await drive(two)).toMatchObject({
+      state: "paused",
+      pause: { reason: "rebase_conflicted", number: two, resume_at: "rebase_next" },
+      current: { number: two, step: "rebase_next" },
+      detail: { code: "merge_conflict" },
+    });
+    expect((await pull(two)).base.ref).toBe("main");
+    await commitOn("main", [{ path: "base.txt", content: "base\n" }], "Revert base");
+    const moved = await commitOn("b", [{ path: "b2.txt", content: "b2\n" }], "More b");
+    await land(two, { resume: true });
+    expect(await drive(two)).toMatchObject({
+      state: "paused",
+      pause: { reason: "head_drift", number: two, observed_head_sha: moved },
+    });
+    await land(two, { resume: true, accept_head_sha: moved });
+    expect(await drive(two)).toMatchObject({ state: "completed", merged: [{ number: two }] });
+    expect(await file("b2.txt")).toBe("b2\n");
+    expect(await file("base.txt")).toBe("from b\n");
   });
 
   it("refuses a land without write access, and an unknown pull request", async () => {
@@ -487,19 +529,152 @@ describe("stack lands meeting other writes", () => {
     expect((await pull(two)).base.ref).toBe("release");
   });
 
-  it("fails a prepared land whose stack gained a layer meanwhile, landing nothing more", async () => {
+  it("lands only the layers it admitted, leaving one opened above meanwhile on its parent", async () => {
     const [one, two, three] = await threeLayers();
     await json(api("PUT", `${path}/pulls/${one}/merge`, owner.token, { merge_method: "squash" }));
     await undriven();
-    const started = await land(two);
-    expect(started.body.land).toMatchObject({ state: "preparing" });
+    await land(two);
     await branch("d", (await commitAt("c")).sha);
     await commitOn("d", [{ path: "d.txt", content: "d\n" }], "Add d");
     const four = await open("d", "c");
-    expect(await drive(two)).toMatchObject({
-      state: "failed",
-      detail: { code: "stack_changed" },
+    expect(await drive(two)).toMatchObject({ state: "completed", layers: [two, three] });
+    expect((await pull(three)).merged).toBe(true);
+    expect(await pull(four)).toMatchObject({ merged: false, base: { ref: "c" } });
+  });
+});
+
+describe("stack lands under approval rules", () => {
+  let carol: Who;
+  beforeEach(async () => {
+    carol = await user();
+    const added = await api("PUT", `${path}/collaborators/${carol.handle}`, owner.token, {
+      permission: "push",
     });
-    for (const n of [two, three, four]) expect((await pull(n)).merged).toBe(false);
+    expect(added.status).toBeLessThan(300);
+  });
+
+  const ruleset = async (parameters: Record<string, unknown>) => {
+    const made = await api("POST", `${path}/rulesets`, owner.token, {
+      name: uniqueId("reviews"),
+      enforcement: "active",
+      conditions: { ref_name: { include: ["~DEFAULT_BRANCH"] } },
+      rules: [
+        {
+          type: "pull_request",
+          parameters: {
+            required_approving_review_count: 1,
+            dismiss_stale_reviews_on_push: false,
+            require_last_push_approval: false,
+            ...parameters,
+          },
+        },
+      ],
+    });
+    expect(made.status).toBe(201);
+  };
+  const approve = async (...numbers: number[]) => {
+    for (const n of numbers) {
+      const approved = await api("POST", `${path}/pulls/${n}/reviews`, carol.token, {
+        commit_id: (await pull(n)).head.sha,
+        event: "APPROVE",
+      });
+      expect(approved.status).toBeLessThan(300);
+    }
+  };
+  const approvals = async (n: number) =>
+    (
+      await json<{ reviews: { approvals: number; satisfied: boolean | null } }>(
+        api("GET", `${path}/pulls/${n}/status`, owner.token),
+      )
+    ).body.reviews;
+
+  it("lands a three-layer stack unattended when approvals of earlier heads still count", async () => {
+    await ruleset({});
+    const layers = await threeLayers();
+    await approve(...layers);
+    const dry = await land(layers[0], { dry_run: true });
+    expect(dry.body).toMatchObject({ reapproval: [] });
+    await undriven();
+    await land(layers[0]);
+    expect(await drive(layers[0])).toMatchObject({ state: "completed", pause: null });
+    for (const n of layers) expect((await pull(n)).merged).toBe(true);
+  });
+
+  for (const rule of ["dismiss_stale_reviews_on_push", "require_last_push_approval"] as const)
+    it(`pauses each rebased layer for approval again under ${rule}, and lands once approved`, async () => {
+      await ruleset({ [rule]: true });
+      const [one, two, three] = await threeLayers();
+      await approve(one, two, three);
+      const dry = await land(one, { dry_run: true });
+      expect(dry.body).toMatchObject({ reapproval: [two, three] });
+      await undriven();
+      await land(one);
+      for (const n of [two, three]) {
+        expect(await drive(one)).toMatchObject({
+          state: "paused",
+          pause: { reason: "layer_not_ready", number: n, layer_status: "waiting" },
+          detail: { code: "approval_required" },
+        });
+        expect((await pull(n)).base.ref).toBe("main");
+        expect((await pull(n)).merged).toBe(false);
+        await approve(n);
+        await land(one, { resume: true });
+      }
+      expect(await drive(one)).toMatchObject({ state: "completed" });
+      for (const n of [one, two, three]) expect((await pull(n)).merged).toBe(true);
+    });
+
+  it("still drops the approvals of a layer someone retargets by hand", async () => {
+    await ruleset({});
+    const [, two] = await threeLayers();
+    await approve(two);
+    expect(await approvals(two)).toMatchObject({ approvals: 1 });
+    const moved = await api("PATCH", `${path}/pulls/${two}`, owner.token, { base: "main" });
+    expect(moved.status).toBe(200);
+    expect(await approvals(two)).toMatchObject({ approvals: 0, satisfied: false });
+  });
+});
+
+describe("stack lands' reads", () => {
+  it("squashes each layer as its author, resumed by another with the default method", async () => {
+    const carol = await user();
+    await api("PUT", `${path}/collaborators/${carol.handle}`, owner.token, { permission: "push" });
+    await branch("a", base);
+    await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");
+    await branch("b", (await commitAt("a")).sha);
+    await commitOn("b", [{ path: "b.txt", content: "b\n" }], "Add b");
+    const one = await open("a", "main");
+    const opened = await json<{ number: number }>(
+      api("POST", `${path}/pulls`, carol.token, { title: "Layer b", head: "b", base: "a" }),
+    );
+    const two = opened.body.number;
+    await undriven();
+    await land(one, { merge_method: "squash", stop_on_layer: two });
+    expect(await drive(one)).toMatchObject({ state: "paused" });
+    await land(one, { resume: true });
+    expect(await drive(one)).toMatchObject({ state: "completed" });
+    const squashed = await commitAt("main");
+    expect(squashed.commit.message).toContain(`(#${two})`);
+    expect(squashed.commit.author.name).toBe(carol.handle);
+  });
+
+  it("reads every layer's reviewers' activity in one query", async () => {
+    const carol = await user();
+    await api("PUT", `${path}/collaborators/${carol.handle}`, owner.token, { permission: "push" });
+    const layers = await threeLayers();
+    for (const n of layers)
+      await api("POST", `${path}/pulls/${n}/reviews`, carol.token, {
+        commit_id: (await pull(n)).head.sha,
+        event: "APPROVE",
+      });
+    const metrics = recordingMetrics();
+    await inRepo(stub(), (r: RepoDO) => {
+      r.metricsDataset = metrics.dataset;
+    });
+    expect((await stack(layers[1])).body.kind).toBe("stack");
+    const queries = metrics.points.filter(
+      (p) => p.name === "d1.query" && p.blobs.includes("active_owners"),
+    );
+    expect(queries.reduce((n, p) => n + p.value, 0)).toBe(1);
   });
 });
