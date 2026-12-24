@@ -656,14 +656,6 @@ export class StackLands {
         waiting_since: null,
         failures: 0,
       });
-      const accepted = land.pause?.number;
-      if (now && input.acceptHeadSha !== null && accepted !== undefined)
-        this.deps.git.context.storage.sql.exec(
-          "UPDATE stack_land_pulls SET head_version = ? WHERE land_id = ? AND pr_number = ?",
-          this.#headVersion(accepted, input.acceptHeadSha),
-          row.land_id,
-          accepted,
-        );
       if (now && resumed.action !== null)
         this.deps.git.jobs.ensure("stack_land", stackLandJobId(row.land_id));
       return now;
