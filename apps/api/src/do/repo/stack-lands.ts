@@ -945,15 +945,18 @@ export class StackLands {
   ): Promise<SliceResult> {
     const issued = { revision: action.revision, number: action.number };
     const pull = this.deps.pulls.get(action.number);
-    if (!pull || pull.headSha !== action.headSha)
+    // Closed meanwhile, at any head, or merged at this one: no check is waited on, and verifying
+    // the layer next ends there.
+    const over =
+      pull?.state === "closed" || (pull?.state === "merged" && pull.headSha === action.headSha);
+    if (!over && (!pull || pull.headSha !== action.headSha))
       return this.#advance(job, row, land, {
         ...issued,
         type: "checks_settled",
         headSha: pull?.headSha ?? action.headSha,
         outcome: pull ? "passed" : "failed",
       });
-    // Closed or merged meanwhile: no check is waited on, and verifying the layer next ends there.
-    if (pull.state !== "open")
+    if (over)
       return this.#advance(job, row, land, {
         ...issued,
         type: "checks_settled",

@@ -1037,6 +1037,7 @@ describe("stack lands woken by what they wait for", () => {
 
   it("ends when the layer whose checks it waits on is closed, not when the wait runs out", async () => {
     const [one, two] = await waitingOnChecks();
+    await commitOn("b", [{ path: "b2.txt", content: "b2\n" }], "Push to b before closing");
     const closed = await api("PATCH", `${path}/pulls/${two}`, owner.token, { state: "closed" });
     expect(closed.status).toBe(200);
     expect(await drive(one)).toMatchObject({
