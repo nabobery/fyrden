@@ -346,7 +346,7 @@ describe("deleting a branch or tag", () => {
     expect(inMain(html)).toContain(`name="op_key" value="${keys[1]}"`);
   });
 
-  /** An API that deletes `heads/<name>` from `branches` once per Idempotency-Key, as fyrden-api does. */
+  /** An API that deletes `heads/<name>` from `branches`, answering each Idempotency-Key again as it first did. */
   const keyedApi = (branches: Set<string>) => {
     const answered = new Map<string, number>();
     const keys: (string | null)[] = [];
