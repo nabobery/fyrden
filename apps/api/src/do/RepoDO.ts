@@ -1273,7 +1273,10 @@ export class RepoDO extends MigratingDO {
       pulls: this.pulls,
       writeDeps: () => this.#writeDeps(),
       repoId: () => this.#repoId(),
-      checkEpoch: () => this.checkEpoch(),
+      checkEpoch: async () => {
+        await this.checkEpoch();
+        await this.stackHooks.beforeStep?.();
+      },
       writeRefusal: () => this.#captureRefusal(),
       role: async (actor) =>
         this.#authority.roleNow(
@@ -5013,7 +5016,10 @@ export class RepoDO extends MigratingDO {
   forkPullHooks: { beforePublish?: () => Promise<void> } = {};
 
   mergeHooks: { beforeFinish?: () => Promise<void> } = {};
-  stackHooks: { afterStatusRead?: (number: number) => Promise<void> } = {};
+  stackHooks: {
+    beforeStep?: () => Promise<void>;
+    afterStatusRead?: (number: number) => Promise<void>;
+  } = {};
 
   headMergeHooks: { beforeFinish?: () => Promise<void> } = {};
 

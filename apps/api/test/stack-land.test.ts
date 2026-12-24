@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { PullStatusReader } from "../src/do/repo/pull-status.js";
 import { REBASE_POLICY } from "../src/do/repo/rebase-replay.js";
 import { STACK_LAND_POLICY } from "../src/do/repo/stack-lands.js";
 import { RepoPush } from "../src/git/push/repo-push.js";
@@ -115,6 +116,23 @@ async function drive(number: number): Promise<Land> {
 }
 
 /** Lands are driven only by `drive`: a request plans and stores, nothing more. */
+const pushedDuringRead = (number: number, branchName: string) => {
+  const { read } = PullStatusReader.prototype;
+  let armed = true;
+  PullStatusReader.prototype.read = async function (
+    this: PullStatusReader,
+    ...args: Parameters<typeof read>
+  ) {
+    if (armed && args[0] === number) {
+      armed = false;
+      await commitOn(branchName, [{ path: "during.txt", content: "during\n" }], "Push during read");
+    }
+    return read.apply(this, args);
+  };
+  return () => {
+    PullStatusReader.prototype.read = read;
+  };
+};
 const undriven = () =>
   inRepo(stub(), (r: RepoDO) => {
     r.stackLandPolicy = { ...STACK_LAND_POLICY, requestMs: 0 };
@@ -562,6 +580,35 @@ describe("stack lands meeting other writes", () => {
     expect(await drive(one)).toMatchObject({ state: "aborted" });
     expect((await pull(one)).merged).toBe(false);
     expect((await commitAt("main")).sha).toBe(before);
+  });
+
+  it("fails a land only for errors in a row, not ones its rebase's progress separates", async () => {
+    const [one] = await threeLayers();
+    await undriven();
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackLandPolicy = { ...r.stackLandPolicy, maxFailures: 2 };
+      const thrown = new Set<string>();
+      r.stackHooks.beforeStep = async () => {
+        const row = r.git.context.storage.sql
+          .exec<{ rebase_json: string | null }>(
+            "SELECT rebase_json FROM stack_lands WHERE state = 'running'",
+          )
+          .toArray()[0];
+        if (!row?.rebase_json) return;
+        const at = (JSON.parse(row.rebase_json) as { upload?: unknown }).upload ? "stored" : "planned";
+        if (thrown.has(at)) return;
+        thrown.add(at);
+        throw new Error(`a passing failure while ${at}`);
+      };
+    });
+    try {
+      await land(one, { up_to_pull: one });
+      expect(await drive(one)).toMatchObject({ state: "completed" });
+    } finally {
+      await inRepo(stub(), (r: RepoDO) => {
+        r.stackHooks = {};
+      });
+    }
   });
 
   it("refuses an abort while the rebase merge it started runs on, even paused", async () => {
@@ -1032,6 +1079,48 @@ describe("stack lands under approval rules", () => {
     });
   });
 
+  const twoApproved = async () => {
+    await ruleset({ dismiss_stale_reviews_on_push: true });
+    await branch("a", base);
+    await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");
+    await branch("b", (await commitAt("a")).sha);
+    await commitOn("b", [{ path: "b.txt", content: "b\n" }], "Add b");
+    const one = await open("a", "main");
+    const two = await open("b", "a");
+    await approve(one, two);
+    await undriven();
+    return [one, two] as const;
+  };
+
+  it("pauses as moved on a layer pushed while the land verifies it", async () => {
+    const [one] = await twoApproved();
+    await land(one);
+    const restore = pushedDuringRead(one, "a");
+    try {
+      expect(await drive(one)).toMatchObject({
+        state: "paused",
+        pause: { reason: "head_drift", number: one },
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("plans the head a layer was pushed to while the land read it", async () => {
+    const [one] = await twoApproved();
+    const restore = pushedDuringRead(one, "a");
+    try {
+      expect((await land(one)).status).toBe(200);
+    } finally {
+      restore();
+    }
+    expect(await drive(one)).toMatchObject({
+      state: "paused",
+      pause: { reason: "layer_not_ready", number: one },
+      detail: { code: "approval_required" },
+    });
+  });
+
   it("still drops the approvals of a layer someone retargets by hand", async () => {
     await ruleset({});
     const [, two] = await threeLayers();
@@ -1203,5 +1292,29 @@ describe("stack lands woken by what they wait for", () => {
       state: "aborted",
       abort: { reason: "layer_closed" },
     });
+  });
+
+  it("refuses an abort while a rebase merge runs of the layer whose checks it awaits", async () => {
+    const [one, two] = await waitingOnChecks();
+    await inRepo(stub(), (r: RepoDO) => {
+      const { view, undriven } = r.rebases;
+      r.rebases.view = (n) =>
+        n === two
+          ? ({ ...view.call(r.rebases, n), state: "running" } as ReturnType<typeof view>)
+          : view.call(r.rebases, n);
+      r.rebases.undriven = (n) => (n === two ? false : undriven.call(r.rebases, n));
+    });
+    try {
+      const aborted = await json<{ code: string }>(
+        api("POST", `${path}/pulls/${one}/stack/land/abort`, owner.token, {}),
+      );
+      expect(aborted.status).toBe(409);
+      expect(aborted.body.code).toBe("merge_in_progress");
+    } finally {
+      await inRepo(stub(), (r: RepoDO) => {
+        Reflect.deleteProperty(r.rebases, "view");
+        Reflect.deleteProperty(r.rebases, "undriven");
+      });
+    }
   });
 });

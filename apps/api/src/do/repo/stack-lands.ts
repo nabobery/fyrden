@@ -331,6 +331,15 @@ function factsOf(pull: PullRecord, view: PullStatusView | undefined): StackLayer
   };
 }
 
+/** The layer the land's step, or the step it resumes at, works on. */
+function currentLayerOf(land: StackLandState): number | undefined {
+  if (land.status === "completed" || land.status === "aborted") return undefined;
+  const step = land.status === "paused" && land.pause ? land.pause.resumeAt : land.step;
+  return step === "verify_head" || step === "merge_layer"
+    ? land.plan.layers[land.position]?.number
+    : (land.plan.layers[land.position + 1] ?? land.plan.above)?.number;
+}
+
 function checksOutcome(view: RequiredChecksView): "passed" | "failed" | "pending" {
   if (view.checks.some((c) => c.state === "failing")) return "failed";
   if (view.checks.some((c) => c.state !== "passed")) return "pending";
@@ -574,9 +583,12 @@ export class StackLands {
         return fail(404, "land_not_found", `No land under way holds pull request ${number}.`);
       const land = this.#state(row);
       // Its merge may have started a rebase before a refusal paused it, and that rebase commits
-      // whatever the land's state: running or paused, the land waits for it to end.
-      const at = land.plan.layers[land.position]?.number;
-      if (at !== undefined && this.deps.rebaseRunning(at))
+      // whatever the land's state: running or paused, the land waits for it to end, as it does
+      // for one of the layer its step is at.
+      const at = [land.plan.layers[land.position]?.number, currentLayerOf(land)].find(
+        (n) => n !== undefined && this.deps.rebaseRunning(n),
+      );
+      if (at !== undefined)
         return fail(
           409,
           "merge_in_progress",
@@ -703,9 +715,11 @@ export class StackLands {
     }));
     const headVersions = new Map<number, number | null>();
     for (const layer of layers) {
-      const pull = this.deps.pulls.get(layer.number) as PullRecord;
-      headVersions.set(layer.number, this.#headVersion(layer.number, pull.headSha));
+      const read = this.deps.pulls.get(layer.number) as PullRecord;
+      const version = this.#headVersion(layer.number, read.headSha);
       const view = await this.deps.status(layer.number, { checks: input.checks, jobs: false });
+      const pull = view?.pull ?? read;
+      headVersions.set(layer.number, pull.headSha === read.headSha ? version : null);
       request.push({ ...factsOf(pull, view), headSha: pull.headSha });
     }
     const planned = planStackLand({
@@ -746,8 +760,8 @@ export class StackLands {
     action: Extract<StackLandAction, { type: "verify_head" }>,
   ): Promise<SliceResult> {
     const issued = { revision: action.revision, number: action.number };
-    const pull = this.deps.pulls.get(action.number);
-    if (!pull)
+    const read = this.deps.pulls.get(action.number);
+    if (!read)
       return this.#advance(job, row, land, {
         ...issued,
         type: "head_observed",
@@ -759,9 +773,10 @@ export class StackLands {
         baseRef: action.expectedBaseRef,
       });
     const view =
-      pull.state === "open"
+      read.state === "open"
         ? await this.deps.status(action.number, { checks: true, jobs: false })
         : undefined;
+    const pull = view?.pull ?? read;
     const facts = factsOf(pull, view);
     if (
       pull.state === "open" &&
@@ -1114,6 +1129,7 @@ export class StackLands {
           revision: target.revision,
           generation: pull.generation,
         } satisfies ActiveRebase),
+        failures: 0,
       });
     }
     if (!replayed(rebase)) {
@@ -1130,7 +1146,10 @@ export class StackLands {
                 revision: active.revision,
                 generation: active.generation,
               };
-              const stored = this.#store(job, current, { rebase_json: JSON.stringify(next) });
+              const stored = this.#store(job, current, {
+                rebase_json: JSON.stringify(next),
+                failures: 0,
+              });
               if (!stored) throw new NotOwned();
               return { stored, next };
             });
@@ -1173,6 +1192,7 @@ export class StackLands {
       const kept = git.context.storage.transactionSync(() =>
         this.#store(job, row, {
           rebase_json: JSON.stringify({ ...rebase, upload: stored.value } satisfies ActiveRebase),
+          failures: 0,
         }),
       );
       if (!kept) {
