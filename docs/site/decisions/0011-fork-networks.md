@@ -2,7 +2,7 @@
 
 - Status: Accepted, 2026-10-10 (amended 2026-10-10 after review; item 5 amended 2026-11-24, [#100](https://github.com/nabobery/fyrden/issues/100))
 
-> **As built (2026-12-24):** Detach (a fork leaving its network) is not exposed: no REST route, MCP tool or command starts one. Part of "Detach ends or says why" has shipped inside the server: a detach that cannot go on stops as blocked, reports its state, and an operator can resume it. The remaining work before anything exposes detach is tracked in [#105](https://github.com/nabobery/fyrden/issues/105). See the operator page [A blocked detach](../../operations/detach.md).
+> **As built (2026-12-24):** Detach (a fork leaving its network) is not exposed: no REST route, MCP tool or command starts one. Part of "Detach ends or says why" has shipped inside the server: a detach that cannot go on stops as blocked, reports its state, and an operator can resume it. Inside the server, detach also keeps the reflog's ids within the reflog retention as roots, is refused while a fork of the repository is joining, and `beginFork` checks that the parent is still active and every exported pack is of its network; the "not built yet" and "today neither is checked" notes below describe the record when it was accepted. The remaining work before anything exposes detach is tracked in [#105](https://github.com/nabobery/fyrden/issues/105). See the operator page [A blocked detach](../../operations/detach.md).
 
 ## Context
 

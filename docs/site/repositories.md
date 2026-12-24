@@ -19,7 +19,7 @@ Forks of a repository form a fork network and share its stored packs instead of 
 
 ### Expiring repositories
 
-A repository can carry `expires_at` (Unix milliseconds, at most a year ahead), set at creation or with `PATCH /repos/{owner}/{repo}`, and cleared with `null`. A cron job deletes expired repositories every 5 minutes. Repositories that an agent creates for a user expire after 7 days unless `expires_at` says otherwise. See [Agents and MCP](agents-and-mcp.md#repositories-agents-create).
+A repository can carry `expires_at` (Unix milliseconds, at most a year ahead), set at creation or with `PATCH /repos/{owner}/{repo}`. A person who administers the repository can clear it with `null`; an agent can change it but not clear it. Every 5 minutes, expired repositories are marked for deletion, a bounded number per run with the oldest expiry first, and deleted like any other. Repositories that an agent creates for a user expire after 7 days unless `expires_at` says otherwise. See [Agents and MCP](agents-and-mcp.md#repositories-agents-create).
 
 ## Reading and changing a repository
 

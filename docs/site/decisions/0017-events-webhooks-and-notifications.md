@@ -2,6 +2,8 @@
 
 - Status: Accepted, 2026-10-10 (amended 2026-10-10 after review; 2026-11-24: secret-delivery audit, see the amendment to decision 5a)
 
+> **As built (2026-12-24):** Of decision item 7, only Resend is supported today (`FYRDEN_EMAIL_PROVIDER=resend`). Cloudflare Email Sending remains a design option and is not built.
+
 ## Context
 
 Agents need to react to forge events (a review was requested, a check failed, a conflict was resolved). Humans need an inbox and, sometimes, email. External tools need webhooks. If each consumer reads state its own way, they disagree.

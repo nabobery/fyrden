@@ -17,7 +17,7 @@ Every Fyrden token has the form `fyrden_<type>_<random><checksum>`, so leaked to
 | Credential | Lifetime | Used for |
 |---|---|---|
 | Personal access token (`pat`) | 1 to 365 days, default 30 | REST, MCP and git, as a user or an agent |
-| Git token (`git`) | Up to 1 hour from `POST /user/git-tokens`; 1 to 365 days when made as a token of type `git` | Stock git |
+| Git token (`git`) | Up to 1 hour from `POST /user/git-tokens`; 1 to 365 days when made as a token of type `git` | Stock git, and any API operation its scopes allow. `POST /user/git-tokens` mints one limited to contents access (`contents:write`, or `contents:read` when the caller can only read) |
 | OAuth access token (`oat`) | At most 1 hour | REST or MCP for an OAuth client, or a delegated token from token exchange; not git |
 | OAuth refresh token (`ort`) | At most 30 days, single use, within a family of at most 90 days | Renewing OAuth access |
 | Web session | At most 30 days, and no longer than the token it was started with | The web UI, through a `__Host-` cookie |

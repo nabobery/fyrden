@@ -25,10 +25,10 @@ OAuth access tokens issued to MCP clients are not accepted for git. An OAuth cli
 
 ### Keep the token out of prompts
 
-Use a credential helper, or pass the token as a header for one command:
+Use a credential helper. For one command, you can instead pass the token as a header through the environment, which keeps it out of the command line (`--config-env` needs git 2.31 or later):
 
 ```sh
-git -c "http.extraHeader=Authorization: Bearer $TOKEN" clone "$API/alice/hello.git"
+FYRDEN_AUTH="Authorization: Bearer $TOKEN" git --config-env=http.extraHeader=FYRDEN_AUTH clone "$API/alice/hello.git"
 ```
 
 Putting the token in the URL (`https://x-access-token:$TOKEN@<host>/...`) also works, but the token then lands in shell history and in `.git/config`.

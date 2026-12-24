@@ -41,7 +41,7 @@ Which host and token a command uses:
 | `fyrden ci` | `list`, `view`, `cancel`, `rerun`, `logs` |
 | `fyrden auth` | `login`, `status`, `logout`, `hosts` |
 
-`fyrden <group> --help` lists each subcommand's flags. Every subcommand takes:
+`fyrden <group> --help` lists the group's subcommands, and `fyrden <group> <subcommand> --help` shows that subcommand's usage and flags. Every subcommand takes:
 
 - `--url ORIGIN` to pick the deployment;
 - `-R, --repo OWNER/NAME` to pick the repository. Without it, the CLI reads the `origin` git remote, or the only remote if there is one;

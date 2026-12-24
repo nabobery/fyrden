@@ -2,6 +2,8 @@
 
 - Status: Accepted, 2026-10-10 (amended 2026-10-10 after review; 2026-11-22: the `token` scheme, see ADR-0004 decision 7; 2026-12-24: decision 2 and the OAuth state authority describe the sign-in and authorization server as built, decided on 2026-10-14)
 
+> **As built (2026-12-24):** Decision item 8 is built differently in one respect: a delegated token carries the grant it was exchanged under, which can be a sub-agent's grant rather than the root. That grant's parent must still be live for the token to work, so revoking a grant still stops every token below it.
+
 ## Context
 
 Agents create repos, push, open PRs and comment, often on behalf of a person or an org. GitHub's answer grew over time (classic PATs, fine-grained PATs, GitHub Apps with 1-hour installation tokens, user-to-server tokens of 8 hours with rotating refresh tokens; mostly from GHES docs and secondary sources). Fyrden starts fresh and can model agents properly.

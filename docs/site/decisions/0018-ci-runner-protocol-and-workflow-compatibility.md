@@ -2,7 +2,7 @@
 
 - Status: Accepted, 2026-10-10 (amended 2026-10-10 after review)
 
-> **As built (2026-12-24):** Decision item 4 is built differently. Run state does live in `RunDO`, but CI pipelines are not driven by Cloudflare Workflows and ready jobs do not go through the `ci-dispatch` queue. `RunDO` schedules its work with Fyrden's durable job queue (`JobQueue`, alarm-driven and stored in the object's SQLite). Concurrency groups (item 4b) are held by `ConcurrencyDO`, not `RepoDO` (see [CI concurrency authority](../../decisions/ci-concurrency-authority.md)).
+> **As built (2026-12-24):** Decision item 4 is built differently. Run state does live in `RunDO`, but CI pipelines are not driven by Cloudflare Workflows and ready jobs do not go through the `ci-dispatch` queue. `RunDO` schedules its work with Fyrden's durable job queue (`JobQueue`, alarm-driven and stored in the object's SQLite). Concurrency groups (item 4b) are held by `ConcurrencyDO`, not `RepoDO` (see [CI concurrency authority](../../decisions/ci-concurrency-authority.md)). Of item 5, only self-hosted runners ship: the stock `gitea/runner`, tested at v6.0.0 and v5.4.1; Fyrden-provisioned VMs and Cloudflare Containers are not built. Of item 6, a fork's pull request runs only on an ephemeral runner that allows forks (`allows_forks`); a fork's `pull_request` run gets no configured secrets, and `pull_request_target` runs the base repository's workflow with its secrets. See [Self-hosted runners](../../ci/runners.md).
 
 ## Context
 

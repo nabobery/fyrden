@@ -105,14 +105,18 @@ From a checkout, after `pnpm install`, write the five secrets the API needs to a
 
 ```sh
 STATE="$HOME/.fyrden-local"   # outside the checkout: dev.env holds secrets
+umask 077
 mkdir -p "$STATE"
-{
-  echo "BOOTSTRAP_SECRET=$(openssl rand -hex 32)"
-  echo "SIGNING_KEY=$(openssl rand -base64 32)"
-  echo "WEBHOOKS_KEY=$(openssl rand -base64 32)"
-  echo "CI_SECRETS_KEY=$(openssl rand -base64 32)"
-  echo "EMAIL_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
-} > "$STATE/dev.env"
+chmod 700 "$STATE"
+if [ ! -e "$STATE/dev.env" ]; then
+  {
+    echo "BOOTSTRAP_SECRET=$(openssl rand -hex 32)"
+    echo "SIGNING_KEY=$(openssl rand -base64 32)"
+    echo "WEBHOOKS_KEY=$(openssl rand -base64 32)"
+    echo "CI_SECRETS_KEY=$(openssl rand -base64 32)"
+    echo "EMAIL_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+  } > "$STATE/dev.env"
+fi
 
 cd apps/api
 pnpm exec wrangler d1 migrations apply DIRECTORY --local --persist-to "$STATE/state"
@@ -121,5 +125,7 @@ pnpm exec wrangler dev --local -c wrangler.jsonc \
   --persist-to "$STATE/state" --env-file "$STATE/dev.env" \
   --ip 127.0.0.1 --port 8787
 ```
+
+Running it again keeps the existing `dev.env`: the local database persists in `$STATE/state`, and new keys would leave what was stored with the old ones unreadable, such as CI secrets encrypted with `CI_SECRETS_KEY`.
 
 In another shell, set `API=http://127.0.0.1:8787` and `BOOTSTRAP_SECRET` to the value in `dev.env`, then follow steps 2 to 4. Git accepts the plain `http://` URL. Check the Worker is up with `curl "$API/healthz"`.

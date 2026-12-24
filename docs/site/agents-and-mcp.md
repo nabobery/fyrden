@@ -129,7 +129,7 @@ https://<host>/mcp?toolset=code,pulls
 
 The toolsets are `account`, `activity`, `admin`, `ci`, `code`, `issues`, `orgs`, `pulls`, `releases` and `repos`. An unknown name answers `400 invalid_toolset`. Without the parameter, the list holds every tool the caller may call.
 
-Only a request that is a single `tools/list` is narrowed. A JSON-RPC batch, which only the 2025 protocol revisions allow, lists every tool.
+Only a request that is a single `tools/list` is narrowed. A JSON-RPC batch, which only the 2025-03-26 protocol revision allows, lists every tool.
 
 ### Tool metadata and errors
 
