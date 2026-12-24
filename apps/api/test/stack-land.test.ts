@@ -571,6 +571,12 @@ describe("stack lands meeting other writes", () => {
     );
     expect(aborted.status).toBe(409);
     expect(aborted.body.code).toBe("merge_in_progress");
+    // A rebase whose job is gone commits nothing more: it no longer holds the abort.
+    await inRepo(stub(), (r: RepoDO) => {
+      r.git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = ?", `merge-saga:${one}`);
+    });
+    const again = await json(api("POST", `${path}/pulls/${one}/stack/land/abort`, owner.token, {}));
+    expect(again.status).toBe(200);
   });
 
   it("publishes a rebase indexed over many slices from the one upload it stored", async () => {
