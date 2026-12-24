@@ -51,7 +51,6 @@ const page = (
   refs,
   pages,
   deleter,
-  outcome: null,
 });
 const inMain = (html: string) => html.slice(html.indexOf("<main"), html.indexOf("</main>"));
 const hrefs = (html: string) => [...inMain(html).matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
@@ -76,7 +75,6 @@ describe("the branches and tags pages' data", () => {
     expect(data).toEqual({
       repo: { owner: "ada", name: "demo", visibility: "private", default_branch: "main" },
       deleter: null,
-      outcome: null,
       refs: [
         { name: "main", sha: SHA, protected: true },
         { name: "topic", sha: OTHER, protected: false },
@@ -283,9 +281,7 @@ describe("deleting a branch or tag", () => {
       () => new Response(null, { status: 204 }),
     );
     expect(branch.sent).toEqual(["DELETE /api/repos/ada/demo/git/refs/heads/feature%2Fx%231"]);
-    expect((branch.outcome as Response).headers.get("Location")).toBe(
-      "/ada/demo/branches?deleted=feature%2Fx%231",
-    );
+    expect(branch.outcome).toEqual({ deleted: "feature/x#1" });
     const tag = await post(
       "tags",
       { viewer: "usr_1", name: "v1%2" },
@@ -382,19 +378,14 @@ describe("deleting a branch or tag", () => {
     const branches = new Set(["topic"]);
     const { context, keys } = keyedApi(branches);
     const fields = { viewer: "usr_1", name: "topic", op_key: KEY };
-    const first = await sendDelete(context, fields, "?cursor=C2");
-    expect(first).toBeInstanceOf(Response);
-    expect((first as Response).status).toBe(302);
-    expect((first as Response).headers.get("Location")).toBe(
-      "/ada/demo/branches?cursor=C2&deleted=topic",
-    );
+    expect(await sendDelete(context, fields, "?cursor=C2")).toEqual({ deleted: "topic" });
     branches.add("topic");
     const again = await sendDelete(context, fields, "?cursor=C2");
-    expect((again as Response).headers.get("Location")).toBe(
-      "/ada/demo/branches?cursor=C2&deleted=topic",
-    );
     expect(keys).toEqual([KEY, KEY]);
     expect(branches.has("topic")).toBe(true);
+    const listed = page([{ name: "topic", sha: SHA, protected: false }], NONE, "usr_1");
+    const html = renderPage(Branches, "/ada/demo/branches?cursor=C2", listed, again);
+    expect(inMain(html)).not.toContain("deleted.");
   });
 
   it("says a deletion sent twice at once is still going, not that it failed", async () => {
@@ -413,32 +404,14 @@ describe("deleting a branch or tag", () => {
     expect(inMain(html)).not.toContain('role="alert"');
   });
 
-  it("says what it deleted after the redirect, and links to other pages without saying it again", async () => {
+  it("claims no deletion for a link, whichever page lists the ref it names", async () => {
     const listing = (url: URL) =>
       url.pathname.endsWith("/branches")
-        ? json({ branches: [], next_cursor: "C3" })
+        ? json({ branches: [{ name: "other", commit: { sha: SHA }, protected: false }] })
         : signedIn(REPO)(url);
-    const loaded = (await load("branches", listing, "?cursor=C2&deleted=gone", SESSION))
-      .data as RefsPage;
-    expect(loaded.outcome).toEqual({ deleted: "gone" });
-    expect(loaded.pages).toEqual({
-      next: "/ada/demo/branches?cursor=C3",
-      first: "/ada/demo/branches",
-    });
-    const html = renderPage(Branches, "/ada/demo/branches?cursor=C2&deleted=gone", loaded);
-    expect(html).toContain("Branch gone deleted.");
-    expect(((await load("branches", listing, "", SESSION)).data as RefsPage).outcome).toBeNull();
-  });
-
-  it("says nothing was deleted for a link naming a ref the page still lists, or to a viewer who cannot delete", async () => {
-    const listing = (url: URL) =>
-      url.pathname.endsWith("/branches")
-        ? json({ branches: [{ name: "main", commit: { sha: SHA }, protected: false }] })
-        : signedIn(REPO)(url);
-    const still = (await load("branches", listing, "?deleted=main", SESSION)).data as RefsPage;
-    expect(still.outcome).toBeNull();
-    const signedOut = (await load("branches", listing, "?deleted=gone")).data as RefsPage;
-    expect(signedOut.outcome).toBeNull();
+    const loaded = (await load("branches", listing, "?deleted=main", SESSION)).data as RefsPage;
+    const html = renderPage(Branches, "/ada/demo/branches?deleted=main", loaded);
+    expect(inMain(html)).not.toContain("deleted.");
   });
 
   it("shows what came of it", () => {

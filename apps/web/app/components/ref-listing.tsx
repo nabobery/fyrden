@@ -77,7 +77,10 @@ export function RefListing({
   outcome?: RefDeletion | undefined;
 }) {
   const { repo, refs, pages, deleter } = page;
-  const shown = outcome ?? page.outcome ?? undefined;
+  const shown =
+    outcome && "deleted" in outcome && refs.some((ref) => ref.name === outcome.deleted)
+      ? undefined
+      : outcome;
   const busy = useNavigation().state !== "idle";
   const label = kind === "branches" ? "Branches" : "Tags";
   const refOf = kind === "branches" ? branchRef : tagRef;

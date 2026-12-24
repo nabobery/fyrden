@@ -118,13 +118,22 @@ describe("deleting branches and tags", () => {
       await plain.goto(`${stack.origin}${REPO}/branches`);
       const row = rowOf(plain, "Branches", "again");
       await row.locator("summary").click();
+      const answered = plain.waitForEvent("framenavigated", (frame) => frame === plain.mainFrame());
       await row.getByRole("button", { name: "Delete branch again" }).click();
-      await see(plain).toHaveURL(/[?&]deleted=again(&|$)/);
+      await answered;
       await see(rowOf(plain, "Branches", "again")).toBeVisible();
       await see(statusOf(plain.getByRole("main"))).toHaveCount(0);
     });
-    expect(answers).toEqual([302, 302]);
+    expect(answers).toEqual([200, 200]);
     expect(await exists("branches", "again")).toBe(true);
+  });
+
+  it("claims no deletion for a link naming a branch, listed or not", async () => {
+    for (const name of ["main", "never-there"]) {
+      await visit(page, `${stack.origin}${REPO}/branches?deleted=${name}`);
+      await see(rowOf(page, "Branches", "plain")).toBeVisible();
+      await see(statusOf(page.getByRole("main"))).toHaveCount(0);
+    }
   });
 
   it("deletes a tag with JavaScript", async () => {
