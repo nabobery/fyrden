@@ -1,5 +1,3 @@
-// Needs `pnpm --filter @fyrden/web build` first (turbo does it).
-
 import type { Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
