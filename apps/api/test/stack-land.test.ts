@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { REBASE_POLICY } from "../src/do/repo/rebase-replay.js";
 import { STACK_LAND_POLICY } from "../src/do/repo/stack-lands.js";
 import { RepoPush } from "../src/git/push/repo-push.js";
 import { api, json, user, type Who } from "./helpers/api.js";
@@ -516,6 +517,42 @@ describe("stack lands meeting other writes", () => {
     expect(await drive(one)).toMatchObject({ state: "aborted" });
     expect((await pull(one)).merged).toBe(false);
     expect((await commitAt("main")).sha).toBe(before);
+  });
+
+  it("refuses an abort while the rebase merge it started runs on, even paused", async () => {
+    const [one] = await threeLayers();
+    await commitOn("main", [{ path: "m.txt", content: "m\n" }], "Move main");
+    await undriven();
+    await inRepo(stub(), (r: RepoDO) => {
+      r.rebasePolicy = { ...REBASE_POLICY, requestCalls: 0 };
+    });
+    expect((await land(one, { merge_method: "rebase" })).status).toBe(200);
+    const sliceOfLand = () =>
+      inRepo(stub(), async (r: RepoDO) => {
+        const sql = r.git.context.storage.sql;
+        const now = r.git.context.now();
+        sql.exec(
+          "UPDATE jobs SET next_run_at = CASE WHEN job_id LIKE 'merge-saga:%' THEN ? ELSE ? END WHERE state = 'queued'",
+          now + 86_400_000,
+          now,
+        );
+        await r.alarm();
+        return sql
+          .exec<{ state: string }>("SELECT state FROM merge_sagas WHERE pr_number = ?", one)
+          .toArray()[0]?.state;
+      });
+    let saga: string | undefined;
+    for (let i = 0; i < 5 && saga !== "running"; i++) saga = await sliceOfLand();
+    expect(saga).toBe("running");
+    const drafted = await json(api("PATCH", `${path}/pulls/${one}`, owner.token, { draft: true }));
+    expect(drafted.status).toBe(200);
+    await sliceOfLand();
+    expect(await landOf(one)).toMatchObject({ state: "paused", pause: { number: one } });
+    const aborted = await json<{ code: string }>(
+      api("POST", `${path}/pulls/${one}/stack/land/abort`, owner.token, {}),
+    );
+    expect(aborted.status).toBe(409);
+    expect(aborted.body.code).toBe("merge_in_progress");
   });
 
   it("publishes a rebase indexed over many slices from the one upload it stored", async () => {

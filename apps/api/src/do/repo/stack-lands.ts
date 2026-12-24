@@ -554,12 +554,14 @@ export class StackLands {
       if (!row)
         return fail(404, "land_not_found", `No land under way holds pull request ${number}.`);
       const land = this.#state(row);
-      const action = nextStackLandAction(land);
-      if (action?.type === "merge_layer" && this.deps.rebaseRunning(action.number))
+      // Its merge may have started a rebase before a refusal paused it, and that rebase commits
+      // whatever the land's state: running or paused, the land waits for it to end.
+      const at = land.plan.layers[land.position]?.number;
+      if (at !== undefined && this.deps.rebaseRunning(at))
         return fail(
           409,
           "merge_in_progress",
-          `The rebase merge of pull request ${action.number} is under way; abort once it ends.`,
+          `The rebase merge of pull request ${at} is under way; abort once it ends.`,
         );
       const t = advanceStackLand(land, { type: "abort" });
       if (!t.ok) return fail(409, "land_finished", "The land has finished.");
