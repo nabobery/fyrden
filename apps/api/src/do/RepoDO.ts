@@ -5523,26 +5523,29 @@ export class RepoDO extends MigratingDO {
   /**
    * For a listing of what `principal` (its own credentials) watches, in one
    * call: whether it reads the repository now and whether it watches it,
-   * or that the repository is gone or taking its watchers back.
+   * or that the repository is gone or taking its watchers back. `publicGen`:
+   * it reads with no role, only because the repository is public, at this
+   * count of visibility changes (as `readerOf`).
    */
   async watchedBy(
     principal: string,
-  ): Promise<{ status: "gone" | "recovering" } | { status: "ok"; watching: boolean }> {
+  ): Promise<
+    { status: "gone" | "recovering" } | { status: "ok"; watching: boolean; publicGen?: number }
+  > {
     // Before the measured wrapper, which refuses a repository being erased outright.
     if (this.#gone()) return { status: "gone" };
     return this.#measured("watchedBy", async () => {
       await this.checkEpoch();
       if (this.#refusesReads()) return { status: "gone" as const };
       const ceilings = await this.#authority.rolesPulled(principal, null);
-      const reads =
-        this.events.visibility() === "public" ||
-        this.#authority.roleNow(principal, ceilings) !== null;
-      if (!reads) return { status: "gone" as const };
+      const withRole = this.#authority.roleNow(principal, ceilings) !== null;
+      const state = this.events.visibilityState();
+      if (!withRole && state?.visibility !== "public") return { status: "gone" as const };
       if (this.watching.recovering()) return { status: "recovering" as const };
-      return {
-        status: "ok" as const,
-        watching: this.watching.get(principal)?.level === "watching",
-      };
+      const watching = this.watching.get(principal)?.level === "watching";
+      return withRole || !state
+        ? { status: "ok" as const, watching }
+        : { status: "ok" as const, watching, publicGen: state.gen };
     });
   }
 

@@ -62,7 +62,7 @@ afterEach(() => {
   delete fetchPlanHooks.afterSnapshot;
 });
 
-/** Made private, then written to: a commit, a tag, a branch and a release's notes. */
+/** Made private, then written to: a commit, a tag, a branch, a release's notes, the description and a star. */
 async function makePrivateAndWrite(): Promise<void> {
   await ok(api("PUT", `${path}/visibility`, owner.token, { visibility: "private" }));
   const after = await json<{ commit: { sha: string } }>(
@@ -84,14 +84,15 @@ async function makePrivateAndWrite(): Promise<void> {
   await ok(api("POST", `${path}/git/refs`, owner.token, { ref: `refs/heads/${SECRET}`, sha }), 201);
   await ok(api("PATCH", `${path}/releases/${releaseId}`, owner.token, { body: SECRET }));
   await ok(api("PATCH", path, owner.token, { description: SECRET }));
+  await ok(api("PUT", `/user/starred/${owner.handle}/${name}`, owner.token));
 }
 
 /**
  * `env.REPO` whose first access check (the repository object's answer of
- * the caller's role) returns its answer only after the repository was made
- * private and written to.
+ * the caller's role, or of one of `checks`) returns its answer only after
+ * the repository was made private and written to.
  */
-function flippedAfterAccessCheck() {
+function flippedAfterAccessCheck(checks: readonly string[] = ["roleOf", "readerOf"]) {
   let flipped = false;
   return new Proxy(env.REPO, {
     get(repos, prop) {
@@ -106,7 +107,7 @@ function flippedAfterAccessCheck() {
                 (target as unknown as Record<string | symbol, (...a: unknown[]) => unknown>)[key]?.(
                   ...args,
                 );
-              if ((key === "roleOf" || key === "readerOf") && !flipped)
+              if (typeof key === "string" && checks.includes(key) && !flipped)
                 return async (...args: unknown[]) => {
                   const answer = await method(...args);
                   flipped = true;
@@ -143,6 +144,9 @@ const shape = (answer: { status: number; text: string }, repoName: string) => ({
     .replaceAll(repoName, "<name>")
     .replace(/request_id\\*":\\*"[^"\\]*/g, "request_id"),
 });
+
+/** Whether it shows the star given after the repository was made private. */
+const starred = (text: string) => /\\?"stargazers_count\\?":1/.test(text);
 
 const leaks = (text: string) => text.includes(SECRET) || text.includes(SECRET_B64);
 
@@ -289,6 +293,42 @@ describe("a public read made private after its access check", () => {
     const missing = await call("/mcp", ask(missingName));
     expect(leaks(held.text)).toBe(false);
     expect(shape(held, name)).toEqual(shape(missing, missingName));
+  });
+
+  it.each([
+    { via: "REST", ask: (token: string) => ["/api/user/subscriptions", bearer(token)] as const },
+    {
+      via: "MCP",
+      ask: (token: string) =>
+        [
+          "/mcp",
+          mcp(token, "tools/call", "list_watched_repositories", {
+            name: "list_watched_repositories",
+            arguments: {},
+          }),
+        ] as const,
+    },
+  ])("a watched repository listed over $via is left out", async ({ ask }) => {
+    // A collaborator watches it, then loses the role: it watches only because it is public.
+    const collaborator = `${path}/collaborators/${stranger.handle}`;
+    const added = await api("PUT", collaborator, owner.token, { permission: "pull" });
+    expect(added.status).toBeLessThan(300);
+    await ok(api("PUT", `${path}/subscription`, stranger.token, { subscribed: true }));
+    expect((await api("DELETE", collaborator, owner.token)).status).toBeLessThan(300);
+    const [url, init] = ask(stranger.token);
+    const shown = await call(url, init);
+    expect([shown.status, shown.text.includes(name), starred(shown.text)]).toEqual([
+      200,
+      true,
+      false,
+    ]);
+
+    const held = await call(url, init, { REPO: flippedAfterAccessCheck(["watchedBy"]) });
+    expect([held.status, held.text.includes(name), starred(held.text)]).toEqual([
+      200,
+      false,
+      false,
+    ]);
   });
 
   it("still answers a collaborator", async () => {

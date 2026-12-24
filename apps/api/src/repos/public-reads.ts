@@ -10,11 +10,11 @@ import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
  */
 export class PublicReads {
   readonly #held = new Map<string, number>();
-  #split = false;
+  readonly #split = new Set<string>();
 
   admit(repoId: string, publicGen: number): void {
     const held = this.#held.get(repoId);
-    if (held !== undefined && held !== publicGen) this.#split = true;
+    if (held !== undefined && held !== publicGen) this.#split.add(repoId);
     this.#held.set(repoId, publicGen);
   }
 
@@ -28,20 +28,25 @@ export class PublicReads {
 
   /** Whether every repository is public now at the count it was let in at; false for one that cannot answer. */
   async stand(env: Env, metrics?: Metrics): Promise<boolean> {
-    if (this.#split) return false;
+    return (await this.standing(env, metrics)).size === this.#held.size;
+  }
+
+  /** Those of the repositories public now at the count they were let in at. */
+  async standing(env: Env, metrics?: Metrics): Promise<ReadonlySet<string>> {
     const answers = await Promise.all(
       [...this.#held].map(async ([repoId, publicGen]) => {
+        if (this.#split.has(repoId)) return undefined;
         metrics?.count("do.request", { class: "RepoDO", method: "visibilityState" });
         try {
           const state = await env.REPO.getByName(repoId).visibilityState();
-          return (
-            typeof state === "object" && state.visibility === "public" && state.gen === publicGen
-          );
+          const stands =
+            typeof state === "object" && state.visibility === "public" && state.gen === publicGen;
+          return stands ? repoId : undefined;
         } catch {
-          return false;
+          return undefined;
         }
       }),
     );
-    return answers.every(Boolean);
+    return new Set(answers.filter((id) => id !== undefined));
   }
 }

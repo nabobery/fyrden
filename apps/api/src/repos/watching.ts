@@ -20,6 +20,7 @@ import {
 } from "./directory.js";
 import { readModelDetails } from "./listing.js";
 import { repoOutput, starCounts, visibleParents } from "./output.js";
+import { PublicReads } from "./public-reads.js";
 
 /*
  * Watching (GitHub's repository subscriptions): the caller's level for a
@@ -260,13 +261,16 @@ export async function listSubscriptionsOperation(
   // Each confirmed by its repository, the authority, in one call: the caller reads it now and
   // watches it (a copy that missed an unwatch is not listed); one taking its watchers back
   // after a restore answers 503, the continuation not moved past it.
+  const publicReads = new PublicReads();
   const allowed = await Promise.all(
     candidates.map(async (entry) => {
       if (!allowedWithRole(auth, entry, "metadata:read", "admin")) return false;
       metrics.count("do.request", { class: "RepoDO", method: "watchedBy" });
       const answer = await env.REPO.getByName(entry.id).watchedBy(auth.principalId);
       if (answer.status === "recovering") throw recovering();
-      return answer.status === "ok" && answer.watching;
+      if (answer.status !== "ok" || !answer.watching) return false;
+      if (answer.publicGen !== undefined) publicReads.admit(entry.id, answer.publicGen);
+      return true;
     }),
   );
   const visible = candidates.filter((_, i) => allowed[i]).slice(0, input.per_page);
@@ -280,8 +284,11 @@ export async function listSubscriptionsOperation(
     starCounts(env, ids, metrics),
     visibleParents(env, auth, visible, metrics),
   ]);
+  // One read only because it is public, made private since, is left out: nothing read after.
+  const standing = publicReads.empty ? undefined : await publicReads.standing(env, metrics);
+  const shown = visible.filter((entry) => !publicReads.has(entry.id) || standing?.has(entry.id));
   return {
-    repos: visible.map((entry) =>
+    repos: shown.map((entry) =>
       repoOutput(entry, {
         defaultBranch: defaultBranchOf(details.get(entry.id)?.default_branch ?? null),
         description: details.get(entry.id)?.description ?? null,
