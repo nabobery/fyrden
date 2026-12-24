@@ -467,6 +467,24 @@ describe("stacks found among many pull requests", () => {
     });
   });
 
+  it("counts no merged layer whose branch moved on since toward the bound", async () => {
+    await branch("s", base);
+    await commitOn("s", [{ path: "s.txt", content: "s\n" }], "Add s");
+    const merged = await open("s", "main");
+    const made = await api("PUT", `${path}/pulls/${merged}/merge`, owner.token, {
+      merge_method: "merge",
+    });
+    expect(made.status).toBe(200);
+    await commitOn("s", [{ path: "s2.txt", content: "s2\n" }], "Reuse s");
+    await branch("topic", (await commitAt("s")).sha);
+    await commitOn("topic", [{ path: "t.txt", content: "t\n" }], "Add t");
+    const topic = await open("topic", "s");
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackLandPolicy = { ...STACK_LAND_POLICY, maxPulls: 1 };
+    });
+    expect((await stack(topic)).body).toMatchObject({ kind: "stack", trunk: "s" });
+  });
+
   it("reads only the pull requests linked to the stack, and refuses one past the bound", async () => {
     for (const name of ["x", "y", "z"]) {
       await branch(name, base);

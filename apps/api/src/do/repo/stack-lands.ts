@@ -1436,7 +1436,7 @@ export class StackLands {
 /**
  * The pull request ?1 and those linked to it (bounded by ?2): open ones above, below and
  * sharing a head branch, and below the open and merged ones the latest merged one of each base
- * branch; the latest closed or merged one of each open one's base branch, never walked through.
+ * branch whose tip is still its merged head; the latest closed or merged one of each open one's base branch, never walked through.
  * Never the trunk's other pull requests: each term looks up its branch's index (`+` keeps the
  * planner off the fork and state indexes, which most pull requests share).
  */
@@ -1456,10 +1456,12 @@ export const LANDABLE_SQL = `
       JOIN pull_requests p ON p.head_ref = c.base_ref AND p.state = 'open'
     WHERE c.state = 'open' AND +p.head_repo_id IS NULL
     UNION
-    SELECT (SELECT max(m.number) FROM pull_requests m
-            WHERE m.head_ref = c.base_ref AND m.state = 'merged' AND +m.head_repo_id IS NULL)
-    FROM linked JOIN pull_requests c ON c.number = linked.number
-    WHERE c.state IN ('open', 'merged')
+    SELECT m.number FROM linked JOIN pull_requests c ON c.number = linked.number
+      JOIN pull_requests m ON m.number = (
+        SELECT max(x.number) FROM pull_requests x
+        WHERE x.head_ref = c.base_ref AND x.state = 'merged' AND +x.head_repo_id IS NULL)
+      JOIN refs r ON r.name = 'refs/heads/' || m.head_ref AND r.kind = 'direct'
+    WHERE +c.state IN ('open', 'merged') AND lower(hex(r.oid)) = m.head_sha
     LIMIT ?2
   ),
   gone(number) AS (
