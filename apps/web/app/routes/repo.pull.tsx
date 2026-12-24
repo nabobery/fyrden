@@ -61,7 +61,13 @@ import {
   submitReview,
 } from "../lib/pulls.server.js";
 import { reactionCall } from "../lib/reactions.js";
-import { type PullStack, shownStack } from "../lib/stacks.js";
+import {
+  STACK_READINESS,
+  type StackReadiness,
+  type StackSummary,
+  shownReadiness,
+  shownStack,
+} from "../lib/stacks.js";
 import { isMetaIntent, META_DONE } from "../lib/subject-meta.js";
 import { metaCall } from "../lib/subject-meta.server.js";
 import { pageUrl } from "../lib/target.js";
@@ -157,14 +163,21 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const pull = await pulling;
   const open = pull.state === "open";
   const head = encodeURIComponent(pull.head.sha);
-  const [session, [comments, reviews, repo], readiness, stacked, checkRuns, statuses] =
+  // Each layer's readiness costs what a status read of each does: only when asked for.
+  const judged = open && url.searchParams.get(STACK_READINESS) === "readiness";
+  const [session, [comments, reviews, repo], readiness, stacked, stackJudged, checkRuns, statuses] =
     await Promise.all([
       checkingSession,
       independent,
       open
         ? optionalRead(() => apiCall<PullStatus>(context, request, "GET", `${api}/status`))
         : null,
-      open ? optionalRead(() => apiCall<PullStack>(context, request, "GET", `${api}/stack`)) : null,
+      open
+        ? optionalRead(() => apiCall<StackSummary>(context, request, "GET", `${api}/stack/summary`))
+        : null,
+      judged
+        ? optionalRead(() => apiCall<StackReadiness>(context, request, "GET", `${api}/stack`))
+        : null,
       optionalRead(() =>
         apiCall<CheckRunsPage>(
           context,
@@ -274,6 +287,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     ),
     status,
     stack: stacked?.state === "read" ? shownStack(stacked.body) : null,
+    stackReadiness: stackJudged?.state === "read" ? shownReadiness(stackJudged.body) : null,
     checkRuns,
     statuses,
     // What the viewer's role allows (none when the repository could not be read).
@@ -556,6 +570,7 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
     reviewPages,
     status,
     stack,
+    stackReadiness,
     permissions,
     checkRuns,
     statuses,
@@ -599,7 +614,15 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
         active="conversation"
         status={status}
       />
-      {stack && <StackStrip owner={owner} repo={repo} number={pull.number} stack={stack} />}
+      {stack && (
+        <StackStrip
+          owner={owner}
+          repo={repo}
+          number={pull.number}
+          stack={stack}
+          readiness={stackReadiness}
+        />
+      )}
       {!loaderData.viewerKnown && (
         <p className="muted" role="status">
           Your session could not be checked just now

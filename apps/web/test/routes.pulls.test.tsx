@@ -946,83 +946,131 @@ describe("the conversation's composer", () => {
 });
 
 describe("a pull request's stack", () => {
-  const layer = (number: number, status: string, title = `Layer ${number}`) => ({
+  const summaryLayer = (number: number, over: Record<string, unknown> = {}) => ({
     number,
-    title,
-    base_ref: number === 6 ? "main" : `l${number - 1}`,
-    head_ref: `l${number}`,
-    head_sha: "b".repeat(40),
+    title: `Layer ${number}`,
+    state: "open",
     draft: false,
-    status,
+    ...over,
   });
-  const stackOf = (layers: unknown[], land: unknown = null) => ({
+  const summaryOf = (layers: unknown[], land: unknown = null) => ({
     kind: "stack",
     trunk: "main",
     layers,
+    land,
+  });
+  const readinessOf = (statuses: Record<number, string>, checks = true) => ({
+    kind: "stack",
+    trunk: "main",
+    layers: Object.entries(statuses).map(([number, status]) => ({
+      number: Number(number),
+      title: `Layer ${number}`,
+      status,
+    })),
     landable_up_to: null,
     blocking_layer: null,
     can_land_all: false,
-    checks_included: true,
+    checks_included: checks,
     diagnostics: [],
-    land,
+    land: null,
   });
-  const load = async (pull: Record<string, unknown>, stack: () => Response) => {
+  const load = async (
+    pull: Record<string, unknown>,
+    summary: () => Response,
+    { readiness, query = "" }: { readiness?: () => Response; query?: string } = {},
+  ) => {
     const { context, calls } = api({
       "GET /api/repos/ada/demo/pulls/7": () => json(pullRequest(pull)),
-      "GET /api/repos/ada/demo/pulls/7/stack": stack,
+      "GET /api/repos/ada/demo/pulls/7/stack/summary": summary,
+      ...(readiness && { "GET /api/repos/ada/demo/pulls/7/stack": readiness }),
       "GET /api/repos/ada/demo/issues/7/comments": () => json({ comments: [], next_cursor: null }),
       "GET /api/repos/ada/demo/pulls/7/reviews": () => json({ reviews: [], next_cursor: null }),
     });
     const data = await pullLoader({
-      request: new Request(`${ORIGIN}/ada/demo/pull/7`),
+      request: new Request(`${ORIGIN}/ada/demo/pull/7${query}`),
       context,
       params,
     } as never);
-    return { html: renderPage(Pull, "/ada/demo/pull/7", data), calls: calls.map(pathOf) };
+    const html = renderPage(Pull, `/ada/demo/pull/7${query}`, data);
+    return {
+      html,
+      strip: html.slice(html.indexOf('aria-label="Stack"')),
+      calls: calls.map(pathOf),
+    };
   };
-
-  it("shows an open pull request's layers bottom first, this one marked, with their readiness", async () => {
-    const { html } = await load({}, () =>
-      json(
-        stackOf([
-          layer(6, "already_merged"),
-          layer(7, "ready", HOSTILE),
-          layer(8, "blocked_downstack"),
-        ]),
-      ),
+  const three = () =>
+    json(
+      summaryOf([
+        summaryLayer(6, { state: "merged" }),
+        summaryLayer(7, { title: HOSTILE }),
+        summaryLayer(8, { draft: true }),
+      ]),
     );
+
+  it("shows the layers bottom first, this one marked, by state alone, judging none", async () => {
+    const { html, strip, calls } = await load({}, three);
     expect(html).toContain('aria-label="Stack"');
-    const strip = html.slice(html.indexOf('aria-label="Stack"'));
     expect(strip.indexOf("#6")).toBeLessThan(strip.indexOf("#7"));
     expect(strip.indexOf("#7")).toBeLessThan(strip.indexOf("#8"));
     expect(strip).toMatch(/<a [^>]*aria-current="page" href="\/ada\/demo\/pull\/7"/);
     expect(strip).toContain('href="/ada/demo/pull/8"');
-    for (const label of ["Merged", "Ready", "Blocked below"]) expect(strip).toContain(label);
+    for (const label of ["Merged", "Open", "Draft"]) expect(strip).toContain(label);
+    expect(strip).not.toContain("Ready");
+    expect(strip).toContain('href="/ada/demo/pull/7?stack=readiness"');
+    expect(calls).not.toContain("GET /api/repos/ada/demo/pulls/7/stack");
     expect(html).not.toMatch(ACTIVE_TAG);
     expect(html).toContain(escaped(HOSTILE));
   });
 
+  it("judges each layer's readiness only when asked, never ready unless its checks were read", async () => {
+    const asked = await load({}, three, {
+      query: "?stack=readiness",
+      readiness: () => json(readinessOf({ 6: "already_merged", 7: "ready", 8: "draft" })),
+    });
+    expect(asked.calls).toContain("GET /api/repos/ada/demo/pulls/7/stack");
+    for (const label of ["Merged", "Ready", "Draft"]) expect(asked.strip).toContain(label);
+    expect(asked.strip).not.toContain("Check readiness");
+    const unchecked = await load({}, three, {
+      query: "?stack=readiness",
+      readiness: () => json(readinessOf({ 6: "already_merged", 7: "ready", 8: "draft" }, false)),
+    });
+    expect(unchecked.strip).toContain("Checks not read");
+    expect(unchecked.strip).not.toContain("Ready");
+    const unread = await load({}, three, {
+      query: "?stack=readiness",
+      readiness: () => json({}, 503),
+    });
+    expect(unread.strip).toContain("Open");
+    expect(unread.strip).toContain("Check readiness");
+  });
+
   it("says how a land under way stands", async () => {
-    const { html } = await load({}, () =>
-      json(
-        stackOf([layer(7, "ready"), layer(8, "waiting")], {
-          state: "paused",
-          pause: { reason: "layer_not_ready", number: 8 },
-        }),
-      ),
+    const land = (state: string, pause_reason: string | null) =>
+      load({}, () =>
+        json(
+          summaryOf([summaryLayer(7), summaryLayer(8)], {
+            land_id: "l1",
+            state,
+            current: { number: 8, step: "verify_head" },
+            merged: [7],
+            pause_reason,
+          }),
+        ),
+      );
+    expect((await land("paused", "layer_not_ready")).html).toContain(
+      "Land paused at #8: not ready",
     );
-    expect(html).toContain("Land paused at #8: not ready");
+    expect((await land("running", null)).html).toContain("Land under way at #8");
   });
 
   it("shows nothing for a stack of one, an unreadable stack, or a closed pull request", async () => {
-    expect((await load({}, () => json(stackOf([layer(7, "ready")])))).html).not.toContain(
+    expect((await load({}, () => json(summaryOf([summaryLayer(7)])))).html).not.toContain(
       'aria-label="Stack"',
     );
     expect((await load({}, () => json({}, 503))).html).not.toContain('aria-label="Stack"');
-    const closed = await load({ state: "closed" }, () =>
-      json(stackOf([layer(6, "ready"), layer(7, "ready")])),
-    );
+    const closed = await load({ state: "closed" }, three, { query: "?stack=readiness" });
     expect(closed.html).not.toContain('aria-label="Stack"');
+    expect(closed.calls).not.toContain("GET /api/repos/ada/demo/pulls/7/stack/summary");
     expect(closed.calls).not.toContain("GET /api/repos/ada/demo/pulls/7/stack");
   });
 });

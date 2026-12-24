@@ -55,4 +55,7 @@
     color: var(--fg);
     font-weight: 600;
   }
+  .stack-strip-readiness {
+    margin-left: auto;
+  }
 }
