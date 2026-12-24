@@ -366,6 +366,13 @@ import {
   listWorkflowsOperation,
   rerunWorkflowRunOperation,
 } from "../repos/runs.js";
+import {
+  abortStackLandOperation,
+  getStackLandOperation,
+  getStackOperation,
+  getStackSummaryOperation,
+  landStackOperation,
+} from "../repos/stacks.js";
 import { listStarredOperation, starRepoOperation, unstarRepoOperation } from "../repos/stars.js";
 import {
   createStatusOperation,
@@ -734,6 +741,11 @@ export const handlers: Handlers = {
   "pulls.status.get": getPullStatusOperation,
   "pulls.conflicts.resolve": resolvePullConflictsOperation,
   "pulls.branch.update": updatePullBranchOperation,
+  "stacks.get": getStackOperation,
+  "stacks.summary": getStackSummaryOperation,
+  "stacks.land": landStackOperation,
+  "stacks.land.get": getStackLandOperation,
+  "stacks.land.abort": abortStackLandOperation,
   "pulls.comments.list": listReviewCommentsOperation,
   "pulls.comments.create": createReviewCommentOperation,
   "pulls.comments.get": getReviewCommentOperation,

@@ -255,7 +255,10 @@ describe("operation metadata", () => {
   });
 
   it("marks as dry runs only the operations that take dry_run", () => {
-    expect(registry.filter((op) => op.dryRun).map((op) => op.id)).toEqual(["admin.effects.repair"]);
+    expect(registry.filter((op) => op.dryRun).map((op) => op.id)).toEqual([
+      "admin.effects.repair",
+      "stacks.land",
+    ]);
   });
 });
 
@@ -477,6 +480,7 @@ describe("generated artifacts", () => {
       "pulls.status.get > pulls.comments.get",
       "pulls.files.list > pulls.comments.get",
       "pulls.commits.list > pulls.comments.get",
+      "stacks.get > pulls.comments.get",
       "pulls.comments.list > pulls.comments.get",
       "pulls.comments.get > pulls.threads.list",
       "pulls.comments.get > pulls.reviews.list",

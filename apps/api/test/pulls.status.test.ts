@@ -473,13 +473,19 @@ describe("a pull request's status reviews", () => {
     });
   });
 
-  it("leaves a code owners' review to the merge: not satisfied or refused here", async () => {
+  it("leaves a code owners' review to the merge, judging only the approvals here", async () => {
     await open();
+    await pullRule({ require_code_owner_review: true, required_approving_review_count: 0 });
+    expect((await read()).reviews).toMatchObject({
+      require_code_owner_review: true,
+      satisfied: null,
+      status: "pending",
+    });
     await pullRule({ require_code_owner_review: true, require_last_push_approval: true });
     expect((await read()).reviews).toMatchObject({
       require_code_owner_review: true,
       require_last_push_approval: true,
-      satisfied: null,
+      satisfied: false,
       status: "pending",
     });
   });

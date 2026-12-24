@@ -41,6 +41,12 @@ export interface StackLandPlan {
   readonly above: StackLandLayer | null;
   /** Pause before verifying this layer, once. */
   readonly stopOnLayer: number | null;
+  /**
+   * Whether the bottom layer was merged before the land: the land starts by
+   * retargeting the layer above it to the trunk, and never verifies, merges
+   * or stops on it.
+   */
+  readonly startsMerged: boolean;
 }
 
 export type StackLandPause =
@@ -81,6 +87,12 @@ export type StackLandPause =
       readonly reason: "rebase_conflicted";
       readonly number: number;
       readonly resumeAt: "rebase_next";
+    }
+  | {
+      readonly reason: "rebase_refused";
+      readonly number: number;
+      readonly resumeAt: "rebase_next";
+      readonly refusal: string;
     }
   | {
       readonly reason: "checks_failed";
@@ -154,6 +166,7 @@ export type StackLandAction =
       readonly revision: number;
       readonly number: number;
       readonly baseRef: string;
+      readonly expectedHeadSha: string;
     }
   | {
       readonly type: "rebase_next";
@@ -193,6 +206,7 @@ export type StackLandEvent =
   | (Issued & { readonly type: "retarget_refused"; readonly refusal: string })
   | (Issued & { readonly type: "rebased"; readonly headSha: string })
   | (Issued & { readonly type: "rebase_conflicted" })
+  | (Issued & { readonly type: "rebase_refused"; readonly refusal: string })
   | (Issued & { readonly type: "rebase_head_moved"; readonly observedHeadSha: string | null })
   | (Issued & {
       readonly type: "checks_settled";
@@ -311,6 +325,10 @@ function stepsRaising(pause: StackLandPause): readonly StackLandStep[] {
   return pause.resumeAt === "verify_head" ? ["verify_head", "merge_layer"] : [pause.resumeAt];
 }
 
+function startStep(plan: StackLandPlan): StackLandStep {
+  return plan.startsMerged ? "retarget_next" : "verify_head";
+}
+
 function inconsistency(state: StackLandState): string | null {
   const { plan } = state;
   if (state.position >= plan.layers.length) return "position past the plan";
@@ -324,11 +342,16 @@ function inconsistency(state: StackLandState): string | null {
     return "a layer above the bottom has no upstream";
   if (plan.stopOnLayer !== null && !plan.layers.some((l) => l.number === plan.stopOnLayer))
     return "stop_on_layer is not merged";
+  if (plan.startsMerged && plan.layers.length < 2) return "nothing above the merged layer";
+  if (plan.startsMerged && plan.layers[0]?.number === plan.stopOnLayer)
+    return "stop_on_layer was merged before the land";
+  if (plan.startsMerged && state.merged[0]?.mergeCommitSha !== null)
+    return "the layer merged before the land is not merged";
   if (state.merged.some((m, i) => m.number !== plan.layers[i]?.number))
     return "merged out of plan order";
   if (
     state.revision === 0 &&
-    (state.step !== "verify_head" || state.position !== 0 || state.stopPassed)
+    (state.step !== startStep(plan) || state.position !== 0 || state.stopPassed)
   )
     return "revision 0 is not the start";
   const stopAt = plan.layers.findIndex((l) => l.number === plan.stopOnLayer);
@@ -372,6 +395,7 @@ export const StackLandStateSchema = z
       layers: z.array(LandLayerSchema).min(1).max(MAX_STACK_SIZE),
       above: LandLayerSchema.nullable(),
       stopOnLayer: pullNumber.nullable(),
+      startsMerged: z.boolean(),
     }),
     status: z.enum(STACK_LAND_STATUSES),
     position: z.number().int().min(0),
@@ -424,6 +448,12 @@ export const StackLandStateSchema = z
           resumeAt: z.literal("rebase_next"),
         }),
         z.strictObject({
+          reason: z.literal("rebase_refused"),
+          number: pullNumber,
+          resumeAt: z.literal("rebase_next"),
+          refusal: z.string(),
+        }),
+        z.strictObject({
           reason: z.literal("checks_failed"),
           number: pullNumber,
           resumeAt: z.literal("await_checks"),
@@ -442,10 +472,14 @@ export const StackLandStateSchema = z
 
 type Ok = Extract<StackLandTransition, { ok: true }>;
 
-function currentLayer(state: StackLandState): StackLandLayer {
-  const layer = state.plan.layers[state.position];
+function currentLayerOf(plan: StackLandPlan, position = 0): StackLandLayer {
+  const layer = plan.layers[position];
   if (layer === undefined) throw new RangeError("stack land position is past its plan");
   return layer;
+}
+
+function currentLayer(state: StackLandState): StackLandLayer {
+  return currentLayerOf(state.plan, state.position);
 }
 
 function requireNext(state: StackLandState): StackLandLayer {
@@ -465,7 +499,7 @@ function withExpectedHead(plan: StackLandPlan, number: number, headSha: string):
 }
 
 function previewOf(plan: StackLandPlan): StackLandPreviewStep[] {
-  return plan.layers.flatMap((layer, i) => {
+  const steps = plan.layers.flatMap((layer, i) => {
     const steps: StackLandPreviewStep[] = [
       { step: "verify_head", number: layer.number },
       { step: "merge_layer", number: layer.number },
@@ -480,6 +514,7 @@ function previewOf(plan: StackLandPlan): StackLandPreviewStep[] {
     if (following !== undefined) steps.push({ step: "await_checks", number: following.number });
     return steps;
   });
+  return plan.startsMerged ? steps.slice(2) : steps;
 }
 
 function changed(state: StackLandState, patch: Partial<StackLandState>): StackLandState {
@@ -612,6 +647,13 @@ function advanceRunning(
           number: target.number,
           resumeAt: "rebase_next",
         });
+      if (event.type === "rebase_refused")
+        return paused(state, {
+          reason: "rebase_refused",
+          number: target.number,
+          resumeAt: "rebase_next",
+          refusal: event.refusal,
+        });
       if (event.type === "rebase_head_moved")
         return headDrift(state, target, "rebase_next", event.observedHeadSha);
       if (event.type !== "rebased") return unexpected;
@@ -675,14 +717,16 @@ export function planStackLand(request: StackLandRequest): StackLandPlanResult {
     if (stop === -1) return { ok: false, refusal: "pull_not_in_stack" };
     if (stop < first || stop > last) return { ok: false, refusal: "stop_on_layer_not_merged" };
   }
+  const bottom = first === 0 ? 0 : first - 1;
   const plan: StackLandPlan = {
     trunk: request.trunk,
     layers: layers
-      .slice(first, last + 1)
-      .map((_, i) => landLayer(layers, first + i))
+      .slice(bottom, last + 1)
+      .map((_, i) => landLayer(layers, bottom + i))
       .filter((l) => l !== null),
     above: landLayer(layers, last + 1),
     stopOnLayer: request.stopOnLayer,
+    startsMerged: first > 0,
   };
   const readiness = computeStackReadiness(layers);
   const preview = previewOf(plan);
@@ -694,10 +738,12 @@ export function planStackLand(request: StackLandRequest): StackLandPlanResult {
     plan,
     status: "running",
     position: 0,
-    step: "verify_head",
+    step: startStep(plan),
     stopPassed: false,
     aboveRebased: false,
-    merged: [],
+    merged: plan.startsMerged
+      ? [{ number: currentLayerOf(plan).number, mergeCommitSha: null }]
+      : [],
     pause: null,
     abort: null,
   });
@@ -734,8 +780,16 @@ export function nextStackLandAction(state: StackLandState): StackLandAction | nu
         expectedHeadSha: layer.expectedHeadSha,
         expectedBaseRef: trunk,
       };
-    case "retarget_next":
-      return { type: "retarget_next", revision, number: requireNext(state).number, baseRef: trunk };
+    case "retarget_next": {
+      const next = requireNext(state);
+      return {
+        type: "retarget_next",
+        revision,
+        number: next.number,
+        baseRef: trunk,
+        expectedHeadSha: next.expectedHeadSha,
+      };
+    }
     case "rebase_next": {
       const next = requireNext(state);
       if (next.upstreamSha === null)

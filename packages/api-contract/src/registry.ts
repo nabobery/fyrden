@@ -365,6 +365,13 @@ import {
   getSshSigningKey,
   listSshSigningKeys,
 } from "../ops/signing-keys.js";
+import {
+  abortStackLand,
+  getStack,
+  getStackLand,
+  getStackSummary,
+  landStack,
+} from "../ops/stacks.js";
 import { listStarred, starRepo, unstarRepo } from "../ops/stars.js";
 import { createStatus, getCombinedStatus, listStatuses } from "../ops/statuses.js";
 import { createGitToken, createUserToken, listUserTokens, revokeUserToken } from "../ops/tokens.js";
@@ -538,6 +545,11 @@ export const registry = defineRegistry([
   updatePullBranch,
   listPullFiles,
   listPullCommits,
+  getStack,
+  getStackSummary,
+  landStack,
+  getStackLand,
+  abortStackLand,
   listReviewComments,
   createReviewComment,
   getReviewComment,

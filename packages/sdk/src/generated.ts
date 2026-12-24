@@ -4526,7 +4526,7 @@ export type PullsStatusGetOutput = {
     required_approvals: number;
     require_last_push_approval: boolean;
     require_code_owner_review: boolean;
-    /** Whether every `pull_request` rule's review requirements are met; null when not judged here. */
+    /** Whether every `pull_request` rule's review requirements are met; null when only a code owners' review, not judged here, is left. */
     satisfied: boolean | null;
     /** `pending`: a code owners' review is asked for, which the merge judges; `unavailable`: too many reviewers to read, or the pull request kept changing while read (counts are 0). */
     status: "ready" | "pending" | "unavailable";
@@ -4761,6 +4761,354 @@ export type PullsCommitsListOutput = {
   })[];
   /** Pass as `cursor` for the next page; null on the last page. */
   next_cursor: string | null;
+};
+
+/** Input of `stacks.get`: Get a pull request's stack. */
+export type StacksGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** A pull request of the stack (any layer). */
+  pull_number: number;
+};
+
+/** Output of `stacks.get`. */
+export type StacksGetOutput = {
+  /** `fork`: the pull request's head is in a fork (not landed as a stack yet); `not_open`: closed or merged; `too_large`: more than 50 layers with the merged ones, or more than 5,000 pull requests linked to it. */
+  kind: "stack" | "rejected" | "fork" | "not_open" | "too_large";
+  trunk: string | null;
+  layers: ({
+    number: number;
+    title: string;
+    base_ref: string;
+    head_ref: string;
+    head_sha: string;
+    draft: boolean;
+    /** `ready`: mergeable now; `blocked_downstack`: ready, but a layer below is not; `waiting`: mergeability, reviews, threads, rules or checks are pending or unmet; `conflicted`; `draft`; `already_merged`; `closed`. */
+    status: "ready" | "blocked_downstack" | "waiting" | "conflicted" | "draft" | "already_merged" | "closed";
+  })[];
+  /** The highest layer that is ready with every layer below it ready or merged. */
+  landable_up_to: number | null;
+  /** The lowest layer neither ready nor merged. */
+  blocking_layer: number | null;
+  can_land_all: boolean;
+  checks_included: boolean;
+  diagnostics: ({
+    kind: "cycle" | "fan_out" | "fork_layer" | "duplicate_head" | "broken_link" | "too_large";
+    /** The pull requests it names. */
+    pulls: number[];
+  })[];
+  land: {
+    land_id: string;
+    /** `failed`: it stopped after repeated errors (see `detail`). */
+    state: "running" | "paused" | "completed" | "aborted" | "failed";
+    /** The branch the layers are merged into. */
+    trunk: string;
+    merge_method: "merge" | "squash" | "rebase";
+    up_to_pull: number | null;
+    stop_on_layer: number | null;
+    /** The pull requests the land holds, bottom first: merged ones, those it merges, the one above. */
+    pulls: number[];
+    /** The layers it merges, bottom first. */
+    layers: number[];
+    /** The layer above the last one merged: retargeted to the trunk and rebased, not merged. */
+    above: number | null;
+    merged: ({
+      number: number;
+      /** Null when the layer was found merged without its merge being seen. */
+      merge_commit_sha: string | null;
+    })[];
+    /** The step under way or paused at, and its layer (a land above merged layers starts at `retarget_next` of its bottom open layer); null once finished. */
+    current: {
+      number: number;
+      step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+    } | null;
+    /** The plan's status. */
+    status: "running" | "paused" | "completed" | "aborted";
+    pause: {
+      reason: "stop_on_layer" | "head_drift" | "base_changed" | "layer_not_ready" | "merge_refused" | "retarget_refused" | "rebase_conflicted" | "rebase_refused" | "checks_failed";
+      number: number;
+      resume_at: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+      expected_head_sha: string | null;
+      /** With `head_drift`: the head found. Resume with it as `accept_head_sha` to go on from it. */
+      observed_head_sha: string | null;
+      observed_base_ref: string | null;
+      layer_status: "ready" | "blocked_downstack" | "waiting" | "conflicted" | "draft" | "already_merged" | "closed" | null;
+      refusal: string | null;
+    } | null;
+    abort: {
+      reason: "requested" | "layer_closed" | "merged_at_other_head" | "merged_into_other_base";
+      number: number | null;
+    } | null;
+    /** Why it last stopped, as the step's refusal gave it (a rebase's conflicting paths, say). */
+    detail: {
+      code: string;
+      message: string;
+    } | null;
+    /** Unix time in milliseconds. */
+    created_at: number;
+    /** Unix time in milliseconds. */
+    updated_at: number;
+  } | null;
+};
+
+/** Input of `stacks.summary`: Get a pull request's stack without readiness. */
+export type StacksSummaryInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** A pull request of the stack (any layer). */
+  pull_number: number;
+};
+
+/** Output of `stacks.summary`. */
+export type StacksSummaryOutput = {
+  /** As `stacks.get` answers it. */
+  kind: "stack" | "rejected" | "fork" | "not_open" | "too_large";
+  trunk: string | null;
+  /** Merged layers first, then the open ones, bottom first; empty unless a stack. */
+  layers: ({
+    number: number;
+    title: string;
+    state: "open" | "closed" | "merged";
+    draft: boolean;
+  })[];
+  land: {
+    land_id: string;
+    state: "running" | "paused";
+    current: {
+      number: number;
+      step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+    } | null;
+    /** The layers it has merged so far. */
+    merged: number[];
+    pause_reason: string | null;
+  } | null;
+};
+
+/** Input of `stacks.land`: Land a stack of pull requests. */
+export type StacksLandInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** A pull request of the stack (any layer). */
+  pull_number: number;
+  merge_method?: "merge" | "squash" | "rebase";
+  /** The last layer to merge; by default the top of the stack. */
+  up_to_pull?: number;
+  /** Pause once before verifying this layer (one the land merges). */
+  stop_on_layer?: number;
+  /** Answer the plan only: nothing is changed. */
+  dry_run?: boolean;
+  /** Resume the paused land that holds `pull_number`, as the caller. */
+  resume?: boolean;
+  /** With `resume`, for a land paused by a moved head: go on from this head of that layer. */
+  accept_head_sha?: string;
+};
+
+/** Output of `stacks.land`. */
+export type StacksLandOutput = {
+  dry_run: boolean;
+  /** Every step the land takes if each succeeds; null for a resume. */
+  preview: ({
+    step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+    number: number;
+  })[] | null;
+  readiness: {
+    landable_up_to: number | null;
+    blocking_layer: number | null;
+    can_land_all: boolean;
+    layers: ({
+      number: number;
+      status: "ready" | "blocked_downstack" | "waiting" | "conflicted" | "draft" | "already_merged" | "closed";
+    })[];
+  } | null;
+  /** Layers the land rebases whose approvals the trunk's rules (`dismiss_stale_reviews_on_push` with approvals or a code owners' review required, or `require_last_push_approval`) may then no longer count, erring toward listing one. The land pauses before each layer short of approvals (`layer_not_ready`, detail `approval_required`) until it is approved again; one short only of its code owners' review, which the merge judges, pauses at its merge (`merge_refused`). Null for a resume. */
+  reapproval: number[] | null;
+  /** Null for a dry run. */
+  land: {
+    land_id: string;
+    /** `failed`: it stopped after repeated errors (see `detail`). */
+    state: "running" | "paused" | "completed" | "aborted" | "failed";
+    /** The branch the layers are merged into. */
+    trunk: string;
+    merge_method: "merge" | "squash" | "rebase";
+    up_to_pull: number | null;
+    stop_on_layer: number | null;
+    /** The pull requests the land holds, bottom first: merged ones, those it merges, the one above. */
+    pulls: number[];
+    /** The layers it merges, bottom first. */
+    layers: number[];
+    /** The layer above the last one merged: retargeted to the trunk and rebased, not merged. */
+    above: number | null;
+    merged: ({
+      number: number;
+      /** Null when the layer was found merged without its merge being seen. */
+      merge_commit_sha: string | null;
+    })[];
+    /** The step under way or paused at, and its layer (a land above merged layers starts at `retarget_next` of its bottom open layer); null once finished. */
+    current: {
+      number: number;
+      step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+    } | null;
+    /** The plan's status. */
+    status: "running" | "paused" | "completed" | "aborted";
+    pause: {
+      reason: "stop_on_layer" | "head_drift" | "base_changed" | "layer_not_ready" | "merge_refused" | "retarget_refused" | "rebase_conflicted" | "rebase_refused" | "checks_failed";
+      number: number;
+      resume_at: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+      expected_head_sha: string | null;
+      /** With `head_drift`: the head found. Resume with it as `accept_head_sha` to go on from it. */
+      observed_head_sha: string | null;
+      observed_base_ref: string | null;
+      layer_status: "ready" | "blocked_downstack" | "waiting" | "conflicted" | "draft" | "already_merged" | "closed" | null;
+      refusal: string | null;
+    } | null;
+    abort: {
+      reason: "requested" | "layer_closed" | "merged_at_other_head" | "merged_into_other_base";
+      number: number | null;
+    } | null;
+    /** Why it last stopped, as the step's refusal gave it (a rebase's conflicting paths, say). */
+    detail: {
+      code: string;
+      message: string;
+    } | null;
+    /** Unix time in milliseconds. */
+    created_at: number;
+    /** Unix time in milliseconds. */
+    updated_at: number;
+  } | null;
+};
+
+/** Input of `stacks.land.get`: Get the land of a pull request's stack. */
+export type StacksLandGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** A pull request of the stack (any layer). */
+  pull_number: number;
+};
+
+/** Output of `stacks.land.get`. */
+export type StacksLandGetOutput = {
+  land_id: string;
+  /** `failed`: it stopped after repeated errors (see `detail`). */
+  state: "running" | "paused" | "completed" | "aborted" | "failed";
+  /** The branch the layers are merged into. */
+  trunk: string;
+  merge_method: "merge" | "squash" | "rebase";
+  up_to_pull: number | null;
+  stop_on_layer: number | null;
+  /** The pull requests the land holds, bottom first: merged ones, those it merges, the one above. */
+  pulls: number[];
+  /** The layers it merges, bottom first. */
+  layers: number[];
+  /** The layer above the last one merged: retargeted to the trunk and rebased, not merged. */
+  above: number | null;
+  merged: ({
+    number: number;
+    /** Null when the layer was found merged without its merge being seen. */
+    merge_commit_sha: string | null;
+  })[];
+  /** The step under way or paused at, and its layer (a land above merged layers starts at `retarget_next` of its bottom open layer); null once finished. */
+  current: {
+    number: number;
+    step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+  } | null;
+  /** The plan's status. */
+  status: "running" | "paused" | "completed" | "aborted";
+  pause: {
+    reason: "stop_on_layer" | "head_drift" | "base_changed" | "layer_not_ready" | "merge_refused" | "retarget_refused" | "rebase_conflicted" | "rebase_refused" | "checks_failed";
+    number: number;
+    resume_at: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+    expected_head_sha: string | null;
+    /** With `head_drift`: the head found. Resume with it as `accept_head_sha` to go on from it. */
+    observed_head_sha: string | null;
+    observed_base_ref: string | null;
+    layer_status: "ready" | "blocked_downstack" | "waiting" | "conflicted" | "draft" | "already_merged" | "closed" | null;
+    refusal: string | null;
+  } | null;
+  abort: {
+    reason: "requested" | "layer_closed" | "merged_at_other_head" | "merged_into_other_base";
+    number: number | null;
+  } | null;
+  /** Why it last stopped, as the step's refusal gave it (a rebase's conflicting paths, say). */
+  detail: {
+    code: string;
+    message: string;
+  } | null;
+  /** Unix time in milliseconds. */
+  created_at: number;
+  /** Unix time in milliseconds. */
+  updated_at: number;
+};
+
+/** Input of `stacks.land.abort`: Abort the land of a pull request's stack. */
+export type StacksLandAbortInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** A pull request of the stack (any layer). */
+  pull_number: number;
+};
+
+/** Output of `stacks.land.abort`. */
+export type StacksLandAbortOutput = {
+  land_id: string;
+  /** `failed`: it stopped after repeated errors (see `detail`). */
+  state: "running" | "paused" | "completed" | "aborted" | "failed";
+  /** The branch the layers are merged into. */
+  trunk: string;
+  merge_method: "merge" | "squash" | "rebase";
+  up_to_pull: number | null;
+  stop_on_layer: number | null;
+  /** The pull requests the land holds, bottom first: merged ones, those it merges, the one above. */
+  pulls: number[];
+  /** The layers it merges, bottom first. */
+  layers: number[];
+  /** The layer above the last one merged: retargeted to the trunk and rebased, not merged. */
+  above: number | null;
+  merged: ({
+    number: number;
+    /** Null when the layer was found merged without its merge being seen. */
+    merge_commit_sha: string | null;
+  })[];
+  /** The step under way or paused at, and its layer (a land above merged layers starts at `retarget_next` of its bottom open layer); null once finished. */
+  current: {
+    number: number;
+    step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+  } | null;
+  /** The plan's status. */
+  status: "running" | "paused" | "completed" | "aborted";
+  pause: {
+    reason: "stop_on_layer" | "head_drift" | "base_changed" | "layer_not_ready" | "merge_refused" | "retarget_refused" | "rebase_conflicted" | "rebase_refused" | "checks_failed";
+    number: number;
+    resume_at: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
+    expected_head_sha: string | null;
+    /** With `head_drift`: the head found. Resume with it as `accept_head_sha` to go on from it. */
+    observed_head_sha: string | null;
+    observed_base_ref: string | null;
+    layer_status: "ready" | "blocked_downstack" | "waiting" | "conflicted" | "draft" | "already_merged" | "closed" | null;
+    refusal: string | null;
+  } | null;
+  abort: {
+    reason: "requested" | "layer_closed" | "merged_at_other_head" | "merged_into_other_base";
+    number: number | null;
+  } | null;
+  /** Why it last stopped, as the step's refusal gave it (a rebase's conflicting paths, say). */
+  detail: {
+    code: string;
+    message: string;
+  } | null;
+  /** Unix time in milliseconds. */
+  created_at: number;
+  /** Unix time in milliseconds. */
+  updated_at: number;
 };
 
 /** Input of `pulls.comments.list`: List review comments. */
@@ -12448,6 +12796,11 @@ export const OPERATIONS = {
   "pulls.branch.update": { method: "PUT", path: "/repos/{owner}/{repo}/pulls/{pull_number}/update-branch", pathParams: ["owner","repo","pull_number"], idempotent: true },
   "pulls.files.list": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/files", pathParams: ["owner","repo","pull_number"], idempotent: false, items: "files" },
   "pulls.commits.list": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/commits", pathParams: ["owner","repo","pull_number"], idempotent: false, items: "commits" },
+  "stacks.get": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack", pathParams: ["owner","repo","pull_number"], idempotent: false },
+  "stacks.summary": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/summary", pathParams: ["owner","repo","pull_number"], idempotent: false },
+  "stacks.land": { method: "POST", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land", pathParams: ["owner","repo","pull_number"], idempotent: true },
+  "stacks.land.get": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land", pathParams: ["owner","repo","pull_number"], idempotent: false },
+  "stacks.land.abort": { method: "POST", path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land/abort", pathParams: ["owner","repo","pull_number"], idempotent: true },
   "pulls.comments.list": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/comments", pathParams: ["owner","repo","pull_number"], idempotent: false, items: "comments" },
   "pulls.comments.create": { method: "POST", path: "/repos/{owner}/{repo}/pulls/{pull_number}/comments", pathParams: ["owner","repo","pull_number"], idempotent: true },
   "pulls.comments.get": { method: "GET", path: "/repos/{owner}/{repo}/pulls/comments/{comment_id}", pathParams: ["owner","repo","comment_id"], idempotent: false },
@@ -12937,7 +13290,7 @@ export interface Operations {
   "pulls.conflicts.get": { input: PullsConflictsGetInput; output: PullsConflictsGetOutput };
   /** Get a pull request's required checks. Fyrden: the status checks the active rulesets on the pull request's base branch require (`required_status_checks`), each judged on its head as a merge judges it: `passed` (success, skipped or neutral), `pending` (pending, queued, in progress, or a re-run started), `failing` (anything else) or `expected` (not reported). `deciding` lists the statuses and checks that decided each, with their links. `blocking` when any has not passed. Who merges plays no part: a role that bypasses a ruleset, or an actor type it leaves out, may merge anyway, and the merge decides. Needs `statuses:read` too. */
   "pulls.required_checks.get": { input: PullsRequiredChecksGetInput; output: PullsRequiredChecksGetOutput };
-  /** Get a pull request's merge readiness. Fyrden: an advisory readiness snapshot of a pull request, keyed to `(base_sha, head_sha)`: the base branch's tip and the head while open, the base it closed or merged at otherwise. Nothing is worked out for it: mergeability and conflicts are those worked out in the background for this pair (`pending` until then, `stale` when the one known is for another pair, `unavailable` past its budgets, when unreadable or with the base branch gone); conflicts are not counted (`count` is null), and are `unavailable` when the merge is `dirty` without conflicts to list (unrelated histories, or merge bases that cannot be combined); `up_to_date` is read within a bound, only when a rule asks for it. Reviews, threads and rules are judged as the active rulesets on the base branch ask, whoever merges (a role that bypasses a ruleset, or an actor type it leaves out, may meet less); each `pull_request` rule counts reviews with its own settings (`approvals` is the fewest any counts, `changes_requested` every request for changes any counts), and a code owners' review is left to the merge (`satisfied` null, `status` `pending`). `required_checks` needs `statuses:read` and `failing_jobs` (the checks of Fyrden's CI runs still kept that failed on the head, as `failure`, `error` or `timed_out`, at most 50 by name, with no logs or output) `actions:read`: without one, that section alone is `unavailable` with `missing_permission`. Like any authorized read, it may refresh the repository's cached snapshot of who has access (here as fresh as a merge needs it), with what a refresh records (the access epoch a team review request waits on); like any read of a commit's checks, it expires those past their retention. `pulls.merge`, with its own authorization and `sha`, decides. */
+  /** Get a pull request's merge readiness. Fyrden: an advisory readiness snapshot of a pull request, keyed to `(base_sha, head_sha)`: the base branch's tip and the head while open, the base it closed or merged at otherwise. Nothing is worked out for it: mergeability and conflicts are those worked out in the background for this pair (`pending` until then, `stale` when the one known is for another pair, `unavailable` past its budgets, when unreadable or with the base branch gone); conflicts are not counted (`count` is null), and are `unavailable` when the merge is `dirty` without conflicts to list (unrelated histories, or merge bases that cannot be combined); `up_to_date` is read within a bound, only when a rule asks for it. Reviews, threads and rules are judged as the active rulesets on the base branch ask, whoever merges (a role that bypasses a ruleset, or an actor type it leaves out, may meet less); each `pull_request` rule counts reviews with its own settings (`approvals` is the fewest any counts, `changes_requested` every request for changes any counts), and a code owners' review is left to the merge (`status` `pending`, `satisfied` null unless the approvals already fall short). `required_checks` needs `statuses:read` and `failing_jobs` (the checks of Fyrden's CI runs still kept that failed on the head, as `failure`, `error` or `timed_out`, at most 50 by name, with no logs or output) `actions:read`: without one, that section alone is `unavailable` with `missing_permission`. Like any authorized read, it may refresh the repository's cached snapshot of who has access (here as fresh as a merge needs it), with what a refresh records (the access epoch a team review request waits on); like any read of a commit's checks, it expires those past their retention. `pulls.merge`, with its own authorization and `sha`, decides. */
   "pulls.status.get": { input: PullsStatusGetInput; output: PullsStatusGetOutput };
   /** Resolve a pull request's conflicts. Fyrden: merges the base branch's tip into the head branch with the given contents for every file whose lines conflict, as one merge commit (parents: the head, then the base tip) made and signed by the server. Write access; the head branch's rulesets apply. A head branch in a fork is written there: the caller needs write access to the fork, or the pull request's `maintainer_can_modify` (the author still writing the fork); that repository's rulesets apply. Refused when either branch moved since the conflicts were read (409 `head_moved`, `base_moved`), when a conflict cannot be resolved here (422 `not_editable`), when a conflicted file is missing (422 `unresolved`), or when a given file has no conflict (422 `not_conflicted`). Contents that still hold conflict markers are accepted and named in `markers`. */
   "pulls.conflicts.resolve": { input: PullsConflictsResolveInput; output: PullsConflictsResolveOutput };
@@ -12947,6 +13300,16 @@ export interface Operations {
   "pulls.files.list": { input: PullsFilesListInput; output: PullsFilesListOutput };
   /** List pull request commits. The commits a pull request's head has that its base branch does not, oldest first; at most 250 (GitHub's limit). A closed or merged pull request is compared from its base branch as it was when it closed or merged (`base.sha`). */
   "pulls.commits.list": { input: PullsCommitsListInput; output: PullsCommitsListOutput };
+  /** Get a pull request's stack. Fyrden: the stack an open pull request is in: open same-repository pull requests linked through their branches (each based on the head branch of the one below), bottom first, below them the merged layers they still sit on (a merged pull request's head branch still at its merged head), with each layer's readiness. A pull request linked to no other is a stack of one. `rejected` when the linked pull requests do not form one linear stack (a cycle, several open children of one layer, a layer in a fork, two pull requests from one head branch, a deleted parent branch, or more than 50 layers), with every reason found. Readiness is judged from what is worked out already (mergeability in the background, reviews, threads and rules as `pulls.status.get` judges them); required checks count only with `statuses:read` (`checks_included`). `land` is the land under way that holds the pull request, if any. */
+  "stacks.get": { input: StacksGetInput; output: StacksGetOutput };
+  /** Get a pull request's stack without readiness. Fyrden: the stack `stacks.get` finds, each layer's title and state only: no layer's readiness is judged (no mergeability, reviews, rules or checks are read), so it costs a lookup of the repository's own records. `land` is the land under way that holds the pull request, if any: its state, the step under way or paused at, the layers merged so far and why it paused. Ask `stacks.get` for readiness. */
+  "stacks.summary": { input: StacksSummaryInput; output: StacksSummaryOutput };
+  /** Land a stack of pull requests. Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased the same way, its pauses and resumes too. The land merges only the layers it was asked for: one opened above meanwhile stays on its parent's branch. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`. */
+  "stacks.land": { input: StacksLandInput; output: StacksLandOutput };
+  /** Get the land of a pull request's stack. Fyrden: the latest land that held the pull request, under way or finished: where it is, why it paused, failed or was aborted, and what it merged. */
+  "stacks.land.get": { input: StacksLandGetInput; output: StacksLandGetOutput };
+  /** Abort the land of a pull request's stack. Fyrden: stops the land under way that holds the pull request. Layers merged so far stay merged; a rebase not published yet is dropped, and no merge, retarget or rebase of the land is made after it. While a rebase merge of the land's current layer is under way, answers 409 `merge_in_progress`: abort again once it ends. Write access. */
+  "stacks.land.abort": { input: StacksLandAbortInput; output: StacksLandAbortOutput };
   /** List review comments. The comments on a pull request's diff, oldest first. */
   "pulls.comments.list": { input: PullsCommentsListInput; output: PullsCommentsListOutput };
   /** Create a review comment. Comments on lines of a file in a pull request's diff, starting a thread; with `in_reply_to`, replies in that comment's thread instead (no anchor then). `commit_id` must be a head the pull request has had; `side` RIGHT comments on that commit's file, LEFT on the merge base's; the file must have the lines (whether they are part of the diff is not checked). Anyone who can read the repository may comment. */

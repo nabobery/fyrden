@@ -10,7 +10,12 @@ import {
 } from "@fyrden/domain";
 import { isAncestor, type Oid, oidFromHex, oidToHex, WalkLimitError } from "@fyrden/git-core";
 import type { CheckOrigin } from "../run/check-key.js";
-import type { RepoAuthority, RequiredChecksView } from "./authority.js";
+import {
+  type ActivityMemo,
+  activityMemo,
+  type RepoAuthority,
+  type RequiredChecksView,
+} from "./authority.js";
 import type { CheckRunRecord, RepoChecks } from "./checks.js";
 import {
   type MergeabilityState,
@@ -100,11 +105,20 @@ export class PullStatusReader {
    * base tip, its reviews, who of its reviewers writes, the rulesets or the
    * default branch moved meanwhile.
    */
-  async read(number: number, sections: PullStatusSections): Promise<PullStatusView | undefined> {
+  async read(
+    number: number,
+    sections: PullStatusSections,
+    memo?: ActivityMemo,
+  ): Promise<PullStatusView | undefined> {
     for (let tries = 0; tries < STATUS_ATTEMPTS; tries++) {
       const pull = this.deps.pulls.get(number);
       if (!pull) return undefined;
-      const awaited = await this.#awaited(pull, this.#asks(pull.baseRef));
+      // Moved meanwhile: read again from the directory.
+      const awaited = await this.#awaited(
+        pull,
+        this.#asks(pull.baseRef),
+        tries === 0 ? memo : undefined,
+      );
       const now = this.deps.pulls.get(number);
       if (!now) return undefined;
       if (this.#stamp(now) === awaited.stamp && !awaited.writersMoved())
@@ -121,6 +135,39 @@ export class PullStatusReader {
     );
   }
 
+  /**
+   * Whether a push to a pull request onto `baseRef` leaves it short of the
+   * approvals a rule there asks: one that wants the last push approved, or one
+   * that dismisses stale reviews and asks for approvals or the code owners'.
+   */
+  approvalsLostOnPush(baseRef: string): boolean {
+    const asks = this.#asks(baseRef);
+    return asks.pullRules.some(
+      (rule) =>
+        rule.requireLastPushApproval ||
+        (rule.dismissStale && (rule.required > 0 || asks.requireCodeOwnerReview)),
+    );
+  }
+
+  /**
+   * The statuses of pull requests `numbers`, as `read` answers each, their
+   * reviewers' activity read from the directory together, once.
+   */
+  async readAll(
+    numbers: readonly number[],
+    sections: PullStatusSections,
+  ): Promise<(PullStatusView | undefined)[]> {
+    const memo = activityMemo();
+    const principals = new Set<string>();
+    for (const number of numbers)
+      for (const r of this.deps.reviews.standing(number).reviews)
+        for (const id of [r.reviewerRoot, r.reviewerId, ...r.actChain]) principals.add(id);
+    await this.deps.authority.activeOwnersPulled([...principals], memo);
+    const views: (PullStatusView | undefined)[] = [];
+    for (const number of numbers) views.push(await this.read(number, sections, memo));
+    return views;
+  }
+
   #stamp(pull: PullRecord, base = this.deps.pulls.branchTip(pull.baseRef)): string {
     return JSON.stringify([
       pull.version,
@@ -135,6 +182,7 @@ export class PullStatusReader {
   async #awaited(
     pull: PullRecord,
     asks: MergeAsks,
+    memo: ActivityMemo | undefined,
   ): Promise<{
     stamp: string;
     writersMoved: () => boolean;
@@ -144,7 +192,7 @@ export class PullStatusReader {
     const base = this.deps.pulls.branchTip(pull.baseRef);
     const stamp = this.#stamp(pull, base);
     const { authority, discussion } = this.deps;
-    const now = await discussion.reviewersNow(pull.number);
+    const now = await discussion.reviewersNow(pull.number, memo);
     const lastPush =
       pull.lastPusher === null || pull.lastPushAt === null
         ? null
@@ -152,7 +200,7 @@ export class PullStatusReader {
             pusherRoot: rootIdentity({
               principalId: pull.lastPusher,
               grantId: pull.lastPusherGrant,
-              ceilingIds: await authority.ceilingsOf(pull.lastPusher, pull.lastPusherGrant),
+              ceilingIds: await authority.ceilingsOf(pull.lastPusher, pull.lastPusherGrant, memo),
             }),
             at: pull.lastPushAt,
           };
@@ -284,7 +332,8 @@ export class PullStatusReader {
       changesRequested: new Set(outcomes.flatMap((o) => o.changesRequested)).size,
       commented: this.deps.reviews.commenters(pull.number),
       ...settings,
-      satisfied: asks.requireCodeOwnerReview ? null : met,
+      // Short of the approvals whatever the code owners say; met, it waits on them.
+      satisfied: asks.requireCodeOwnerReview && met ? null : met,
       status: asks.requireCodeOwnerReview ? "pending" : "ready",
     };
   }

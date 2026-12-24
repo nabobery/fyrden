@@ -40,6 +40,10 @@ export interface MergePullInput {
   readonly method: "merge" | "squash" | "rebase";
   /** The head the caller reviewed (GitHub's `sha`): the merge fails if the pull request is elsewhere. */
   readonly expectedHead?: string;
+  /** The base branch the pull request must target: the merge fails if it was retargeted. */
+  readonly expectedBase?: string;
+  /** Checked with the commit, and with a rebase merge's start: the merge is refused once false. */
+  readonly guard?: () => boolean;
   readonly commitTitle?: string;
   readonly commitMessage?: string;
   /** The head branch's repository's owner's handle (a fork's, or this one's), for the default merge message. */
@@ -119,6 +123,8 @@ export class PullMerging {
       pull.state === "merged" &&
       pull.mergeCommitSha === saga.resultSha &&
       saga.resultSha !== null &&
+      (input.expectedHead === undefined || input.expectedHead === pull.headSha) &&
+      (input.expectedBase === undefined || input.expectedBase === pull.baseRef) &&
       atLeast(authority.roleNow(actor.principal, ceilings), "write")
     )
       return { ok: true, value: { sha: saga.resultSha } };
@@ -146,6 +152,8 @@ export class PullMerging {
       );
     if (input.expectedHead !== undefined && input.expectedHead !== pull.headSha)
       return fail(409, "head_moved", "The head branch was modified; review it and try again.");
+    if (input.expectedBase !== undefined && input.expectedBase !== pull.baseRef)
+      return fail(409, "base_changed", "The pull request was retargeted; review it and try again.");
     const baseTip = pulls.branchTip(pull.baseRef);
     if (!baseTip) return fail(422, "base_not_found", "The base branch does not exist.");
     const head = oidFromHex(pull.headSha);
@@ -228,7 +236,9 @@ export class PullMerging {
         merge,
         confirm,
         fence: () =>
-          pulls.mergeFence(number, pull) && JSON.stringify(stamps()) === JSON.stringify(asRead)
+          (input.guard?.() ?? true) &&
+          pulls.mergeFence(number, pull) &&
+          JSON.stringify(stamps()) === JSON.stringify(asRead)
             ? undefined
             : PULL_CHANGED,
         inCommit: (sha) =>
@@ -277,6 +287,7 @@ export class PullMerging {
       saga.baseTip === oidToHex(at.baseTip);
     // The pull request and its base branch are still as this request saw them.
     const current = () =>
+      (input.guard?.() ?? true) &&
       pulls.mergeFence(number, at.pull) &&
       pulls.branchTip(at.pull.baseRef)?.every((b, i) => b === at.baseTip[i]) === true;
     let saga = rebases.view(number);
@@ -308,7 +319,7 @@ export class PullMerging {
           "Rebase merges sign every commit they make, and the server has no signing key.",
         );
       if (rebases.running() >= policy.maxRunning) return BUSY;
-      const commits = await rebaseCommits(git.commitGraph, at.baseTip, at.head, {
+      const commits = await rebaseCommits(git.commitGraph, [at.baseTip], at.head, {
         maxCommits: policy.maxCommits,
         maxWalk: this.deps.mergePolicy().maxCommits,
       });

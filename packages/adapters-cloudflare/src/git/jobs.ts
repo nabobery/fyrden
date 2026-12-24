@@ -17,6 +17,7 @@ export const JOB_KINDS = [
   "compact",
   "mergeability",
   "merge_saga",
+  "stack_land",
   "search_index",
   "reflog_prune",
   "reachability",

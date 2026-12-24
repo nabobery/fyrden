@@ -1336,23 +1336,23 @@ period) in the problem, over MCP as over REST, where it is also the
 go on, so no remaining count is sent.
 
 `tools/list` answers, measured in the test Worker (`apps/api/test/mcp.test.ts`,
-2026-12-23; local test measurements, not a deployment's): the JSON-RPC
+2026-12-24; local test measurements, not a deployment's): the JSON-RPC
 message's UTF-8 bytes, without the event stream's framing. Before narrowing
 every credential was listed all 275 tools, 805,281 bytes.
 
 | Credential | Tools | Bytes |
 |---|---|---|
-| Instance administrator's token (no scopes: all its rights) | 288 | 844,822 |
-| User's token (no scopes) | 281 | 835,109 |
-| Agent's own token (no scopes) | 250 | 776,531 |
-| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 91 | 339,755 |
+| Instance administrator's token (no scopes: all its rights) | 293 | 873,740 |
+| User's token (no scopes) | 286 | 864,027 |
+| Agent's own token (no scopes) | 255 | 805,449 |
+| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 94 | 354,836 |
 | Delegated token, grant of `metadata:read` and `contents:read` | 77 | 268,677 |
 | User's token, `?toolset=code` | 25 | 78,681 |
-| User's token, `?toolset=pulls` | 32 | 166,670 |
+| User's token, `?toolset=pulls` | 37 | 195,588 |
 
 | What | Value |
 |---|---|
-| Tools | 288 (see above for what `tools/list` answers) |
+| Tools | 293 (see above for what `tools/list` answers) |
 | Browser requests | Only from the deployment's own hosts (`Origin`, against DNS rebinding): on `workers.dev`, both Fyrden Workers on the request's account subdomain; the hosts in `FYRDEN_OWN_HOSTS`; loopback. Native clients send no `Origin` |
 | Request body | 8 MiB, as REST |
 | CPU per request | **Measured** on Workers Free (2026-10-14, `wrangler tail`): `tools/list` 5 ms on a warm isolate with 63 tools (45 to 160 ms before tool schemas were converted once per isolate); `whoami` 32 ms and `resources/read` 16 ms (measured before that change) |
@@ -1526,6 +1526,35 @@ Pull requests between branches of one repository
 | Suggestions (`POST /pulls/{number}/suggestions/apply`, MCP `apply_suggestions`) | Write access (`contents:write`) on an open pull request. Applies up to 50 diff comments' suggestions (one ```` ```suggestion ```` block each, its lines replacing those commented on; an empty block removes them) as one commit on the head branch, made and signed by the server (message `Apply suggestions from code review` unless given), the one applying them as author and the suggestions' authors as `Co-authored-by`. Each comment must be on the head side at the current head, on a regular file of 1 MiB at most, the changed files 4 MiB in all; suggestions to one file must not overlap. Only the plain form is read, so the lines applied are the lines shown: every fence starts its line (none in a list item or quote), other fenced blocks are skipped as CommonMark closes them, and a comment with an HTML block, a link reference definition (the web renderer drops line breaks from code after one), a byte order mark, a bare carriage return, NUL or another fence whose language may read as `suggestion` holds none. Checked against the web app's renderer by a differential test. Refused (409 `pull_changed`) when the pull request closes or merges, or an applied comment is edited, while the commit is made. The branch's rulesets apply and it moves only from that head (409 `head_moved`); applied threads are resolved (for a head in a fork, once the fork committed, while the comments are unchanged; see Writing a head branch in a fork). The commit to a fork's head can succeed while an export fences the base: its threads then stay open, answered with `threads_resolved: false` |
 | Review threads (`/pulls/{number}/threads`, MCP `resolve_thread`, `unresolve_thread`) | Resolved or unresolved by the pull request's author or write access and above; `required_review_thread_resolution` in a ruleset refuses a merge while any is unresolved, outdated ones included |
 | Conversation comments | `/issues/{number}/comments` on issues and pull requests (MCP `add_issue_comment`, `list_comments`, `update_comment`, `delete_comment`; the tool was `comment_on_pull_request`). Anyone who reads the repository comments, on open or closed ones, with the permission of what the comment is on (`issues:*` or `pull_requests:*`; a token without it gets 404 for that issue or pull request and its comments); the author of a comment edits and deletes its own, write access and above anyone's; while the conversation is locked, only write access and above. Body 1-65,536 characters. A deletion removes the comment. Webhooks (`issue_comment`) carry `issue` (number, title, state; `pull_request` for a pull request) as it was when the comment changed |
+
+## Stacked pull requests
+
+A stack is open same-repository pull requests linked through their
+branches, each based on the head branch of the one below
+(`GET /repos/{owner}/{repo}/pulls/{n}/stack`, MCP `get_stack`). A land
+merges its layers bottom first in the background
+(`POST …/pulls/{n}/stack/land`, MCP `land_stack`; `GET …/stack/land`,
+MCP `get_stack_land`; `POST …/stack/land/abort`, MCP `abort_stack_land`).
+
+| What | Value |
+|---|---|
+| Layers | 50 at most (`MAX_STACK_SIZE`, Proposed), merged layers below the open ones included; a larger stack is refused whole, never truncated. More than 50 open layers is a `rejected` stack with a `too_large` diagnostic, and a land answers `stack_rejected`; more than 50 with the merged layers counted is `too_large` for both |
+| Linking | Through open pull requests' head branches. A bottom layer based on the head branch of a merged pull request, a branch still at the head it was merged at, sits on that merged layer: the trunk is that pull request's base (walked down the same way) |
+| Rejected stacks | A cycle, several open children of one layer, a layer in a fork, two open pull requests from one head branch, a parent's head branch deleted, or too many layers: every reason is listed, and nothing is landed |
+| Forks | A stack with a layer whose head is in a fork is refused (`fork_stack`) |
+| Who | Write access (`contents:write`) to land, resume or abort, with `pull_requests:write` to land or resume (`pull_requests:read` for a dry run; else 403 `missing_permission`); reading a stack and its land takes `pull_requests:read`, and required checks count in its readiness only with `statuses:read`. A land's caller's token is checked again before each retarget (`pull_requests:write`) and with each merge and rebase |
+| Steps per layer | Verify (its head, base branch and readiness), merge at that head into the trunk (`merge`, `squash` or `rebase`, as `pulls.merge`), retarget the layer above to the trunk, rebase it (its own commits replayed onto the trunk's tip; the head branch moves only from the head it was planned at; the head branch's rulesets apply), await its required checks. Each is checked as its own request would be, as the land's caller (the last to resume it) |
+| Retargeting a layer | Only from the branch it was planned on (the head branch of the layer below): retargeted elsewhere meanwhile, the land pauses (`retarget_refused`, `base_changed`) and leaves it |
+| Rebasing a layer | Replays the layer's commits that neither the trunk's tip, the planned head of the layer below nor that layer's merged head reach, and is published only while the trunk is still at the tip it replayed onto (replayed again when it moved first; `rebase_refused` when it moved during the commit); at most 250 commits, none a merge commit, within a rebase merge's object budgets (see Rebase merges under Pull requests); its push is stored once and indexed over as many of the land's steps as it takes (an abort or a moved trunk aborts it); a conflict pauses the land with the paths (`rebase_conflicted`), anything else it cannot do with its reason (`rebase_refused`) |
+| Pauses | A moved head (`head_drift`; resume with `accept_head_sha` to go on from it), a retargeted layer, a layer not ready, a refused merge, retarget or rebase, a conflict, failed checks, and `stop_on_layer`; the land changes nothing past its pause |
+| Approvals | The land's own retarget of a layer onto the trunk, once the layer below is merged, keeps the layer's approvals when its head is still the one the land verified (any other retarget, or one of a head pushed to since, drops them; see Merge refusals under Pull requests); the trunk's rulesets, code owners and required checks judge the layer before it merges. Its rebase is a push by the lander: under `dismiss_stale_reviews_on_push` (with approvals or a code owners' review required) or `require_last_push_approval`, the land pauses before each rebased layer short of approvals as `layer_not_ready` (detail `approval_required`) until someone approves its new head, then goes on when resumed; a layer short only of its code owners' review, which the merge judges, pauses at its merge as `merge_refused`; a dry run lists the layers that may need approving again (`reapproval`, judged from the strictest settings, so it may list one a split rule still counts) |
+| Waits | Verifying waits up to 10 minutes for a layer's mergeability and gates to be worked out, then reports them as they are; a rebased layer's required checks are awaited up to 6 hours, then the land pauses as `checks_failed`; a waiting land looks again as soon as a status or check on a layer's head settles or a layer's mergeability is worked out, and otherwise every 5 minutes (Proposed) |
+| Starting above merged layers | A bottom open layer still based on a merged layer's branch is retargeted to the trunk and rebased first, as any layer above a merged one is: a conflict or a refusal pauses the land, and `resume` goes on (with `accept_head_sha` from a moved head). A land merges only the layers it was asked for: a layer opened above meanwhile stays on its parent's branch |
+| Aborting | No merge, retarget or rebase of the land is made after an abort answers; while a rebase merge of the current layer is under way, abort answers 409 `merge_in_progress` (abort again once it ends) |
+| Lands at once | One land holds a layer at a time (`land_in_progress`); 5 lands under way in one repository (Proposed) |
+| Failures | 3 unexpected errors in a row fail the land (Proposed) |
+| Finding a stack | Reads only the pull requests linked to the one asked for: open ones above, below and sharing a head branch, and the latest merged one of each head branch below; more than 5,000 (Proposed) answers `too_large`, never a part of the stack |
+| Reading a stack | `stacks.summary` answers the layers' titles and states and a land's progress from the repository's own records only (no directory or storage reads, no readiness), at the `read` rate; `stacks.get` judges each layer's readiness, its reviewers' activity read in one directory query for all its layers, at the `expensive` rate |
 
 ## Issues
 

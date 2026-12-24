@@ -8,7 +8,7 @@ type Status = Output<typeof getPullStatus>;
 
 const unavailable = { status: "unavailable", reason: "missing_permission" } as const;
 
-async function mayRead(ctx: OpContext, entry: RepoEntry, permission: RepoPermission) {
+export async function mayRead(ctx: OpContext, entry: RepoEntry, permission: RepoPermission) {
   return (
     hasPermission(permission, ctx.auth) &&
     (await authorize(ctx.env, ctx.auth, entry, permission, ctx.metrics))

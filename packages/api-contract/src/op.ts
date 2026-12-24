@@ -189,6 +189,7 @@ export const TOOLSET_AREAS: Readonly<Record<string, Toolset>> = {
   "costs.org": "orgs",
   "pulls.": "pulls",
   "reactions.review_comment.": "pulls",
+  "stacks.": "pulls",
   "releases.": "releases",
   "repos.": "repos",
   "imports.": "repos",

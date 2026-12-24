@@ -31,6 +31,8 @@ describe("the expensive rate class", () => {
         "repos.delete_many",
         "repos.generate",
         "repos.transfer",
+        "stacks.get",
+        "stacks.land",
       ].sort(),
     );
   });

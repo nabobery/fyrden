@@ -44,4 +44,5 @@ export * from "./rulesets/ruleset.js";
 export * from "./rulesets/status-checks.js";
 export * from "./stacks/discover.js";
 export * from "./stacks/land.js";
+export * from "./stacks/landable.js";
 export * from "./stacks/readiness.js";

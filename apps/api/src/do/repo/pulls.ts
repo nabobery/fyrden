@@ -686,12 +686,16 @@ export class RepoPulls {
    * Applies a patch as the matrix allows, all of it or nothing: a reopen
    * first (it starts a new generation and moves the ref to the branch's
    * tip), then the edits, then a close. Each action emits its event and
-   * writes its audit row. Synchronous, like `open`.
+   * writes its audit row. Synchronous, like `open`. A retarget drops the
+   * approvals given so far unless `retarget` is "keep_approvals": a stack
+   * land's own retarget of a layer onto the trunk once the layer below is
+   * merged, where the rulesets judge them again before the layer merges.
    */
   change(
     number: number,
     patch: PullPatch,
     caller: PullCaller,
+    retarget: "drop_approvals" | "keep_approvals" = "drop_approvals",
   ):
     | { ok: true; record: PullRecord }
     | { ok: false; code: "version-conflict" }
@@ -738,7 +742,7 @@ export class RepoPulls {
     const apply = (now: number) => {
       changed = current;
       for (const action of actions)
-        changed = this.#apply(changed, action, patch, baseTip, now, caller.actor);
+        changed = this.#apply(changed, action, patch, baseTip, now, caller.actor, retarget);
     };
     const ref = pullHeadRef(number);
     const at = this.#read(ref);
@@ -776,6 +780,7 @@ export class RepoPulls {
     baseTip: Oid | null,
     now: number,
     actor: RefActor,
+    retarget: "drop_approvals" | "keep_approvals",
   ): PullRecord {
     const rule = PULL_ACTION_RULES[action];
     let row: Row | undefined;
@@ -803,14 +808,17 @@ export class RepoPulls {
       }
       case "retarget":
         data = { changes: { base: { ref: { from: current.baseRef } } } };
-        // Approvals given so far were for the other base: none of them counts any more.
-        row = set(
-          `base_ref = ?, base_sha = ?,
-           approvals_after = (SELECT coalesce(max(review_id), 0) FROM reviews WHERE pr_number = ?)`,
-          patch.base,
-          oidToHex(baseTip as Oid),
-          current.number,
-        );
+        row =
+          retarget === "keep_approvals"
+            ? set("base_ref = ?, base_sha = ?", patch.base, oidToHex(baseTip as Oid))
+            : // Approvals given so far were for the other base: none of them counts any more.
+              set(
+                `base_ref = ?, base_sha = ?,
+                 approvals_after = (SELECT coalesce(max(review_id), 0) FROM reviews WHERE pr_number = ?)`,
+                patch.base,
+                oidToHex(baseTip as Oid),
+                current.number,
+              );
         break;
       case "convert_to_draft":
       case "ready_for_review":
@@ -923,6 +931,21 @@ export class RepoPulls {
   /** A branch's tip, or null when it does not exist; one row read. */
   branchTip(branch: string): Oid | null {
     return this.#read(`${BRANCHES}${branch}`);
+  }
+
+  /**
+   * The repository-wide ref version a branch was last moved at, while it is
+   * at `sha` (null otherwise): any push since, even one back to `sha`,
+   * gives a higher one.
+   */
+  branchVersion(branch: string, sha: string): number | null {
+    const row = this.deps.git.context.storage.sql
+      .exec<{ version: number; oid: ArrayBuffer | null }>(
+        "SELECT version, oid FROM refs WHERE name = ? AND kind = 'direct'",
+        `${BRANCHES}${branch}`,
+      )
+      .toArray()[0];
+    return row?.oid && oidToHex(oidFromBytes(new Uint8Array(row.oid))) === sha ? row.version : null;
   }
 
   /** A direct ref's value, or null when it does not exist; one row read. */
