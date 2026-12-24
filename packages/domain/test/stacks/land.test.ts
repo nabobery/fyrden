@@ -165,7 +165,13 @@ describe("a land above merged layers", () => {
     expect(StackLandStateSchema.parse(JSON.parse(JSON.stringify(state)))).toStrictEqual(state);
     const run = runToEnd(state, action);
     expect(run.actions.slice(0, 4)).toStrictEqual([
-      { type: "retarget_next", revision: 0, number: 2, baseRef: "main" },
+      {
+        type: "retarget_next",
+        revision: 0,
+        number: 2,
+        baseRef: "main",
+        expectedHeadSha: sha(2),
+      },
       {
         type: "rebase_next",
         revision: 1,
@@ -261,7 +267,13 @@ describe("advanceStackLand", () => {
     expect(run.actions).toStrictEqual([
       { type: "verify_head", revision: 0, number: 1, expectedHeadSha: sha(1), ...base },
       { type: "merge_layer", revision: 1, number: 1, expectedHeadSha: sha(1), ...base },
-      { type: "retarget_next", revision: 2, number: 2, baseRef: "main" },
+      {
+        type: "retarget_next",
+        revision: 2,
+        number: 2,
+        baseRef: "main",
+        expectedHeadSha: sha(2),
+      },
       {
         type: "rebase_next",
         revision: 3,
@@ -274,7 +286,13 @@ describe("advanceStackLand", () => {
       { type: "await_checks", revision: 4, number: 2, headSha: rebasedSha(2) },
       { type: "verify_head", revision: 5, number: 2, expectedHeadSha: rebasedSha(2), ...base },
       { type: "merge_layer", revision: 6, number: 2, expectedHeadSha: rebasedSha(2), ...base },
-      { type: "retarget_next", revision: 7, number: 3, baseRef: "main" },
+      {
+        type: "retarget_next",
+        revision: 7,
+        number: 3,
+        baseRef: "main",
+        expectedHeadSha: sha(3),
+      },
       {
         type: "rebase_next",
         revision: 8,
@@ -626,6 +644,7 @@ describe("advanceStackLand", () => {
       revision: advanced.state.revision,
       number: 2,
       baseRef: "main",
+      expectedHeadSha: sha(2),
     });
 
     const elsewhere = step(merging.state, { ...observed, headSha: sha(0xbad) } as StackLandEvent);

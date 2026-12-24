@@ -611,6 +611,37 @@ describe("stack lands meeting other writes", () => {
     expect(uploads.size).toBe(2);
   });
 
+  it("rebases a layer reopened while its rebase was stored again, not from the stored push", async () => {
+    const [one, two] = await threeLayers();
+    await undriven();
+    await land(one, { up_to_pull: one });
+    const { status } = RepoPush.prototype;
+    const uploads = new Set<string>();
+    RepoPush.prototype.status = async function (
+      this: RepoPush,
+      ...args: Parameters<typeof status>
+    ) {
+      const [uploadId] = args;
+      if (rebaseUpload(this) === uploadId && !uploads.has(uploadId)) {
+        uploads.add(uploadId);
+        if (uploads.size === 1) {
+          for (const state of ["closed", "open"]) {
+            const changed = await api("PATCH", `${path}/pulls/${two}`, owner.token, { state });
+            expect(changed.status).toBe(200);
+          }
+          return { state: "indexing", sideband: false };
+        }
+      }
+      return status.apply(this, args);
+    };
+    try {
+      expect(await drive(one)).toMatchObject({ state: "completed", above: two });
+    } finally {
+      RepoPush.prototype.status = status;
+    }
+    expect(uploads.size).toBe(2);
+  });
+
   it("discards a stored upload when the land is aborted before it is published", async () => {
     const [one] = await threeLayers();
     await undriven();
@@ -777,6 +808,28 @@ describe("stack lands under approval rules", () => {
       expect(await drive(one)).toMatchObject({ state: "completed" });
       for (const n of [one, two, three]) expect((await pull(n)).merged).toBe(true);
     });
+
+  it("drops the approvals of a layer pushed to before the land retargets it", async () => {
+    await ruleset({});
+    const [one, two] = await threeLayers();
+    await approve(one, two);
+    await undriven();
+    await inRepo(stub(), (r: RepoDO) => {
+      r.mergeHooks = {
+        beforeFinish: async () => {
+          r.mergeHooks = {};
+          await commitOn("b", [{ path: "b2.txt", content: "b2\n" }], "Push to b");
+        },
+      };
+    });
+    await land(one);
+    expect(await drive(one)).toMatchObject({
+      state: "paused",
+      pause: { reason: "head_drift", number: two },
+    });
+    expect((await pull(two)).base.ref).toBe("main");
+    expect(await approvals(two)).toMatchObject({ approvals: 0, satisfied: false });
+  });
 
   it("still drops the approvals of a layer someone retargets by hand", async () => {
     await ruleset({});

@@ -190,6 +190,8 @@ interface Options {
 
 type ActiveRebase = HeadRebase & {
   readonly revision: number;
+  /** The pull request's generation it was planned in: a reopened one is rebased again. */
+  readonly generation: number;
   /** Its push, once stored: indexed over as many slices as it takes, then committed. */
   readonly upload?: StoredUpload;
 };
@@ -227,7 +229,7 @@ export interface StackLandDeps {
   /** Retargets from `from` to `to` (done when already there) while `guard` holds, checked with the change. */
   readonly retarget: (
     number: number,
-    change: { readonly from: string; readonly to: string },
+    change: { readonly from: string; readonly to: string; readonly expectedHead: string },
     actor: RefActor,
     guard: () => boolean,
   ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly code: string }>;
@@ -862,7 +864,11 @@ export class StackLands {
     const below = land.plan.layers[land.position];
     const from = below && this.deps.pulls.get(below.number)?.headRef;
     if (!from) return this.#later(row, this.deps.policy().retryMs);
-    const done = await this.#retarget(row, action.number, from, action.baseRef);
+    const done = await this.#retarget(row, action.number, {
+      from,
+      to: action.baseRef,
+      expectedHead: action.expectedHeadSha,
+    });
     if (done === "later") return this.#later(row, this.deps.policy().retryMs);
     if (done.ok) return this.#advance(job, row, land, { ...issued, type: "retargeted" });
     return this.#advance(
@@ -880,16 +886,15 @@ export class StackLands {
   async #retarget(
     row: Row,
     number: number,
-    from: string,
-    to: string,
+    change: { readonly from: string; readonly to: string; readonly expectedHead: string },
   ): Promise<"later" | { readonly ok: true } | { readonly ok: false; readonly code: string }> {
     const pull = this.deps.pulls.get(number);
     if (pull?.state !== "open") return { ok: false, code: "wrong_state" };
-    if (pull.baseRef === to) return { ok: true };
-    if (pull.baseRef !== from) return { ok: false, code: "base_changed" };
+    if (pull.baseRef === change.to) return { ok: true };
+    if (pull.baseRef !== change.from) return { ok: false, code: "base_changed" };
     const changed = await this.deps.retarget(
       number,
-      { from, to },
+      change,
       { ...this.#actor(row), via: "api" },
       this.#atStep(row),
     );
@@ -1027,7 +1032,12 @@ export class StackLands {
         ),
       });
     const rebase = row.rebase_json ? (JSON.parse(row.rebase_json) as ActiveRebase) : null;
-    if (rebase && (rebase.revision !== target.revision || rebase.number !== target.number)) {
+    if (
+      rebase &&
+      (rebase.revision !== target.revision ||
+        rebase.number !== target.number ||
+        rebase.generation !== pull.generation)
+    ) {
       await dropping({});
       return this.#later(row, 0);
     }
@@ -1064,6 +1074,7 @@ export class StackLands {
         rebase_json: JSON.stringify({
           ...plan.rebase,
           revision: target.revision,
+          generation: pull.generation,
         } satisfies ActiveRebase),
       });
     }
@@ -1079,6 +1090,7 @@ export class StackLands {
               const next: ActiveRebase = {
                 ...keepRebased(git, active, made, at, this.deps.rebasePolicy()),
                 revision: active.revision,
+                generation: active.generation,
               };
               const stored = this.#store(job, current, { rebase_json: JSON.stringify(next) });
               if (!stored) throw new NotOwned();

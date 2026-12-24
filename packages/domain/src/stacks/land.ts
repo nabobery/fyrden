@@ -166,6 +166,7 @@ export type StackLandAction =
       readonly revision: number;
       readonly number: number;
       readonly baseRef: string;
+      readonly expectedHeadSha: string;
     }
   | {
       readonly type: "rebase_next";
@@ -779,8 +780,16 @@ export function nextStackLandAction(state: StackLandState): StackLandAction | nu
         expectedHeadSha: layer.expectedHeadSha,
         expectedBaseRef: trunk,
       };
-    case "retarget_next":
-      return { type: "retarget_next", revision, number: requireNext(state).number, baseRef: trunk };
+    case "retarget_next": {
+      const next = requireNext(state);
+      return {
+        type: "retarget_next",
+        revision,
+        number: next.number,
+        baseRef: trunk,
+        expectedHeadSha: next.expectedHeadSha,
+      };
+    }
     case "rebase_next": {
       const next = requireNext(state);
       if (next.upstreamSha === null)
