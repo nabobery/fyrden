@@ -105,3 +105,7 @@ fyrden pr merge 1 --method squash
 ```
 
 See [CLI and SDK](cli-and-sdk.md).
+
+## Stacked pull requests
+
+When one pull request targets another pull request's head branch in the same repository, Fyrden tracks the chain as a stack and can merge and rebase its layers bottom-first with a durable land executor. See [Stacked pull requests](stacked-pull-requests.md) and [Agent recipes](agent-recipes.md#review-and-land-a-stack).
