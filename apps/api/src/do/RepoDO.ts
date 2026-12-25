@@ -1792,11 +1792,10 @@ export class RepoDO extends MigratingDO {
   async #copyVisibility(): Promise<boolean> {
     const state = this.events.visibilityState();
     if (!state) return false;
-    await syncDirectoryVisibility(this.env, this.#repoId(), {
+    return syncDirectoryVisibility(this.env, this.#repoId(), {
       ...state,
       epoch: this.events.epochGen(),
     });
-    return true;
   }
 
   /**

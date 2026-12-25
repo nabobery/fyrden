@@ -1022,8 +1022,9 @@ const OF_CURRENT_EPOCH = (repo: string, epoch: string) =>
  * the two writes. When the copy leaves the repository not public, every
  * runner of its owner (as the directory has it now) searches again: its
  * queued jobs may have become claimable. Answers whether the directory
- * took it. Cached entries keep the visibility they were read with for
- * their bound: no access is decided from an entry's visibility.
+ * holds it now: it took it, or already had this visibility at the copy's
+ * count or a later one. Cached entries keep the visibility they were read
+ * with for their bound: no access is decided from an entry's visibility.
  */
 export async function syncDirectoryVisibility(
   env: Env,
@@ -1050,7 +1051,13 @@ export async function syncDirectoryVisibility(
       )
       .bind(repoId, state.gen),
   ]);
-  return (updated?.meta.changes ?? 0) > 0;
+  if ((updated?.meta.changes ?? 0) > 0) return true;
+  metrics?.count("d1.query", { db: "directory", op: "repo_visibility" });
+  const held = await db
+    .prepare("SELECT visibility, visibility_gen FROM repos WHERE id = ?1")
+    .bind(repoId)
+    .first<{ visibility: string; visibility_gen: number }>();
+  return held?.visibility === state.visibility && held.visibility_gen >= state.gen;
 }
 
 /**
