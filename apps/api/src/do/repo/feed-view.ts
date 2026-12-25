@@ -22,7 +22,8 @@ import type { RepoReviewComments } from "./review-comments.js";
  * it was found so; or the account's ACL at `(epochGen, aclVersion)`, as
  * pulled at `until`), so the reader's feed may forget it up to then;
  * `denied`, but on nothing a feed may forget it by (an object without an
- * account); `unknown`, not known (no usable ACL snapshot: a pull failed;
+ * account, or a repository that has been public, which a reader with no
+ * role may have read only as public: its items stay, hidden); `unknown`, not known (no usable ACL snapshot: a pull failed;
  * or a transfer moves it, its old account rid of those who go with it).
  */
 export type FeedViewDenial =
@@ -91,6 +92,12 @@ export interface FeedViewDeps {
   readonly reviewComments: RepoReviewComments;
   /** The count of the repository's visibility changes while it is public; undefined while not. */
   readonly publicGen: () => number | undefined;
+  /**
+   * Whether the repository has been public (or begun to be): a reader with
+   * no role may have read it only because it was, so a denial now is no
+   * loss a feed forgets it by.
+   */
+  readonly everPublic: () => boolean;
   /** No read: the repository is gone or going. */
   readonly refusesReads: () => boolean;
   readonly isTransferring: () => boolean;
@@ -162,7 +169,7 @@ export class RepoFeedView {
       const denial: FeedViewDenial =
         basis === "unknown" || this.deps.isTransferring()
           ? { kind: "unknown" }
-          : basis === "none"
+          : basis === "none" || this.deps.everPublic()
             ? { kind: "denied" }
             : {
                 kind: "lost",

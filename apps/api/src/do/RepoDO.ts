@@ -1177,6 +1177,7 @@ export class RepoDO extends MigratingDO {
         const state = this.events.visibilityState();
         return state?.visibility === "public" ? state.gen : undefined;
       },
+      everPublic: () => (this.events.visibilityState()?.gen ?? 0) > 0,
       refusesReads: () => this.#refusesReads(),
       isTransferring: () => this.events.isTransferring(),
       epoch: () => this.events.epochGen(),

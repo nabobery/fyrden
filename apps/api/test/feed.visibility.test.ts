@@ -207,11 +207,14 @@ describe("a feed or inbox read only because its repository is public", () => {
 
   beforeEach(async () => {
     [owner, reader] = [await user(), await user()];
+    // An organization's: the reader's denial is by its ACL, which it never had a role in.
+    const login = uniqueId("org").slice(0, 39);
+    await ok(api("POST", "/admin/organizations", admin.token, { login, admin: owner.handle }));
     const made = await json<{ id: string; name: string }>(
-      api("POST", "/user/repos", owner.token, { name: uniqueId("r") }),
+      api("POST", `/orgs/${login}/repos`, owner.token, { name: uniqueId("r") }),
     );
     repoId = made.body.id;
-    path = `/repos/${owner.handle}/${made.body.name}`;
+    path = `/repos/${login}/${made.body.name}`;
     await ok(api("POST", `${path}/issues`, owner.token, { title: "shown" }));
     conversation = await runInDurableObject(stubOf(repoId), (_: RepoDO, state) =>
       String(
@@ -221,10 +224,26 @@ describe("a feed or inbox read only because its repository is public", () => {
       ),
     );
     await visibility("public");
-    // Pull request threads, never checked for deletion, one with no member to read.
+    // Pull request threads, never checked for deletion, one with no member to read; told before
+    // the ACL snapshot the repository decides with was pulled, as a feed's are once it is pulled
+    // again.
+    const pulledAt = await runInDurableObject(stubOf(repoId), (_: RepoDO, state) =>
+      state.storage.sql
+        .exec<{ at: number | null }>("SELECT max(pulled_at) AS at FROM acl_snapshot")
+        .one(),
+    );
+    expect(pulledAt.at).not.toBeNull();
+    const occurredAt = (pulledAt.at ?? 0) - 1;
     await env.USER.getByName(reader.principalId).applyFeed([
-      entry({ repoId, thread: 7, version: 1, member: null, principal: reader.principalId }),
-      entry({ repoId, thread: 8, version: 2, principal: reader.principalId }),
+      entry({
+        repoId,
+        thread: 7,
+        version: 1,
+        member: null,
+        principal: reader.principalId,
+        occurredAt,
+      }),
+      entry({ repoId, thread: 8, version: 2, principal: reader.principalId, occurredAt }),
       entry({
         repoId,
         thread: 1,
@@ -232,6 +251,7 @@ describe("a feed or inbox read only because its repository is public", () => {
         version: 3,
         conversation,
         principal: reader.principalId,
+        occurredAt,
       }),
     ]);
   });
@@ -252,6 +272,13 @@ describe("a feed or inbox read only because its repository is public", () => {
   const NOTHING = { feed: [200, 0], sync: [200, 0], inbox: [200, 0] };
 
   it("shows it while the repository stays public", async () => {
+    expect(await answers()).toEqual({ feed: [200, 3], sync: [200, 3], inbox: [200, 1] });
+  });
+
+  it("keeps it while the repository is private, and shows it again once public", async () => {
+    await visibility("private");
+    expect(await answers()).toEqual(NOTHING);
+    await visibility("public");
     expect(await answers()).toEqual({ feed: [200, 3], sync: [200, 3], inbox: [200, 1] });
   });
 

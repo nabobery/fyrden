@@ -87,7 +87,8 @@ import { FreshAccess, type FreshDecision } from "./access.js";
  * A check that finds the feed's owner itself cannot read a repository (it
  * is gone, or the owner's own access says so by an ACL snapshot the
  * repository decided with; not a token's limits, nor a check that could
- * not be sure) makes the feed forget that repository's items, as losing
+ * not be sure, nor one of a repository that has been public) makes the
+ * feed forget that repository's items, as losing
  * access does, up to when that snapshot was pulled and never past a newer
  * one (see `Feed.purge`): so however many such items come first, the next
  * answer gets past them, and no cursor ever names one. An answer that
