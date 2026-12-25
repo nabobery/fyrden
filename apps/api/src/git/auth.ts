@@ -235,7 +235,15 @@ async function anonymousRead(c: GitContext, owner: string, name: string): Promis
         ...NO_STORE,
       }),
     };
-  const repo = await resolveRepo(c.env, owner, name, { metrics: c.get("metrics") });
+  let repo: RepoEntry | undefined;
+  try {
+    repo = await resolveRepo(c.env, owner, name, { metrics: c.get("metrics") });
+  } catch (error) {
+    c.get("log").warn("an anonymous git repository lookup failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return refused;
+  }
   if (!repo) return refused;
   const shown = await publicDetailsOf(c.env, repo.id, c.get("metrics"), c.get("log"));
   if (!shown) return refused;

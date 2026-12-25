@@ -4,12 +4,13 @@
 // Off, a request with no credential is answered as it always was.
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { MemoryWaitTimeoutError } from "@fyrden/adapters-cloudflare/git";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { lsRefsHooks } from "../src/git/advertise.js";
 import { fetchPlanHooks } from "../src/git/fetch/plan.js";
-import { resolveRepo } from "../src/repos/directory.js";
+import { forgetResolved, resolveRepo } from "../src/repos/directory.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { basic } from "./helpers/git-http.js";
 import { callTool } from "./helpers/mcp.js";
@@ -145,11 +146,12 @@ async function shape(res: Response, name: string, text?: string) {
 
 afterEach(() => {
   delete lsRefsHooks.beforeSnapshot;
+  delete lsRefsHooks.beforePeel;
   delete fetchPlanHooks.beforeSnapshot;
   delete fetchPlanHooks.afterSnapshot;
 });
 
-type Hold = "beforeSnapshot" | "afterSnapshot";
+type Hold = "beforeSnapshot" | "afterSnapshot" | "beforePeel";
 
 /** Holds the next `hooks[at]` until `release`; `holding` once it is held. */
 function holdSnapshot<H extends Partial<Record<Hold, () => Promise<void> | void>>>(
@@ -456,6 +458,112 @@ describe("anonymous reads", () => {
       expect(secret.headers).toContain("cache-control: no-store");
     }
   });
+
+  /** `env.DIRECTORY` whose `method` throws, as a D1 that cannot answer does. */
+  const directoryFailing = (method: "withSession" | "prepare") =>
+    new Proxy(env.DIRECTORY, {
+      get(inner, prop) {
+        if (prop === method)
+          return () => {
+            throw new Error("D1 unavailable");
+          };
+        const value = Reflect.get(inner, prop);
+        return typeof value === "function" ? value.bind(inner) : value;
+      },
+    });
+
+  it("answers a repository whose directory lookup fails as for a missing one", async () => {
+    const both = { ...READS, ...GIT };
+    const missing = uniqueId("r");
+    for (const ask of [
+      (name: string, o: Record<string, unknown>) => getRepo(name, { ...both, ...o }),
+      (name: string, o: Record<string, unknown>) => lsRefs(name, { ...both, ...o }),
+    ]) {
+      forgetResolved(owner.handle, shown);
+      const failed = await shape(
+        (await ask(shown, { DIRECTORY: directoryFailing("withSession") })).res,
+        shown,
+      );
+      expect(failed).toEqual(await shape((await ask(missing, {})).res, missing));
+    }
+  });
+
+  it("answers a repository whose star count fails as for a missing one", async () => {
+    const missing = uniqueId("r");
+    const failed = await shape(
+      (await getRepo(shown, { ...READS, DIRECTORY: directoryFailing("prepare") })).res,
+      shown,
+    );
+    expect(failed).toEqual(await shape((await getRepo(missing, READS)).res, missing));
+  });
+
+  it.each([
+    { caller: "an anonymous", status: 401, signedIn: false },
+    { caller: "a signed-in", status: 404, signedIn: true },
+  ])(
+    "refuses $caller fetch whose memory wait runs out after the repository is made private",
+    async ({ status, signedIn }) => {
+      const stranger = await user();
+      const branch = await json<{ commit: { sha: string } }>(
+        api("GET", `/repos/${owner.handle}/${shown}/branches/main`, owner.token),
+      );
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered = () => {};
+      const waiting = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      // The plan's wait for memory, held until the repository is private, then out of time.
+      fetchPlanHooks.beforeSnapshot = async () => {
+        delete fetchPlanHooks.beforeSnapshot;
+        entered();
+        await held;
+        throw new MemoryWaitTimeoutError(1024, 60_000);
+      };
+      const fetching = call(
+        `/${owner.handle}/${shown}.git/git-upload-pack`,
+        lsRefsInit(
+          signedIn
+            ? { "CF-Connecting-IP": IP, Authorization: basic(stranger.token) }
+            : { "CF-Connecting-IP": IP },
+          fetchBody(branch.body.commit.sha),
+        ),
+        GIT,
+      );
+      await waiting;
+      await makePrivateAndCommit(shown);
+      release();
+      expect((await fetching).res.status).toBe(status);
+    },
+  );
+
+  it.each([
+    { caller: "an anonymous", status: 401, signedIn: false },
+    { caller: "a signed-in", status: 404, signedIn: true },
+  ])(
+    "refuses $caller ls-refs whose repository is made private while its tags are peeled",
+    async ({ status, signedIn }) => {
+      const stranger = await user();
+      const peel = holdSnapshot(lsRefsHooks, "beforePeel");
+      const body = "0014command=ls-refs\n0017object-format=sha1\n00010009peel\n000csymrefs\n0000";
+      const listing = call(
+        `/${owner.handle}/${shown}.git/git-upload-pack`,
+        lsRefsInit(
+          signedIn
+            ? { "CF-Connecting-IP": IP, Authorization: basic(stranger.token) }
+            : { "CF-Connecting-IP": IP },
+          body,
+        ),
+        GIT,
+      );
+      await peel.holding;
+      await makePrivateAndCommit(shown);
+      peel.release();
+      expect((await listing).res.status).toBe(status);
+    },
+  );
 
   it("answers an anonymous fetch whose repository object fails as for a missing repository", async () => {
     const branch = await json<{ commit: { sha: string } }>(

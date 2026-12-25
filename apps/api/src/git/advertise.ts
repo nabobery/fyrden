@@ -50,6 +50,8 @@ async function peeledFor(deps: AdvertiseDeps, oids: readonly Oid[]): Promise<Map
 export const lsRefsHooks: {
   /** Before the refs are read and checked against a grant. */
   beforeSnapshot?: () => Promise<void> | void;
+  /** After the refs are read, before their annotated tags are peeled. */
+  beforePeel?: () => Promise<void> | void;
 } = {};
 
 /**
@@ -69,11 +71,14 @@ export async function lsRefsResponse(
   const snapshot = refStore.readRefsSync(include && { include });
   let peeled: Map<string, Oid>;
   try {
+    await lsRefsHooks.beforePeel?.();
     peeled = await peeledFor(deps, peelCandidates(snapshot, args));
   } catch (error) {
     if (error instanceof PeelBudgetExceeded) return errPacket(PEEL_BUDGET_MESSAGE);
     throw error;
   }
+  // Peeling awaited the packs: what it read answers only while the grant still holds.
+  if (granted && !granted()) return null;
   return encodeLsRefs(snapshot, args, peeled);
 }
 
