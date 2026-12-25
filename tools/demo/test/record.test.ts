@@ -14,14 +14,14 @@ afterEach(async () => {
 });
 
 describe.runIf(hasVhs)("record, with VHS installed", () => {
-  it("keeps a tape's secrets out of the error when VHS fails after its Env lines", async () => {
+  it("keeps a tape's secrets out of the error when VHS fails after its Env lines (a wait for text the tape never prints)", async () => {
     work = await mkdtemp(join(tmpdir(), "fyrden-record-"));
     const failure = await record(work, "fails", {
       output: join(work, "fails.gif"),
       env: { AGENT_TOKEN: MARKER },
       secrets: [MARKER],
       setup: [],
-      script: ["Type 'sleep 600'", "Enter", "Wait@1s"],
+      script: ["Wait+Screen@1s /never-on-screen/"],
     }).then(
       () => undefined,
       (error: unknown) => error,
