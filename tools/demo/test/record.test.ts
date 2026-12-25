@@ -21,13 +21,14 @@ describe.runIf(hasVhs)("record, with VHS installed", () => {
       env: { AGENT_TOKEN: MARKER },
       secrets: [MARKER],
       setup: [],
-      script: ["Type 'sleep 5'", "Enter", "Wait@1s"],
+      script: ["Type 'sleep 600'", "Enter", "Wait@1s"],
     }).then(
       () => undefined,
       (error: unknown) => error,
     );
     expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toContain("vhs");
-    expect((failure as Error).message).not.toContain(MARKER);
+    const { message } = failure as Error;
+    expect(message).toContain("Env AGENT_TOKEN=[redacted]");
+    expect(message).not.toContain(MARKER);
   }, 60_000);
 });
