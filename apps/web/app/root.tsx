@@ -22,6 +22,7 @@ import { AccountMenu } from "./components/account-menu.js";
 import { CommandPalette } from "./components/command-palette.js";
 import { Message } from "./components/message.js";
 import { type SessionUser, signedInUser } from "./lib/api.server.js";
+import { BRAND_MARK } from "./lib/brand-mark.js";
 import { api } from "./lib/cloudflare.server.js";
 import { logServerError } from "./lib/log-error.server.js";
 import { type ThemeMode, themeModeOf, themePreference } from "./lib/theme.js";
@@ -131,10 +132,21 @@ function ThemeControl() {
 
 function BrandMark() {
   return (
-    <svg className="brand-mark" width="28" height="28" viewBox="0 0 40 40" aria-hidden="true">
-      <rect className="brand-mark-tile" width="40" height="40" rx="10" />
-      <path className="brand-mark-beam" d="M16 25 36 9v16Z" />
-      <circle className="brand-mark-lamp" cx="14" cy="25" r="5.5" />
+    <svg
+      className="brand-mark"
+      width="28"
+      height="28"
+      viewBox={`0 0 ${BRAND_MARK.size} ${BRAND_MARK.size}`}
+      aria-hidden="true"
+    >
+      <rect
+        className="brand-mark-tile"
+        width={BRAND_MARK.size}
+        height={BRAND_MARK.size}
+        rx={BRAND_MARK.tileRadius}
+      />
+      <path className="brand-mark-beam" d={BRAND_MARK.beam} />
+      <circle className="brand-mark-lamp" {...BRAND_MARK.lamp} />
     </svg>
   );
 }

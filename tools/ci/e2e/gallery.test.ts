@@ -9,8 +9,9 @@
 // does it).
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { BrowserContextOptions, Locator, Page } from "@playwright/test";
+import type { BrowserContextOptions, Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { highlighted, pullFilesDrawn, settle, stackShown } from "./gallery-drawn.js";
 import {
   type Atlas,
   BLOB_PATH,
@@ -70,12 +71,6 @@ interface Screen {
 
 const R = `/${OWNER}/${REPO}`;
 const IN_REPO = `${OWNER}/${REPO} · Fyrden`;
-const highlightedDiffs = (page: Page, within: Page | Locator = page) =>
-  within
-    .locator('[data-highlighter]:not([data-drawn="text"])')
-    .filter({ has: page.locator('diffs-container [style*="--diffs-token-light"]') });
-const highlighted = (page: Page) =>
-  see(page.locator(".markdown pre > code span").first()).toBeAttached();
 const SCREENS: readonly Screen[] = [
   {
     name: "home-signed-out",
@@ -124,29 +119,14 @@ const SCREENS: readonly Screen[] = [
     title: (a) => `${OPEN_PULL_TITLE} · Pull request #${a.pulls.open} · ${IN_REPO}`,
     signedIn: true,
     forcedColors: true,
-    drawn: (page) => see(page.getByRole("navigation", { name: "Stack" })).toBeVisible(),
+    drawn: stackShown,
   },
   {
     name: "pull-files",
     path: (a) => `${R}/pull/${a.pulls.open}/files`,
     title: () => `Files · ${OPEN_PULL_TITLE} · ${IN_REPO}`,
     signedIn: true,
-    drawn: async (page) => {
-      // Each file is drawn as it nears the viewport and let go far from it: brought into view in
-      // turn, then the top, where only the first is sure to stay drawn.
-      const files = page.locator("section.file");
-      await see(files).toHaveCount(2);
-      for (const file of await files.all()) {
-        await file.scrollIntoViewIfNeeded();
-        await see(highlightedDiffs(page, file)).toHaveCount(1, { timeout: FILE_VIEW_SETTLED_MS });
-      }
-      await page.evaluate(() =>
-        (globalThis as unknown as { scrollTo(x: number, y: number): void }).scrollTo(0, 0),
-      );
-      await see(highlightedDiffs(page, files.first())).toHaveCount(1, {
-        timeout: FILE_VIEW_SETTLED_MS,
-      });
-    },
+    drawn: pullFilesDrawn,
   },
   {
     name: "issue",
@@ -335,37 +315,6 @@ afterAll(async () => {
     await stack?.stop();
   }
 });
-
-async function settle(page: Page): Promise<void> {
-  await see(page.locator('[data-drawn="waiting"]')).toHaveCount(0, {
-    timeout: FILE_VIEW_SETTLED_MS,
-  });
-  await see(page.getByText("Drawing changes…")).toHaveCount(0, { timeout: FILE_VIEW_SETTLED_MS });
-  await see(page.locator(".markdown-source")).toHaveCount(0);
-  await page.evaluate(async () => {
-    const { document } = globalThis as unknown as {
-      document: {
-        fonts: { ready: Promise<unknown> };
-        getAnimations(): {
-          playState: string;
-          finished: Promise<unknown>;
-          effect: { getComputedTiming(): { endTime: number } } | null;
-        }[];
-      };
-    };
-    await document.fonts.ready;
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.playState === "running" &&
-            Number.isFinite(animation.effect?.getComputedTiming().endTime),
-        )
-        .map((animation) => animation.finished.catch(() => undefined)),
-    );
-  });
-}
 
 function widths(page: Page): Promise<{ scrollWidth: number; innerWidth: number }> {
   return page.evaluate(() => {

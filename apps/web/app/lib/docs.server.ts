@@ -136,8 +136,50 @@ export function llmsText(origin: string): string {
 }
 
 /**
+ * The root `robots.txt`: crawlers may read the landing page, the documentation, its twins,
+ * `llms.txt` and the sitemap, and nothing else. Repositories, accounts, settings, the API and
+ * MCP stay out, whatever a deployment makes public: its operator opens more if they choose.
+ * `/docs$` and `/docs/` rather than `/docs`, which would also match an account named `docsx`.
+ */
+export function robotsText(origin: string): string {
+  return [
+    "User-agent: *",
+    "Allow: /$",
+    "Allow: /docs$",
+    "Allow: /docs/",
+    "Allow: /llms.txt$",
+    "Allow: /sitemap.xml$",
+    "Disallow: /",
+    "",
+    `Sitemap: ${origin}/sitemap.xml`,
+    "",
+  ].join("\n");
+}
+
+const xmlEscaped = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.codePointAt(0)};`);
+
+/** The root `sitemap.xml`: every documentation page at `origin` (sitemaps.org's protocol). */
+export function sitemapXml(origin: string): string {
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...site.pages.map(
+      (p) => `  <url><loc>${xmlEscaped(`${origin}${pageUrl(p.page)}`)}</loc></url>`,
+    ),
+    "</urlset>",
+    "",
+  ].join("\n");
+}
+
+const SITE_FILES: Record<string, { type: string; body: (origin: string) => string }> = {
+  "/llms.txt": { type: "text/plain; charset=utf-8", body: llmsText },
+  "/robots.txt": { type: "text/plain; charset=utf-8", body: robotsText },
+  "/sitemap.xml": { type: "application/xml; charset=utf-8", body: sitemapXml },
+};
+
+/**
  * The answer, before React Router, under `/docs` and to
- * the root `llms.txt`: a GET or HEAD for a page's `.md` twin, the list or a
+ * the root `llms.txt`, `robots.txt` and `sitemap.xml`: a GET or HEAD for a page's `.md` twin, the list or a
  * page asked for as Markdown (`?format=markdown`, or an `Accept` preferring
  * it); 404 for a `.md` that is no published file and for any deeper path
  * that is no page, which a repository's routes would otherwise take
@@ -146,10 +188,11 @@ export function llmsText(origin: string): string {
 export function docsAnswer(request: Request): Response | undefined {
   const read = request.method === "GET" || request.method === "HEAD";
   const url = new URL(request.url);
-  if (url.pathname === "/llms.txt") {
+  const file = Object.hasOwn(SITE_FILES, url.pathname) ? SITE_FILES[url.pathname] : undefined;
+  if (file) {
     if (!read) return undefined;
-    const text = llmsText(url.origin);
-    return answer(request, text, { "Content-Type": "text/plain; charset=utf-8" }, hashOf(text));
+    const text = file.body(url.origin);
+    return answer(request, text, { "Content-Type": file.type }, hashOf(text));
   }
   const raw = underDocs(url.pathname);
   if (raw === undefined) return undefined;

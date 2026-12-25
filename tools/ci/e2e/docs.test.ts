@@ -75,6 +75,33 @@ describe("the documentation at the web origin", () => {
     expect(text).toContain(`(${stack.origin}/docs/decisions/0024-license.md)`);
   });
 
+  it("gives each page a head for search and link previews, its image served at this origin", async () => {
+    const html = await (await at("/docs/quickstart")).text();
+    const content = (attribute: string) =>
+      new RegExp(`<meta ${attribute} content="([^"]*)"`).exec(html)?.[1];
+    expect(html).toContain(`<link rel="canonical" href="${stack.origin}/docs/quickstart"/>`);
+    expect(html).toContain(
+      `<link rel="alternate" type="text/markdown" href="${stack.origin}/docs/quickstart.md"/>`,
+    );
+    expect(content('name="description"')).toBeTruthy();
+    expect(content('name="twitter:card"')).toBe("summary_large_image");
+    const image = content('property="og:image"') ?? "";
+    expect(image.startsWith(`${stack.origin}/`)).toBe(true);
+    const served = await fetch(image);
+    expect([served.status, served.headers.get("Content-Type")]).toEqual([200, "image/png"]);
+    const ld = /<script type="application\/ld\+json">([^<]*)<\/script>/.exec(html)?.[1] ?? "{}";
+    expect(JSON.parse(ld)).toMatchObject({ "@type": "TechArticle", headline: "Quickstart" });
+    expect(html.match(/<h1[ >]/g)).toHaveLength(1);
+  });
+
+  it("serves robots.txt and a sitemap of the docs at this origin", async () => {
+    const robots = await (await at("/robots.txt")).text();
+    expect(robots).toContain(`Sitemap: ${stack.origin}/sitemap.xml`);
+    const sitemap = await at("/sitemap.xml");
+    expect(sitemap.headers.get("Content-Type")).toBe("application/xml; charset=utf-8");
+    expect(await sitemap.text()).toContain(`<loc>${stack.origin}/docs/quickstart</loc>`);
+  });
+
   it("answers 404 for a page or twin that is not in docs/site", async () => {
     for (const path of [
       "/docs/nope",
