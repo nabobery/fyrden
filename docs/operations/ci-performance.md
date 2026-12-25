@@ -319,6 +319,33 @@ once. A test in `tools/ci` runs Vitest with the plugin on a fixture: the
 split follows the weights, every file runs once, and seeds still reorder
 the files.
 
+### Where an API test file's setup time goes (measured, not changed)
+
+Each API test file starts its own workerd runtime, and its setup files took
+a median 12.4 s a file on CI coverage shards (8 runs, 2026-12-15 to 24),
+about 6,000 s of the 9,300 s a run's files spend. Run
+[51736896343](https://github.com/nabobery/fyrden/actions/runs/51736896343)
+(branch `measure/api-setup-cost`, one hosted job per mode) timed 40 empty
+test files under different sets of setup files. Without coverage, one run of
+each set (40 files each; the full set run twice gave 420.4 s and 418.6 s):
+
+| Setup files | Setup, sum | Median a file | Job wall |
+|---|---|---|---|
+| all six | 420.4 s | 10.2 s | 168 s |
+| none | 0 | 0 | 23 s |
+| migrations only | 273.0 s | 6.5 s | 116 s |
+| live-memo only | 193.5 s | 4.6 s | 88 s |
+| all but live-memo | 421.9 s | 10.3 s | 168 s |
+| all but migrations | 311.5 s | 7.6 s | 131 s |
+
+Leaving out `live-memo.ts` (and the source modules it imports) saves
+nothing, because the other setup files load the same modules; applying the
+D1 migrations costs about 2.7 s a file once the rest is loaded. The rest is
+likely the module loading each fresh runtime repeats (not measured apart). Forty real test files
+with every setup file took 421.2 s of setup, and 416.0 s without
+`live-memo.ts`. The coverage job's two runs of the full set gave 378.9 s and
+578.0 s, too far apart to use.
+
 ## Candidate next steps
 
 - Measure the active job selection on hosted pull requests, including a
@@ -331,3 +358,6 @@ the files.
   that Turbo cannot replay would pay the restore.
 - `browseFixtures` (2.06 MiB, measured) is the next largest fixture every API
   file receives. Six files read it.
+- Applying the 96 D1 migrations costs about 2.7 s an API file (measured
+  above), about 20 runner-minutes a run. Applying a prebuilt schema instead
+  would need a check that it equals the migrations' result.
