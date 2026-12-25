@@ -84,7 +84,6 @@ describe("the documentation at the web origin", () => {
       "/docs/operations/limits",
       "/docs/decisions/ci-log-omissions.md",
       "/docs/ada/issues",
-      "/docs/ada/info/refs?service=git-upload-pack",
     ])
       expect([path, (await at(path)).status]).toEqual([path, 404]);
   });

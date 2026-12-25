@@ -123,6 +123,9 @@ describe("the published documentation", () => {
       const dir = await scratch({ ...SITE, [`decisions/${name}`]: "# Odd\n" });
       await expect(readDocs(dir), name).rejects.toThrow(/a published name is/);
     }
+    expect(() => buildSite(files({ ...SITE, "decisions/x.md.md": "# X\n" }))).toThrow(
+      /\/docs\/decisions\/x\.md would be read as a twin/,
+    );
     expect(() => buildSite(files({ ...SITE, "decisions/x.data.md": "# X\n" }))).toThrow(
       /reads \/docs\/decisions\/x\.data as a data request/,
     );
@@ -352,8 +355,6 @@ describe("the Markdown twins and llms.txt", () => {
       ["/docs/foo/issues", "GET"],
       ["/docs/foo/paths", "GET"],
       ["/docs/foo/pull/1", "GET"],
-      ["/docs/foo/info/refs?service=git-upload-pack", "GET"],
-      ["/docs/foo.git/git-receive-pack", "POST"],
       ["/docs/foo/issues", "POST"],
       ["/Docs/foo/issues", "GET"],
       ["/d%6fcs/foo/issues", "GET"],
@@ -369,6 +370,26 @@ describe("the Markdown twins and llms.txt", () => {
       "/docs/nope",
     ])
       expect(docsAnswer(ask(path)), path).toBeUndefined();
+  });
+
+  it("leave git's paths under /docs to fyrden-api, for an account that held the handle before", async () => {
+    for (const [path, method] of [
+      ["/docs/demo.git/info/refs?service=git-upload-pack", "GET"],
+      ["/docs/demo/git-receive-pack", "POST"],
+    ] as const) {
+      const sent: string[] = [];
+      const env = {
+        API: {
+          fetch: async (request: Request) => {
+            sent.push(new URL(request.url).pathname);
+            return new Response("refs");
+          },
+        },
+      } as unknown as Env;
+      const req = ask(path, {}, method) as Parameters<typeof worker.fetch>[0];
+      const res = await worker.fetch(req, env, {} as ExecutionContext);
+      expect([path, res.status, sent]).toEqual([path, 200, [new URL(path, ORIGIN).pathname]]);
+    }
   });
 
   it("give llms.txt a validator of what it says, which differs with the origin it names", () => {

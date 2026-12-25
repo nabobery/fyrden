@@ -177,6 +177,8 @@ export function buildSite(sources: readonly DocSource[]): DocsSite {
     const title = /^# (.+)$/m.exec(text)?.[1]?.trim();
     if (!title) throw new Error(`docs/site/${path} has no level-one heading`);
     const page = pageOfSource(path);
+    if (page.endsWith(".md"))
+      throw new Error(`docs/site/${path}: /docs/${page} would be read as a twin, not its page`);
     if (/(^|\/)_$|\.data$/.test(page))
       throw new Error(`docs/site/${path}: React Router reads /docs/${page} as a data request`);
     if (byPage.has(page)) throw new Error(`docs/site/${path} is a second page at /docs/${page}`);

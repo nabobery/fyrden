@@ -138,11 +138,11 @@ export function withMarkdownAlternate(request: Request, response: Response): Res
 
 export default {
   async fetch(request, env, ctx) {
-    const docs = docsAnswer(request);
-    if (docs) return docs;
     if (markdownTwinOf(request)) return (env.API as unknown as Fetcher).fetch(twinRequest(request));
     if (isApiPath(new URL(request.url).pathname))
       return (env.API as unknown as Fetcher).fetch(request);
+    const docs = docsAnswer(request);
+    if (docs) return docs;
     const archive = actionArchiveMiss(request);
     if (archive) return archive;
     const moved = dataSuffixRedirect(request);

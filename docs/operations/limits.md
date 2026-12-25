@@ -1998,8 +1998,8 @@ preferring Markdown, as above. The root `/llms.txt` lists every page's twin.
 Twins and `/llms.txt` are public: `Cache-Control: public, max-age=300` with
 an `ETag` (a 304 for a matching `If-None-Match`); the HTML pages stay
 `private, no-store`, since their header shows who is signed in. A path
-under `/docs` that is no page answers 404, before any repository route or
-git path could take it (`docs` is a reserved handle). A published file's
+under `/docs` that is no page answers 404, before any repository route could
+take it (`docs` is a reserved handle); git's paths still go to fyrden-api. A published file's
 name is letters, digits, `.`, `_` and `-`, and the build refuses a symbolic
 link anywhere from the repository's top down.
 

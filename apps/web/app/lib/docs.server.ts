@@ -136,12 +136,12 @@ export function llmsText(origin: string): string {
 }
 
 /**
- * The answer, before React Router and the API's paths, under `/docs` and to
+ * The answer, before React Router, under `/docs` and to
  * the root `llms.txt`: a GET or HEAD for a page's `.md` twin, the list or a
  * page asked for as Markdown (`?format=markdown`, or an `Accept` preferring
  * it); 404 for a `.md` that is no published file and for any deeper path
- * that is no page, which a repository's routes or git would otherwise take
- * (`docs` is a reserved handle). Undefined for the pages and the rest of the site.
+ * that is no page, which a repository's routes would otherwise take
+ * (`docs` is a reserved handle). The Worker sends git's paths to fyrden-api first. Undefined for the pages and the rest of the site.
  */
 export function docsAnswer(request: Request): Response | undefined {
   const read = request.method === "GET" || request.method === "HEAD";
@@ -159,7 +159,9 @@ export function docsAnswer(request: Request): Response | undefined {
   }
   const path = withoutTrailingSlashes(raw);
   const page = docPageAt(path);
-  const dataPage = path.endsWith(".data") ? docPageAt(path.slice(0, -".data".length)) : undefined;
+  const dataPage = path.endsWith(".data")
+    ? docPageAt(path.slice(0, path.endsWith("/_.data") ? -"/_.data".length : -".data".length))
+    : undefined;
   if (!page && !dataPage && path.includes("/")) return notFound(request);
   const asked =
     url.searchParams.get("format") === "markdown" || prefersMarkdown(request.headers.get("Accept"));
