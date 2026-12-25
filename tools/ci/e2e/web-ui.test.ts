@@ -601,6 +601,11 @@ describe("the web UI", () => {
       tabs.getByRole("link", { name: "Settings", exact: true }),
       "the current tab once the page narrows",
     ).toBeInViewport({ ratio: 1 });
+    const code = tabs.getByRole("link", { name: "Code", exact: true });
+    await code.focus();
+    await see(code).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 340, height: 800 });
+    await see(code, "the focused tab once the page changes width").toBeInViewport({ ratio: 1 });
     if (before) await page.setViewportSize(before);
   });
 
@@ -1052,6 +1057,22 @@ describe("the web UI", () => {
       await pressed.hover();
       await see(pressed).toHaveCSS("background-color", rgbOf(FJORD.dark.chrome.face));
       await see(pressed).toHaveCSS("color", rgbOf(FJORD.dark.chrome.faceFg));
+      await visitor.emulateMedia({ forcedColors: "active" });
+      await visitor.mouse.move(0, 0);
+      const fill = () =>
+        pressed.evaluate((button) => {
+          const { getComputedStyle } = globalThis as unknown as {
+            getComputedStyle(element: unknown): { backgroundColor: string; color: string };
+          };
+          const { backgroundColor, color } = getComputedStyle(button);
+          return [backgroundColor, color];
+        });
+      const resting = await fill();
+      expect(resting).not.toContain(rgbOf(FJORD.dark.chrome.face));
+      await pressed.hover();
+      expect(await fill(), "the pressed button under the pointer in forced colours").toEqual(
+        resting,
+      );
       await see(visitor).toHaveURL(`${origin}/`);
     } finally {
       await context.close();

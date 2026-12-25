@@ -53,8 +53,11 @@ export function RepoHeader({
     const current = strip?.children[TABS.findIndex(([tab]) => tab === active)];
     if (!strip || !(current instanceof HTMLElement)) return;
     const reveal = () => {
-      const start = current.offsetLeft;
-      const end = start + current.offsetWidth;
+      const focused = document.activeElement;
+      const shown =
+        focused instanceof HTMLElement && focused.parentElement === strip ? focused : current;
+      const start = shown.offsetLeft;
+      const end = start + shown.offsetWidth;
       if (start < strip.scrollLeft) strip.scrollLeft = start;
       else if (end > strip.scrollLeft + strip.clientWidth)
         strip.scrollLeft = end - strip.clientWidth;

@@ -40,6 +40,7 @@
     .filter-tabs a[aria-current="page"] {
       forced-color-adjust: none;
       background: Highlight;
+      box-shadow: none;
       color: HighlightText;
     }
   }

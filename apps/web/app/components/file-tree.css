@@ -51,8 +51,12 @@
   }
   .file-tree-name {
     display: flex;
+    justify-content: flex-end;
+    width: fit-content;
+    max-width: 100%;
     min-width: 0;
     white-space: pre;
+    tab-size: 1;
   }
   .file-tree-name-start {
     flex: 0 1 auto;

@@ -1751,6 +1751,68 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
           "page",
         );
         if (width === 1280) {
+          const tree = main.getByRole("navigation", { name: "Changed files" });
+          const names = [
+            "averylongfilename".repeat(5),
+            `${"界".repeat(12)}.ts`,
+            `${"\t".repeat(7)}x`,
+          ];
+          await tree
+            .locator("ul.file-tree")
+            .first()
+            .evaluate((list, deep) => {
+              const row = (name: string) => {
+                const cut = Math.max(0, [...name].length - 8);
+                const part = (text: string) => text.replaceAll("\t", "&#9;");
+                return (
+                  '<li class="file-tree-file" data-deep><a href="#file-0"><span class="file-tree-name">' +
+                  `<span class="file-tree-name-start">${part([...name].slice(0, cut).join(""))}</span>` +
+                  `<span class="file-tree-name-end">${part([...name].slice(cut).join(""))}</span></span></a>` +
+                  '<span class="file-tree-facts"><span class="file-status" data-status="modified" data-brief="true">M</span>' +
+                  '<span class="diffstat"><span class="added">+1,000</span> <span class="removed">−1,000</span></span>' +
+                  '<label class="viewed-mark"><input type="checkbox"><span class="viewed-mark-text">Viewed</span></label></span></li>'
+                );
+              };
+              const nested = (depth: number): string =>
+                depth === 0
+                  ? deep.map(row).join("")
+                  : `<li><details open class="disclosure"><summary>d${depth}</summary><ul class="file-tree">${nested(depth - 1)}<li class="file-tree-file"><a href="#file-0">sibling</a></li></ul></details></li>`;
+              list.insertAdjacentHTML("beforeend", nested(4));
+            }, names);
+          const rows = tree.locator("li[data-deep]");
+          await see(rows).toHaveCount(names.length);
+          const crowded = await rows.evaluateAll((items) =>
+            items.flatMap((item, at) => {
+              type Box = { left: number; right: number; top: number; bottom: number };
+              type Node = { querySelector(selector: string): Node; getBoundingClientRect(): Box };
+              const row = item as unknown as Node;
+              const [bounds, link, ending, facts] = [
+                row,
+                row.querySelector("a"),
+                row.querySelector(".file-tree-name-end"),
+                row.querySelector(".file-tree-facts"),
+              ].map((node) => node.getBoundingClientRect()) as [Box, Box, Box, Box];
+              const beside = facts.top < link.bottom && link.top < facts.bottom;
+              return [
+                ...(beside && facts.left < link.right
+                  ? [`row ${at + 1}: the name under its counts`]
+                  : []),
+                ...(ending.right > link.right + 1 || ending.right <= link.left
+                  ? [`row ${at + 1}: the name's ending out of sight`]
+                  : []),
+                ...(facts.right > bounds.right + 1 || facts.left < bounds.left
+                  ? [`row ${at + 1}: the counts outside the row`]
+                  : []),
+              ];
+            }),
+          );
+          expect(crowded).toEqual([]);
+          expect(await widest(), "files with a deep tree at 1280px").toBe(width);
+          await tree
+            .locator("ul.file-tree")
+            .first()
+            .evaluate((list) => list.lastElementChild?.remove());
+          await see(rows).toHaveCount(0);
           const rightOf = async (box: Promise<{ x: number; width: number } | null>) => {
             const at = await box;
             return at === null ? Number.NaN : at.x + at.width;
