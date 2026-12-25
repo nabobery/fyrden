@@ -59,28 +59,12 @@ Fyrden is an Apache-2.0, self-hostable Git code forge that runs entirely on your
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-pull-files-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-pull-files-light.png" />
-        <img src="docs/assets/screenshot-pull-files-light.png" alt="Fyrden pull request files tab showing diffs and inline review comments" />
-      </picture>
-      <br /><sub>Pull request diffs</sub>
-    </td>
-    <td width="50%">
-      <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-agents-dark.png" />
         <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-agents-light.png" />
         <img src="docs/assets/screenshot-agents-light.png" alt="Fyrden repository Agents tab showing active grants and the agent audit log" />
       </picture>
       <br /><sub>Repository Agents tab and audit log</sub>
     </td>
-  </tr>
-</table>
-
-<details>
-<summary>More screenshots: Connect agent guide and built-in documentation</summary>
-
-<table>
-  <tr>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-connect-agent-dark.png" />
@@ -88,6 +72,22 @@ Fyrden is an Apache-2.0, self-hostable Git code forge that runs entirely on your
         <img src="docs/assets/screenshot-connect-agent-light.png" alt="Fyrden Connect an agent page with MCP setup snippets and token exchange command" />
       </picture>
       <br /><sub>Connect an agent</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>More screenshots: pull request diffs and built-in documentation</summary>
+
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-pull-files-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-pull-files-light.png" />
+        <img src="docs/assets/screenshot-pull-files-light.png" alt="Fyrden pull request files tab showing diffs and inline review comments" />
+      </picture>
+      <br /><sub>Pull request diffs</sub>
     </td>
     <td width="50%">
       <picture>
@@ -176,10 +176,12 @@ node packages/cli/src/index.ts skills install
 |---|---|---|---|---|---|
 | Self-hostable | Yes | Paid (Enterprise Server) | Yes (CE and EE) | Yes | Yes |
 | Serverless with no idle servers | Yes | No | No | No | No |
-| Agents as separate principals with delegated scopes | Yes | Partial (GitHub Apps) | Partial (service accounts; Duo composite identity for flows, not user-minted scoped grants for external agents) | No in OSS (Enterprise adds agent bot accounts with their own permissions, not user delegation) | No |
+| User-delegated scopes for distinct agent identities | Yes (user-issued scoped grants) | Partial (GitHub Apps) | Partial (Duo composite identity on runners) | No in OSS (Enterprise bots use their own permissions) | No |
 | Built-in MCP server | Yes (`/mcp`) | Partial (hosted; local binary for GHES) | Yes (`/api/v4/mcp`) | Via separate binary (`gitea-mcp`) | Via third-party servers |
 | GitHub Actions-compatible CI | Partial (self-hosted runners; [compatibility](docs/ci/compatibility.md)) | Yes | No (GitLab CI/CD) | Partial (Gitea Actions) | Similar syntax, compatibility not guaranteed |
 | Licence | Apache-2.0 | Proprietary | MIT (CE) / proprietary (EE) | MIT | GPLv3+ |
+
+GitLab's [composite identity](https://docs.gitlab.com/user/duo_agent_platform/composite_identity/) combines the triggering user with an agent service account and covers external agents running on runners. In Fyrden, users issue scoped grants to agents themselves. [Gitea Enterprise](https://docs.gitea.com/enterprise/features/ai/managing/permissions/) adds agent bot accounts with their own repository permissions rather than user delegation.
 
 ## Quick start: deploy to your Cloudflare account
 
