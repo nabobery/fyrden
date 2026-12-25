@@ -297,7 +297,7 @@
   .choice-list > :is(div, p) > label {
     margin: 0;
     color: var(--fg);
-    font-weight: 600;
+    font-weight: 500;
   }
   .choice-list > :is(div, p) > br {
     display: none;
@@ -342,24 +342,13 @@
     .settings-nav {
       position: static;
       flex-direction: row;
+      flex-wrap: wrap;
       gap: var(--space-1);
-      margin-inline: calc(-1 * var(--gutter));
-      padding: var(--space-2) var(--gutter);
-      overflow-x: auto;
-      overscroll-behavior-x: contain;
-      scroll-padding-inline: var(--gutter);
-      scrollbar-width: none;
+      padding-bottom: var(--space-3);
       border-bottom: 1px solid var(--border);
     }
     .settings-nav a {
-      flex: none;
       min-height: var(--control);
-      white-space: nowrap;
-      overflow-wrap: normal;
-    }
-    .settings-nav a[aria-current="page"] {
-      /* biome-ignore lint/correctness/noUnknownProperty: scroll-initial-target (CSS Scroll Snap 2) is newer than Biome's property list */
-      scroll-initial-target: nearest;
     }
     .settings-section {
       margin-bottom: var(--space-7);

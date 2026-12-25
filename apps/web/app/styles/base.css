@@ -75,10 +75,11 @@ dialog.panel {
 .pager {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   margin: var(--space-4) 0;
 }
-.pager a {
+.pager > a {
   display: inline-flex;
   align-items: center;
   min-height: var(--control);
@@ -90,7 +91,7 @@ dialog.panel {
   font-weight: 600;
   text-decoration: none;
 }
-.pager a:hover {
+.pager > a:hover {
   background: var(--panel);
 }
 .muted {
