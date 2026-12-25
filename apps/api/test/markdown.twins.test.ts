@@ -682,6 +682,7 @@ describe("caps", () => {
     expect(codeSpan(" report.txt ")).toBe("`  report.txt  `");
     expect(codeSpan(" lead")).toBe("` lead`");
     expect(codeSpan("   ")).toBe("`   `");
+    expect(codeSpan(" \u00a0 ")).toBe("`  \u00a0  `");
     expect(codeSpan("plain")).toBe("`plain`");
     expect(codeSpan(" `tick` ")).toBe("``  `tick`  ``");
   });

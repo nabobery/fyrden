@@ -22,7 +22,7 @@ export function codeSpan(text: string): string {
   const flat = text.replace(CONTROLS, " ");
   const longest = Math.max(0, ...(flat.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longest + 1);
-  const spaced = flat.startsWith(" ") && flat.endsWith(" ") && flat.trim() !== "";
+  const spaced = flat.startsWith(" ") && flat.endsWith(" ") && /[^ ]/.test(flat);
   const pad = flat.startsWith("`") || flat.endsWith("`") || longest > 0 || spaced ? " " : "";
   return `${fence}${pad}${flat}${pad}${fence}`;
 }
