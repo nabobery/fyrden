@@ -1,0 +1,33 @@
+@layer components {
+  .coast-scene {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    z-index: -1;
+    width: 100%;
+    height: auto;
+    pointer-events: none;
+  }
+  .coast-scene-fade {
+    mask-type: alpha;
+  }
+  .coast-scene-light {
+    transform-origin: 1093px 172px;
+    transform: rotate(4deg);
+  }
+  @media (max-width: 47.99rem) {
+    .coast-scene-light {
+      transform: rotate(-10deg);
+    }
+  }
+  @media (max-width: 44rem) {
+    .coast-scene-gulls {
+      display: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .coast-scene {
+      display: none;
+    }
+  }
+}
