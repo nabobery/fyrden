@@ -469,7 +469,7 @@ jobs:
   # import jobs, concurrency slots, the API's workerd test setup or the shared
   # test helpers, and for paths the selector cannot place; the nightly
   # workflow runs ten passes against main. Nightly passes of both suites took
-  # 19 to 35 minutes.
+  # 25.7 to 48.6 minutes, p50 36.1 (80 passes, 2026-12-17 to 24).
   shuffle-whole:
     name: Shuffle guard, whole API suite, seed ${{ matrix.pass }}
     needs: [detect]
