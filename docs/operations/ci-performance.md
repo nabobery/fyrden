@@ -428,19 +428,21 @@ Locally, 20 empty test files on 4 workers, with only the migrations as setup
 
 On CI, run
 [51764601759](https://github.com/nabobery/fyrden/actions/runs/51764601759)
-(draft PR #396, one run) against run
+and [51770133046](https://github.com/nabobery/fyrden/actions/runs/51770133046)
+(draft PR #396) against run
 [51745008174](https://github.com/nabobery/fyrden/actions/runs/51745008174)
 (draft PR #395, one run), from the coverage shards' blob reports:
 
-| | #395 run | #396 run |
-|---|---|---|
-| Setup, sum over 449 files | 5,274 s | 4,643 s (450 files) |
-| Setup, median a file | 11.2 s | 9.6 s |
-| Same file, #396 minus #395 | | median −1.18 s, p25 −3.05, p75 +0.29 |
+| | #395 run | #396, first run | #396, second run |
+|---|---|---|---|
+| Setup, sum | 5,274 s (449 files) | 4,643 s (450 files) | 4,488 s (450 files) |
+| Setup, median a file | 11.2 s | 9.6 s | 9.35 s |
+| Same file, minus #395 | | median −1.18 s (p25 −3.05, p75 +0.29) | median −1.82 s (p25 −3.54, p75 +0.14) |
 
-320 of the 449 files set up faster. The saving is about half the 2.7 s the
-setup measurement predicted, and one run each. Shard wall times are not
-comparable: in the #396 run one coverage shard waited 17 minutes for a
+320 and 331 of the 449 files set up faster. The saving is a little over half
+the 2.7 s the setup measurement predicted. The baseline is one run; earlier
+coverage runs had a median 12.4 s of setup a file (8 runs). Shard wall times are not
+comparable: in the first #396 run one coverage shard waited 17 minutes for a
 runner.
 
 ## Candidate next steps
