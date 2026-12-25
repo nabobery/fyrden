@@ -287,7 +287,9 @@ nightly workflow's ten whole passes against `main`.
 
 The cost moves from 3 long jobs to 12 short ones (about 117 runner-minutes
 at the shard p50s, against about 94 for the whole passes), which compete for
-the 20 concurrent jobs. Not yet measured on CI.
+the 20 concurrent jobs. On draft PR #395, which selects six seeds, they
+waited a median 7.8 minutes for a runner (at most 12.8) and ran 7.7 to 12.8
+minutes; see "Measured on CI (draft PR #395)" below.
 
 ### API shards balanced by recorded time
 
@@ -317,6 +319,61 @@ lists the suite's files and fails unless the merged report has each exactly
 once. A test in `tools/ci` runs Vitest with the plugin on a fixture: the
 split follows the weights, every file runs once, and seeds still reorder
 the files.
+
+On draft PR #395 (one run) the shards' file time was 2280, 1675, 1913 and
+2490 seconds, against the record's 2321 to 2330: a file's time varies more
+from run to run than the split can even out. `push.pack-count-cap.test.ts`
+took 178 s against its recorded 107. The record still lists
+`runner.logs.viewers.test.ts` at 261 s, from before the parser change; it
+took 199 s on that run. Refresh the record after a few runs on `main`.
+
+### API coverage merged inside `check`
+
+The `api-coverage` job merged the four shards' blob reports and coverage.
+It needed a runner after the last shard ended: a median 7 seconds, but
+11.0 minutes at p95 (139 pull request runs, 2026-12-15 to 25), all of it on
+the required check's path. `check` now downloads the reports, fails unless
+all four are present, and merges them itself, after its gate on every other
+job.
+
+### The scripted runner test once, and the nightly matrices capped
+
+`tools/ci/runner/raw-live-logs.test.ts` drives the runner protocol from a
+scripted runner, not a release binary, so the runner job's 5.4.1 step leaves
+it out and the 6.0.0 step runs it. The nightly workflow is scheduled at 03:17
+UTC but GitHub started it between 09:05 and 10:26 UTC, while pull requests
+run. Its `shuffle` (10 jobs), `api-seeded` and `interop` matrices now run at
+most 4, 2 and 2 jobs at a time, so it holds fewer of the 20 runners; the
+nightly run takes longer in exchange.
+
+### Stored log text read in runs
+
+A live viewer reads a log chunk again from its start for each window, so the
+near-limit viewer test (a 24 MiB chunk of `\u0001` escapes) parses the chunk
+about 26 times. `readLogLines` passed each byte through the parser's state
+machine. It now consumes runs of plain ASCII and whole `\uXXXX` escapes in one
+loop and leaves the rest, and any escape split across reads, to the
+byte-at-a-time path. One 24 MiB read in Node took 311 ms before and 95 ms
+after; under Istanbul, 778 and 210 ms (3 runs each). The test under coverage
+took a median 105.4 s on CI before (8 runs, 97.5 to 160.3) and 67.8 s on
+draft PR #395 (one run); locally, 28.0 to 28.7 s before and 9.3 s after.
+
+### Measured on CI (draft PR #395)
+
+Run [51745008174](https://github.com/nabobery/fyrden/actions/runs/51745008174)
+(`16a338c`) changes the API's test setup, so it selected every job and six
+shuffle seeds: 43 jobs. One run, so these are a sample, not a median:
+
+| | Before (139 runs, 2026-12-15 to 25) | Draft PR #395 |
+|---|---|---|
+| `check` finished | p50 20.2 min | 17.1 min |
+| Slowest API coverage shard | p50 14.5 min (p25 10.8, p75 17.0; 103 runs) | 15.9 min |
+| Coverage shards' wait for a runner | | 0.1 min each |
+| `shuffle`, order-sensitive change | a whole-pass job alone ran 31.4 min p50 (3 jobs) | finished at 24.8 min |
+| Shuffle jobs' wait for a runner | | median 7.8, max 12.8 min |
+
+The shuffle check was the last to finish. Its 24 jobs started after the
+coverage shards and queued behind them for the 20 runners.
 
 ### Where an API test file's setup time goes (measured, not changed)
 
