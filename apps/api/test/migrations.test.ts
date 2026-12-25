@@ -2,7 +2,6 @@ import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
-/** Every schema object, each table's rows, and the migration log without its times. */
 async function contents(
   db: D1Database,
 ): Promise<{ schema: unknown[]; rows: Record<string, Record<string, unknown>[]> }> {
@@ -26,10 +25,15 @@ async function contents(
 }
 
 // Values the migrations make with randomblob() or unixepoch() are compared by type only.
-const DIRECTORY_GENERATED = {
+type Generated = Readonly<
+  Record<string, Readonly<Record<string, StringConstructor | NumberConstructor>>>
+>;
+
+const DIRECTORY_GENERATED: Generated = {
   live_budget_state: { incarnation: String, targets_incarnation: String },
   read_model_barriers: { since: Number },
 };
+const ORG_GENERATED: Generated = {};
 
 describe("the test setup's migrations", () => {
   it.for([
@@ -40,18 +44,21 @@ describe("the test setup's migrations", () => {
       env.DIRECTORY_MIGRATIONS,
       DIRECTORY_GENERATED,
     ],
-    ["fyrden-org", env.ORG_READ, env.REFERENCE_ORG, env.ORG_MIGRATIONS, {}],
+    ["fyrden-org", env.ORG_READ, env.REFERENCE_ORG, env.ORG_MIGRATIONS, ORG_GENERATED],
   ] as const)(
     "leave %s as applyD1Migrations does",
     async ([, db, reference, migrations, generated]) => {
+      expect(migrations.length).toBeGreaterThan(0);
+      expect((await contents(reference)).schema).toEqual([]);
       await applyD1Migrations(reference, migrations);
       const expected = await contents(reference);
+      expect(expected.rows.d1_migrations).toHaveLength(migrations.length);
       for (const [table, columns] of Object.entries(generated)) {
         const rows = expected.rows[table] ?? [];
         expect(rows).not.toHaveLength(0);
         for (const row of rows)
           for (const [column, type] of Object.entries(columns)) {
-            expect(row).toHaveProperty(column);
+            expect(row[column]).toEqual(expect.any(type));
             row[column] = expect.any(type);
           }
       }

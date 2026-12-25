@@ -406,14 +406,16 @@ with every setup file took 421.2 s of setup, and 416.0 s without
 
 `applyD1Migrations` (`@cloudflare/vitest-plugin` 1.4.12) sends one D1 batch
 per migration, 96 batches for each API test file.
-`test/setup/apply-migrations.ts` now calls `applyMigrations`
-(`test/helpers/migrations.ts`). It applies the same statements and writes the
+`apps/api/test/setup/apply-migrations.ts` now calls `applyMigrations`
+(`apps/api/test/helpers/migrations.ts`). It applies the same statements and writes the
 same `d1_migrations` log, in one batch for each database.
-`test/migrations.test.ts` applies the plugin's function to two empty databases.
+`apps/api/test/migrations.test.ts` applies the plugin's function to two empty databases.
 It then checks that the schema, every table's rows, and the migration log's
 names and order match the databases the setup migrated. Three seeded values
 come from `randomblob()` or `unixepoch()`, so the test compares them by type
-only. It fails if the setup skips the last migration or skips the log rows.
+only. It also checks that the reference databases start empty and that the plugin
+logged every migration. It fails if the setup skips the last migration or
+skips the log rows, or if the reference database is migrated beforehand.
 
 Locally, 20 empty test files on 4 workers, with only the migrations as setup
 (two runs of each):
