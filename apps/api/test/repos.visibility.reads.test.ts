@@ -116,22 +116,34 @@ function rerouted(wrap: (key: string, method: Method) => Method | undefined) {
  * `env.REPO` whose first access check (the repository object's answer of
  * the caller's role, or of one of `checks`) returns its answer only after
  * `flip` ran: by default, the repository made private and written to.
+ * `flipped` rethrows what `flip` threw (inside the request it would only
+ * fail the object's answer) and says it ran.
  */
 function flippedAfterAccessCheck(
   checks: readonly string[] = ["roleOf", "readerOf"],
   flip: () => Promise<void> = makePrivateAndWrite,
 ) {
-  let flipped = false;
-  return rerouted((key, method) =>
-    checks.includes(key) && !flipped
+  let ran = false;
+  let failed: { error: unknown } | undefined;
+  const REPO = rerouted((key, method) =>
+    checks.includes(key) && !ran
       ? async (...args) => {
           const answer = await method(...args);
-          flipped = true;
-          await flip();
+          ran = true;
+          await flip().catch((error: unknown) => {
+            failed = { error };
+          });
           return answer;
         }
       : undefined,
   );
+  return {
+    REPO,
+    flipped: () => {
+      if (failed) throw failed.error;
+      return ran;
+    },
+  };
 }
 
 /** Made private and written to, then public again. */
@@ -140,15 +152,27 @@ async function roundTrip(): Promise<void> {
   await ok(api("PUT", `${path}/visibility`, owner.token, { visibility: "public" }));
 }
 
-/** `env.REPO` whose `methods` reject. */
-const rejecting = (...methods: string[]) =>
-  rerouted((key) =>
+/** Public again, with what was written while private there. */
+async function expectRoundTripped(): Promise<void> {
+  const repo = await json<{ visibility: string; description: string | null }>(
+    ok(api("GET", path, owner.token)),
+  );
+  expect([repo.body.visibility, repo.body.description]).toEqual(["public", SECRET]);
+}
+
+/** `env.REPO` whose `methods` reject; `rejected` counts them. */
+function rejecting(...methods: string[]) {
+  let rejected = 0;
+  const REPO = rerouted((key) =>
     methods.includes(key)
       ? async () => {
+          rejected++;
           throw new Error("the repository object is unavailable");
         }
       : undefined,
   );
+  return { REPO, rejected: () => rejected };
+}
 
 /** A request to the app with `overrides` on its env: its status, headers and body as text. */
 async function call(url: string, init: RequestInit, overrides: Partial<Env> = {}) {
@@ -284,9 +308,9 @@ describe("a public read made private after its access check", () => {
     const shown = await call(`/api${rest(path)}`, bearer(stranger.token));
     expect([shown.status, leaks(shown.text)]).toEqual([200, false]);
 
-    const held = await call(`/api${rest(path)}`, bearer(stranger.token), {
-      REPO: flippedAfterAccessCheck(),
-    });
+    const flip = flippedAfterAccessCheck();
+    const held = await call(`/api${rest(path)}`, bearer(stranger.token), { REPO: flip.REPO });
+    expect(flip.flipped()).toBe(true);
     const missingName = uniqueId("r");
     const missing = await call(
       `/api${rest(`/repos/${owner.handle}/${missingName}`)}`,
@@ -306,7 +330,9 @@ describe("a public read made private after its access check", () => {
         });
       const shown = await call("/mcp", ask(name));
       expect([shown.status, shown.text.includes('"isError":true')]).toEqual([200, false]);
-      const held = await call("/mcp", ask(name), { REPO: flippedAfterAccessCheck() });
+      const flip = flippedAfterAccessCheck();
+      const held = await call("/mcp", ask(name), { REPO: flip.REPO });
+      expect(flip.flipped()).toBe(true);
       const missingName = uniqueId("r");
       const missing = await call("/mcp", ask(missingName));
       expect(leaks(held.text)).toBe(false);
@@ -317,9 +343,10 @@ describe("a public read made private after its access check", () => {
   it.each(READS)(
     "$op over REST refuses one made private and public again after its access check",
     async ({ rest }) => {
-      const held = await call(`/api${rest(path)}`, bearer(stranger.token), {
-        REPO: flippedAfterAccessCheck(undefined, roundTrip),
-      });
+      const flip = flippedAfterAccessCheck(undefined, roundTrip);
+      const held = await call(`/api${rest(path)}`, bearer(stranger.token), { REPO: flip.REPO });
+      expect(flip.flipped()).toBe(true);
+      await expectRoundTripped();
       const missingName = uniqueId("r");
       const missing = await call(
         `/api${rest(`/repos/${owner.handle}/${missingName}`)}`,
@@ -333,9 +360,9 @@ describe("a public read made private after its access check", () => {
   it.each(READS)(
     "$op over REST answers as for a missing repository when its object cannot say it stayed public",
     async ({ rest }) => {
-      const held = await call(`/api${rest(path)}`, bearer(stranger.token), {
-        REPO: rejecting("visibilityState"),
-      });
+      const unsure = rejecting("visibilityState");
+      const held = await call(`/api${rest(path)}`, bearer(stranger.token), { REPO: unsure.REPO });
+      expect(unsure.rejected()).toBeGreaterThan(0);
       const missingName = uniqueId("r");
       const missing = await call(
         `/api${rest(`/repos/${owner.handle}/${missingName}`)}`,
@@ -353,11 +380,14 @@ describe("a public read made private after its access check", () => {
       });
     const missingName = uniqueId("r");
     const missing = shape(await call("/mcp", ask(missingName)), missingName);
-    const unsure = await call("/mcp", ask(name), { REPO: rejecting("visibilityState") });
+    const rejected = rejecting("visibilityState");
+    const unsure = await call("/mcp", ask(name), { REPO: rejected.REPO });
+    expect(rejected.rejected()).toBeGreaterThan(0);
     expect(shape(unsure, name)).toEqual(missing);
-    const held = await call("/mcp", ask(name), {
-      REPO: flippedAfterAccessCheck(undefined, roundTrip),
-    });
+    const flip = flippedAfterAccessCheck(undefined, roundTrip);
+    const held = await call("/mcp", ask(name), { REPO: flip.REPO });
+    expect(flip.flipped()).toBe(true);
+    await expectRoundTripped();
     expect(leaks(held.text)).toBe(false);
     expect(shape(held, name)).toEqual(missing);
   });
@@ -368,7 +398,9 @@ describe("a public read made private after its access check", () => {
       return mcp(stranger.token, "resources/read", uri, { uri });
     };
     expect((await call("/mcp", ask(name))).text).toContain('"text":"a\\n"');
-    const held = await call("/mcp", ask(name), { REPO: flippedAfterAccessCheck() });
+    const flip = flippedAfterAccessCheck();
+    const held = await call("/mcp", ask(name), { REPO: flip.REPO });
+    expect(flip.flipped()).toBe(true);
     const missingName = uniqueId("r");
     const missing = await call("/mcp", ask(missingName));
     expect(leaks(held.text)).toBe(false);
@@ -403,7 +435,9 @@ describe("a public read made private after its access check", () => {
       false,
     ]);
 
-    const held = await call(url, init, { REPO: flippedAfterAccessCheck(["watchedBy"]) });
+    const flip = flippedAfterAccessCheck(["watchedBy"]);
+    const held = await call(url, init, { REPO: flip.REPO });
+    expect(flip.flipped()).toBe(true);
     expect([held.status, held.text.includes(name), starred(held.text)]).toEqual([
       200,
       false,
@@ -439,9 +473,9 @@ describe("a public read made private after its access check", () => {
   });
 
   it("still answers a collaborator", async () => {
-    const held = await call(`/api${path}/branches/main`, bearer(owner.token), {
-      REPO: flippedAfterAccessCheck(),
-    });
+    const flip = flippedAfterAccessCheck();
+    const held = await call(`/api${path}/branches/main`, bearer(owner.token), { REPO: flip.REPO });
+    expect(flip.flipped()).toBe(true);
     expect(held.status).toBe(200);
   });
 });
@@ -483,9 +517,11 @@ function holdSnapshot<K extends string>(
 
 describe("a signed-in stranger's git fetch of a repository made private", () => {
   it("lists no ref written after the access check, as for a missing repository", async () => {
+    const flip = flippedAfterAccessCheck();
     const held = await call(gitPath(name), uploadPack(stranger.token, LS_REFS), {
-      REPO: flippedAfterAccessCheck(),
+      REPO: flip.REPO,
     });
+    expect(flip.flipped()).toBe(true);
     const missingName = uniqueId("r");
     const missing = await call(gitPath(missingName), uploadPack(stranger.token, LS_REFS));
     expect([held.status, leaks(held.text)]).toEqual([404, false]);
@@ -493,9 +529,11 @@ describe("a signed-in stranger's git fetch of a repository made private", () => 
   });
 
   it("sends no pack once private after the access check", async () => {
+    const flip = flippedAfterAccessCheck();
     const held = await call(gitPath(name), uploadPack(stranger.token, fetchBody(commit)), {
-      REPO: flippedAfterAccessCheck(),
+      REPO: flip.REPO,
     });
+    expect(flip.flipped()).toBe(true);
     expect(held.status).toBe(404);
   });
 
@@ -505,14 +543,17 @@ describe("a signed-in stranger's git fetch of a repository made private", () => 
       [LS_REFS, "lsRefs"],
       [fetchBody(commit), "planFetch"],
     ] as const) {
+      const failing = rejecting(method);
       const held = await call(gitPath(name), uploadPack(stranger.token, body), {
-        REPO: rejecting(method),
+        REPO: failing.REPO,
       });
+      expect(failing.rejected()).toBe(1);
       const missing = await call(gitPath(missingName), uploadPack(stranger.token, body));
       expect(shape(held, name)).toEqual(shape(missing, missingName));
       const owned = await call(gitPath(name), uploadPack(owner.token, body), {
-        REPO: rejecting(method),
+        REPO: failing.REPO,
       });
+      expect(failing.rejected()).toBe(2);
       expect(owned.status).toBe(500);
     }
   });
