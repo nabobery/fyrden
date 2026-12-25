@@ -893,6 +893,7 @@ export async function getFeedOperation(
     },
   );
   const page = shown.slice(0, input.limit);
+  const delivery = await deliveryOf(ctx);
   await Promise.all([visibility.read(page.map(({ item }) => item)), visibility.forgetLost()]);
   await visibility.confirmPublic();
   // Up to an item whose repository reading its members made unknown (its ownership changed).
@@ -921,7 +922,7 @@ export async function getFeedOperation(
     next_cursor: next,
     head_cursor: next,
     coverage: partial || state.positions.length >= FEED_POLICY.coverage ? "partial" : "full",
-    delivery: await deliveryOf(ctx),
+    delivery,
     // Read on at once only after a full page: what the caller sees says so, never what it
     // does not (see the top).
     poll_after_ms: given.length === input.limit ? 0 : pollAfter(quiet),
@@ -954,6 +955,7 @@ export async function syncFeedOperation(ctx: OpContext): Promise<Output<typeof s
     (item) => item.seq,
   );
   const read = shown.slice(0, FEED_POLICY.syncItems);
+  const delivery = await deliveryOf(ctx);
   await Promise.all([visibility.read(read.map(({ item }) => item)), visibility.forgetLost()]);
   await visibility.confirmPublic();
   // Up to an item whose repository reading its members made unknown (its ownership changed): an
@@ -979,7 +981,7 @@ export async function syncFeedOperation(ctx: OpContext): Promise<Output<typeof s
     complete: !more,
     head_cursor: encodeFeedCursor(epoch, id),
     coverage: "full",
-    delivery: await deliveryOf(ctx),
+    delivery,
     poll_after_ms: FEED_POLL.baseMs,
   };
 }
@@ -1076,13 +1078,13 @@ export async function getFeedDigestOperation(
   );
   if (answer.status === "gone") throw notFound;
   if (answer.status === "recovering") throw recovering();
+  const logins = await loginsOf(ctx, [...new Set(answer.threads.flatMap((t) => t.actors))]);
   // Read only because it is public: shown only while it is public still at the count decided.
   if (owner.publicGen !== undefined) {
     const publicReads = new PublicReads();
     publicReads.admit(repo.id, owner.publicGen);
     if (!(await publicReads.stand(ctx.env, ctx.metrics))) throw notFound;
   }
-  const logins = await loginsOf(ctx, [...new Set(answer.threads.flatMap((t) => t.actors))]);
   return {
     repo: { id: repo.id, full_name: `${repo.ownerHandle}/${repo.name}` },
     subject: input.subject,
