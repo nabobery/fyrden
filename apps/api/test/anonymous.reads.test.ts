@@ -385,6 +385,39 @@ describe("anonymous reads", () => {
     expect((await fetching).res.status).toBe(401);
   });
 
+  it("lists no ref of an anonymous ls-refs whose repository is made private, written to and public again after it was let in", async () => {
+    const path = `/repos/${owner.handle}/${shown}`;
+    const visibility = async (to: string) =>
+      expect((await api("PUT", `${path}/visibility`, owner.token, { visibility: to })).status).toBe(
+        200,
+      );
+    let flipped = false;
+    const roundTrip = aroundMethod("publicDetails", async (publicDetails) => {
+      const admitted = await publicDetails();
+      if (flipped) return admitted;
+      flipped = true;
+      await visibility("private");
+      const main = await json<{ commit: { sha: string } }>(
+        api("GET", `${path}/branches/main`, owner.token),
+      );
+      expect(
+        (
+          await api("POST", `${path}/git/refs`, owner.token, {
+            ref: "refs/heads/written-while-private",
+            sha: main.body.commit.sha,
+          })
+        ).status,
+      ).toBe(201);
+      await visibility("public");
+      return admitted;
+    });
+    const { res } = await lsRefs(shown, { ...GIT, REPO: roundTrip });
+    expect(flipped).toBe(true);
+    const text = await res.text();
+    expect([res.status, text.includes("written-while-private")]).toEqual([401, false]);
+    expect((await lsRefs(shown, GIT)).res.status).toBe(200);
+  });
+
   it("counts no star given after the repository was made private", async () => {
     const starring = aroundMethod("publicDetails", async (publicDetails) => {
       const shownNow = await publicDetails();
