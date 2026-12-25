@@ -12,8 +12,7 @@ const vitestBin = join(
   "vitest.mjs",
 );
 
-/** The case files one real Vitest run of the fixture ran, in the order it ran them. */
-function ran(...args: string[]): string[] {
+function run(...args: string[]): { order: string[]; stdout: string } {
   const dir = mkdtempSync(join(tmpdir(), "fyrden-balanced-shards-"));
   const out = join(dir, "order");
   try {
@@ -23,16 +22,18 @@ function ran(...args: string[]): string[] {
       { env: { ...process.env, SHARD_ORDER_FILE: out }, encoding: "utf8" },
     );
     if (status !== 0) throw new Error(`vitest exited ${status}\n${stdout}\n${stderr}`);
-    return readFileSync(out, "utf8").trim().split("\n");
+    return { order: readFileSync(out, "utf8").trim().split("\n"), stdout };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+const ran = (...args: string[]) => run(...args).order;
 const shuffled = (shard: string, seed: number) =>
   ran(`--shard=${shard}`, "--sequence.shuffle.files", `--sequence.seed=${seed}`);
 
-describe("the API's balanced shards, in a real Vitest run", () => {
+// Each case starts Vitest several times.
+describe("the API's balanced shards, in a real Vitest run", { timeout: 60_000 }, () => {
   it("splits by recorded weight, heaviest first, an unrecorded file at the median", () => {
     expect(ran("--shard=1/2").sort()).toEqual(["a.case.ts", "d.case.ts", "h.case.ts"]);
     expect(ran("--shard=2/2").sort()).toEqual([
@@ -46,9 +47,16 @@ describe("the API's balanced shards, in a real Vitest run", () => {
 
   it("keeps Vitest's seeded file shuffle inside a shard", () => {
     const orders = [1, 2, 3, 4].map((seed) => shuffled("2/2", seed));
-    for (const order of orders) expect([...order].sort()).toEqual(ran("--shard=2/2").sort());
+    const members = ran("--shard=2/2").sort();
+    for (const order of orders) expect([...order].sort()).toEqual(members);
     expect(new Set(orders.map((order) => order.join())).size).toBeGreaterThan(1);
     expect(shuffled("2/2", 3)).toEqual(orders[2]);
+  });
+
+  it("leaves an unsharded run to Vitest, which prints the shuffle's seed", () => {
+    const { order, stdout } = run("--sequence.shuffle.files", "--sequence.seed=7");
+    expect(order).toHaveLength(8);
+    expect(stdout).toContain('Running tests with seed "7"');
   });
 });
 

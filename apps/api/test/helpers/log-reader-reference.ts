@@ -1,6 +1,5 @@
-// The stored-log parser as it was before readLogLines gained its fast path
-// over plain text and \uXXXX escapes: one byte at a time, text kept as an
-// array of code units. Tests compare the reader against it.
+// A byte-at-a-time stored-log parser, text kept as an array of code units:
+// the oracle the reader's tests compare it with.
 import { LOG_ROW_TOO_LARGE, type StoredLogLine } from "@fyrden/domain/ci";
 import { LOG_READER_POLICY } from "../../src/do/run/log-reader.js";
 

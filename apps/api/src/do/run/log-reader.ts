@@ -30,7 +30,6 @@ function invalid(): never {
   throw new Error("invalid stored log");
 }
 
-/** Each byte's value as an ASCII hex digit, or -1. */
 const HEX_DIGITS = Int8Array.from({ length: 256 }, (_, byte) =>
   byte >= 48 && byte <= 57
     ? byte - 48

@@ -697,11 +697,13 @@ describe("check's one-run-per-file check of the API shards", () => {
     expect(once(files, [...files].reverse())).toBe(true);
   });
 
-  it("fails when a file did not run, ran twice, or is not in the suite", () => {
+  it("fails when a file did not run, ran twice, is not in the suite, or is in two projects", () => {
     expect(once(files, files.slice(1))).toBe(false);
     expect(once(files, [...files, files[0] ?? ""])).toBe(false);
     expect(once(files, [...files, "/w/test/z.test.ts"])).toBe(false);
     expect(once([], [])).toBe(false);
+    const twice = [files[0] ?? "", ...files];
+    expect(once(twice, twice)).toBe(false);
   });
 });
 

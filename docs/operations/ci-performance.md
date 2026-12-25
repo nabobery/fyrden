@@ -287,8 +287,7 @@ nightly workflow's ten whole passes against `main`.
 
 The cost moves from 3 long jobs to 12 short ones (about 117 runner-minutes
 at the shard p50s, against about 94 for the whole passes), which compete for
-the 20 concurrent jobs. Hosted numbers for a selected pull request are in
-the draft pull request that made the change.
+the 20 concurrent jobs. Not yet measured on CI.
 
 ### API shards balanced by recorded time
 

@@ -330,7 +330,7 @@ describe("selectCi", () => {
     expect(selection.coveragePackages).toEqual(["@fyrden/ci-tools"]);
   });
 
-  // Whole shuffle passes: shared test code, and what the selector cannot place.
+  // Extra shuffle seeds: shared test code, and what the selector cannot place.
   it.each([
     ["pnpm-lock.yaml", false],
     ["pnpm-workspace.yaml", false],

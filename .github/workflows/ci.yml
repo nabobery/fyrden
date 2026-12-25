@@ -322,6 +322,7 @@ jobs:
           jq -r '.[].file' .vitest/inventory.json | sort > .vitest/inventory.txt
           jq -r '.testResults[].name' .vitest/merged.json | sort > .vitest/ran.txt
           test -s .vitest/inventory.txt || { echo "::error::no API test files listed"; exit 1; }
+          test -z "$(uniq -d .vitest/inventory.txt)" || { echo "::error::an API test file is in more than one project"; exit 1; }
           diff .vitest/inventory.txt .vitest/ran.txt || { echo "::error::the API shards did not run each test file once"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.detect.outputs.api == 'true'

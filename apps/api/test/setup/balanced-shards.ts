@@ -1,8 +1,7 @@
-// Splits the suite for `--shard=n/m` by each file's recorded time instead of
-// Vitest's path hash, which put both of the slowest files in one shard. Only
-// the split changes: the plugin keeps the sequencer Vitest chose (seeded file
+// Splits the suite for `--shard=n/m` by each file's recorded time. Only the
+// split changes: the plugin keeps the sequencer Vitest chose (seeded file
 // shuffling included) and replaces its `shard`. Runs in Node, in the config.
-import { relative } from "node:path";
+import { relative, sep } from "node:path";
 import type { Plugin } from "vitest/config";
 import type { TestSequencerConstructor, TestSpecification } from "vitest/node";
 import weights from "../shard-weights.json" with { type: "json" };
@@ -43,7 +42,14 @@ export function partition<T>(
   if (!Number.isSafeInteger(count) || count < 1) throw new Error(`shard count ${count}`);
   const unknown = median(Object.values(record));
   const weighed = items
-    .map((item) => ({ item, path: pathOf(item), weight: record[pathOf(item)] ?? unknown }))
+    .map((item) => {
+      const path = pathOf(item);
+      return {
+        item,
+        path,
+        weight: Object.hasOwn(record, path) ? (record[path] ?? unknown) : unknown,
+      };
+    })
     .sort((a, b) => b.weight - a.weight || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const shards = Array.from({ length: count }, () => ({ total: 0, items: [] as T[] }));
   for (const { item, weight } of weighed) {
@@ -62,6 +68,9 @@ export function balancedShards(record: ShardWeights = shardWeights(weights)): Pl
   return {
     name: "fyrden:balanced-shards",
     configureVitest({ vitest }) {
+      // Unsharded runs keep Vitest's own sequencer, which it checks by identity
+      // to print the shuffle seed.
+      if (!vitest.config.shard) return;
       // Called once for each project; the sequencer is the root's.
       const Chosen = vitest.config.sequence.sequencer;
       if (balanced.has(Chosen)) return;
@@ -71,7 +80,7 @@ export function balancedShards(record: ShardWeights = shardWeights(weights)): Pl
           if (!shard) return files;
           const shards = partition(
             files,
-            (spec) => relative(root, spec.moduleId),
+            (spec) => relative(root, spec.moduleId).split(sep).join("/"),
             record,
             shard.count,
           );
