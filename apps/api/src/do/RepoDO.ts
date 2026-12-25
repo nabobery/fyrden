@@ -501,8 +501,6 @@ function assetRefusal(code: string): AssetFailure {
   }
 }
 
-/** One repository: refs, packs, its events and audit log. Keyed by the immutable repo id. */
-/** A visibility change the directory did not take: sent again, it finishes. */
 const SYNC_PENDING = {
   ok: false,
   status: 503,
@@ -511,6 +509,7 @@ const SYNC_PENDING = {
     "The directory has not caught up with the repository's visibility. Send the change again, with a new key, to finish it.",
 } as const;
 
+/** One repository: refs, packs, its events and audit log. Keyed by the immutable repo id. */
 export class RepoDO extends MigratingDO {
   static readonly schema = repoSchema;
 
