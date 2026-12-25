@@ -256,6 +256,35 @@ describe("repos.visibility.set", () => {
     expect(feed.body.items).toEqual([]);
   });
 
+  it("refuses a watch by a user with no role, and keeps a former collaborator's watched items while private, gone once deleted", async () => {
+    expect((await setVisibility("public")).status).toBe(200);
+    await inRepo(stub(), (r: RepoDO) => {
+      r.watchAudiences = true;
+    });
+    const subscribe = () =>
+      api("PUT", `${path}/subscription`, stranger.token, { subscribed: true });
+    expect((await subscribe()).status).toBe(404);
+
+    const collaborator = `${path}/collaborators/${stranger.handle}`;
+    expect(
+      (await api("PUT", collaborator, owner.token, { permission: "pull" })).status,
+    ).toBeLessThan(300);
+    expect((await subscribe()).status).toBe(200);
+    await commentToFeeds();
+    expect((await api("DELETE", collaborator, owner.token)).status).toBeLessThan(300);
+    const read = async () =>
+      (await json<{ items: unknown[] }>(api("GET", "/feed", stranger.token))).body.items.length;
+    expect(await read()).toBe(1);
+
+    expect((await setVisibility("private")).status).toBe(200);
+    expect(await read()).toBe(0);
+    expect((await setVisibility("public")).status).toBe(200);
+    expect(await read()).toBe(1);
+
+    expect((await api("DELETE", path, owner.token)).status).toBe(200);
+    expect(await read()).toBe(0);
+  });
+
   it("refuses a warm public repository at once when only its object has been made private", async () => {
     expect((await setVisibility("public")).status).toBe(200);
     await participate(stranger);
