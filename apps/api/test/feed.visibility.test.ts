@@ -10,13 +10,14 @@ import {
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import type { OrgDO } from "../src/do/OrgDO.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { DIGEST_POLICY } from "../src/do/repo/digests.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { drain, PUSHED, pastSeal, startWindow, stubOf } from "./helpers/digests.js";
+import { entry } from "./helpers/feed.js";
 import { scopedToken } from "./helpers/principals.js";
 
 const SECRET = "secret";
@@ -99,12 +100,10 @@ async function sealed(repoId: string, number: number, actor: string) {
   return { window, epoch };
 }
 
-/**
- * `env.REPO` whose first `feedView` (the feed's decision) answers only
- * after `flip` ran.
- */
-function flippedAfterDecision(flip: () => Promise<void>) {
-  let flipped = false;
+type Method = (...args: unknown[]) => unknown;
+
+/** `env.REPO` whose stubs' methods `wrap` may replace (given the stub's own `method`). */
+function rerouted(wrap: (key: string, method: Method) => Method | undefined) {
   return new Proxy(env.REPO, {
     get(repos, prop) {
       if (prop === "getByName")
@@ -113,18 +112,9 @@ function flippedAfterDecision(flip: () => Promise<void>) {
           return new Proxy(stub, {
             get(target, key) {
               if (key === "then") return undefined;
-              const method = (...args: unknown[]) =>
-                (target as unknown as Record<string | symbol, (...a: unknown[]) => unknown>)[key]?.(
-                  ...args,
-                );
-              if (key === "feedView" && !flipped)
-                return async (...args: unknown[]) => {
-                  const answer = await method(...args);
-                  flipped = true;
-                  await flip();
-                  return answer;
-                };
-              return method;
+              const method: Method = (...args) =>
+                (target as unknown as Record<string | symbol, Method>)[key]?.(...args);
+              return (typeof key === "string" && wrap(key, method)) || method;
             },
           });
         };
@@ -132,6 +122,35 @@ function flippedAfterDecision(flip: () => Promise<void>) {
       return typeof value === "function" ? value.bind(repos) : value;
     },
   });
+}
+
+/**
+ * `env.REPO` whose first `feedView` (the feed's decision) answers only
+ * after `flip` ran; `flipped` rethrows what `flip` threw (inside the
+ * request it would only fail the repository's answer) and says it ran.
+ */
+function flippedAfterDecision(flip: () => Promise<void>) {
+  let ran = false;
+  let failed: { error: unknown } | undefined;
+  const REPO = rerouted((key, method) =>
+    key === "feedView" && !ran
+      ? async (...args) => {
+          const answer = await method(...args);
+          ran = true;
+          await flip().catch((error: unknown) => {
+            failed = { error };
+          });
+          return answer;
+        }
+      : undefined,
+  );
+  return {
+    REPO,
+    flipped: () => {
+      if (failed) throw failed.error;
+      return ran;
+    },
+  };
 }
 
 async function call(url: string, token: string, overrides: Partial<Env> = {}) {
@@ -166,13 +185,111 @@ describe("a digest read only because its repository is public", () => {
     const shown = await call(url, token);
     expect([shown.status, shown.text.includes('"title":"shown"')]).toEqual([200, true]);
 
-    const held = await call(url, token, {
-      REPO: flippedAfterDecision(async () => {
-        await ok(api("PUT", `${path}/visibility`, ownerToken, { visibility: "private" }));
-        await ok(api("PATCH", `${path}/issues/${number}`, ownerToken, { title: SECRET }));
-      }),
+    const flip = flippedAfterDecision(async () => {
+      await ok(api("PUT", `${path}/visibility`, ownerToken, { visibility: "private" }));
+      await ok(api("PATCH", `${path}/issues/${number}`, ownerToken, { title: SECRET }));
     });
+    const held = await call(url, token, { REPO: flip.REPO });
+    expect(flip.flipped()).toBe(true);
     expect([held.status, held.text.includes(SECRET)]).toEqual([404, false]);
     expect(JSON.parse(held.text)).toMatchObject({ code: "feed_digest_not_found" });
+  });
+});
+
+describe("a feed or inbox read only because its repository is public", () => {
+  let owner: Who;
+  let reader: Who;
+  let repoId: string;
+  let path: string;
+  let conversation: string;
+  const visibility = (to: "public" | "private") =>
+    ok(api("PUT", `${path}/visibility`, owner.token, { visibility: to }));
+
+  beforeEach(async () => {
+    [owner, reader] = [await user(), await user()];
+    const made = await json<{ id: string; name: string }>(
+      api("POST", "/user/repos", owner.token, { name: uniqueId("r") }),
+    );
+    repoId = made.body.id;
+    path = `/repos/${owner.handle}/${made.body.name}`;
+    await ok(api("POST", `${path}/issues`, owner.token, { title: "shown" }));
+    conversation = await runInDurableObject(stubOf(repoId), (_: RepoDO, state) =>
+      String(
+        state.storage.sql
+          .exec<{ c: string }>("SELECT conversation_id AS c FROM issues WHERE number = 1")
+          .one().c,
+      ),
+    );
+    await visibility("public");
+    // Pull request threads, never checked for deletion, one with no member to read.
+    await env.USER.getByName(reader.principalId).applyFeed([
+      entry({ repoId, thread: 7, version: 1, member: null, principal: reader.principalId }),
+      entry({ repoId, thread: 8, version: 2, principal: reader.principalId }),
+      entry({
+        repoId,
+        thread: 1,
+        subject: "issue",
+        version: 3,
+        conversation,
+        principal: reader.principalId,
+      }),
+    ]);
+  });
+
+  const answers = async (overrides: Partial<Env> = {}) => {
+    const feed = await call("/feed", reader.token, overrides);
+    const sync = await call("/feed/sync", reader.token, overrides);
+    const inbox = await call("/notifications", reader.token, overrides);
+    return {
+      feed: [feed.status, (JSON.parse(feed.text) as { items: unknown[] }).items.length],
+      sync: [sync.status, (JSON.parse(sync.text) as { items: unknown[] }).items.length],
+      inbox: [
+        inbox.status,
+        (JSON.parse(inbox.text) as { notifications: unknown[] }).notifications.length,
+      ],
+    };
+  };
+  const NOTHING = { feed: [200, 0], sync: [200, 0], inbox: [200, 0] };
+
+  it("shows it while the repository stays public", async () => {
+    expect(await answers()).toEqual({ feed: [200, 3], sync: [200, 3], inbox: [200, 1] });
+  });
+
+  it.each([
+    { made: "private", flip: (v: typeof visibility) => v("private").then(() => {}) },
+    {
+      made: "private and public again",
+      flip: async (v: typeof visibility) => {
+        await v("private");
+        await v("public");
+      },
+    },
+  ])("shows nothing of it once made $made after the feed decided it", async ({ flip }) => {
+    for (const read of ["/feed", "/feed/sync", "/notifications"]) {
+      const flipping = flippedAfterDecision(() => flip(visibility));
+      const held = await call(read, reader.token, { REPO: flipping.REPO });
+      expect(flipping.flipped()).toBe(true);
+      const body = JSON.parse(held.text) as { items?: unknown[]; notifications?: unknown[] };
+      expect([read, held.status, (body.items ?? body.notifications)?.length]).toEqual([
+        read,
+        200,
+        0,
+      ]);
+      await visibility("public");
+    }
+  });
+
+  it("shows nothing of it when the repository cannot say it stayed public", async () => {
+    let rejected = 0;
+    const REPO = rerouted((key) =>
+      key === "visibilityState"
+        ? async () => {
+            rejected++;
+            throw new Error("the repository object is unavailable");
+          }
+        : undefined,
+    );
+    expect(await answers({ REPO })).toEqual(NOTHING);
+    expect(rejected).toBeGreaterThanOrEqual(3);
   });
 });

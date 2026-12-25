@@ -153,8 +153,14 @@ function withFeedView(base: Env): Env {
           return new Proxy(stub, {
             get(inner, name) {
               if (name === "feedView") return view(repoId, stub);
+              if (name === "visibilityState" && directoryOnly.has(repoId))
+                return async () =>
+                  directoryPublic.has(repoId) ? { visibility: "public", gen: 1 } : "not_ready";
+              // Called through the stub: an RPC method's `bind` would be a call of its own.
               const value = Reflect.get(inner, name);
-              return typeof value === "function" ? value.bind(inner) : value;
+              return typeof value === "function"
+                ? (...args: unknown[]) => Reflect.apply(value, inner, args)
+                : value;
             },
           });
         };

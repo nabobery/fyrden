@@ -609,8 +609,26 @@ export class Visibility {
   }
 
   /**
+   * Before an answer: each repository decided readable only because it is
+   * public, no longer public at the count it was decided at (or whose
+   * object cannot say), is not known any more, so an answer stops at its
+   * first item.
+   */
+  async confirmPublic(): Promise<void> {
+    const publicReads = new PublicReads();
+    for (const [repoId, under] of this.#judgedUnder)
+      if (under.publicGen !== undefined) publicReads.admit(repoId, under.publicGen);
+    if (publicReads.empty) return;
+    const standing = await publicReads.standing(this.ctx.env, this.ctx.metrics);
+    for (const [repoId, under] of this.#judgedUnder)
+      if (under.publicGen !== undefined && !standing.has(repoId))
+        this.#decided.set(repoId, "unknown");
+  }
+
+  /**
    * `shown` up to its first item whose repository is no longer known to be
-   * readable (reading its members found its ownership changed).
+   * readable (reading its members found its ownership changed, or it is no
+   * longer public at the count decided: see `confirmPublic`).
    */
   stillShown(shown: Scanned): Scanned {
     const end = shown.findIndex(({ item }) => typeof this.#decided.get(item.repoId) !== "object");
@@ -875,6 +893,7 @@ export async function getFeedOperation(
   );
   const page = shown.slice(0, input.limit);
   await Promise.all([visibility.read(page.map(({ item }) => item)), visibility.forgetLost()]);
+  await visibility.confirmPublic();
   // Up to an item whose repository reading its members made unknown (its ownership changed).
   const given = visibility.stillShown(page);
   // Positions move by what the answer gives only: never by what it read and did not give.
@@ -935,6 +954,7 @@ export async function syncFeedOperation(ctx: OpContext): Promise<Output<typeof s
   );
   const read = shown.slice(0, FEED_POLICY.syncItems);
   await Promise.all([visibility.read(read.map(({ item }) => item)), visibility.forgetLost()]);
+  await visibility.confirmPublic();
   // Up to an item whose repository reading its members made unknown (its ownership changed): an
   // incomplete sync, as one its scan stopped.
   const items = visibility.stillShown(read);
