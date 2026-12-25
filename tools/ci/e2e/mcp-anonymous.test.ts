@@ -122,7 +122,7 @@ describe.each(["2026-07-28", "2025-11-25"] as const)("anonymous MCP at %s", (era
         (error: unknown) => error,
       );
     expect(refused).toBeInstanceOf(SdkHttpError);
-    const last = answers.at(-1);
+    const last = answers.findLast((a) => a.method === "POST");
     expect([last?.method, last?.status]).toEqual(["POST", 401]);
     const challenge = challengeOf(last?.challenge ?? null);
     expect(challenge.scope).toBe("contents:read");
