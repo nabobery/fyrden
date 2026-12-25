@@ -48,6 +48,8 @@ describe("the Markdown twins' routing", () => {
       ["/alice/d%65mo?format=markdown", {}],
       ["/alice/demo/issues/1//?format=markdown", {}],
       ["/alice/demo///", md],
+      ["/alice/demo/Issues/1.md", {}],
+      ["/alice/demo/PULL/3.md", {}],
       ["/alice/demo%2Edata?format=markdown", {}],
     ] as const) {
       const sent = await forwarded(ask(path, headers));
@@ -109,6 +111,8 @@ describe("the Markdown twins' routing", () => {
       ["text/markdown, text/html;q=0.9", true],
       ["text/markdown, */*;q=0.1", true],
       ["text/markdown;charset=utf-8", true],
+      ['text/markdown;charset="utf-8", text/html;q=0.5', true],
+      ['text/markdown;charset="UTF-8"', true],
       ["text/markdown;q=0.5;ext=1, text/html;q=0.4", true],
       ["TEXT/Markdown; Q=0.6, text/*;q=0.5", true],
       ["text/*;q=0.9, text/markdown;q=0.1", false],

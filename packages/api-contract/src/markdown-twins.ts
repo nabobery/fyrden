@@ -20,7 +20,7 @@ const NUMBER = /^[1-9][0-9]{0,15}$/;
 
 /**
  * `type`'s weight in `accept`: the q of the most specific range matching it (RFC 9110 12.5.1),
- * a range with parameters matching only as `charset=utf-8`; 0 when none does.
+ * a range with parameters matching only as `charset=utf-8`, quoted or not; 0 when none does.
  */
 function weight(accept: string, type: string): number {
   let best = -1;
@@ -29,7 +29,7 @@ function weight(accept: string, type: string): number {
     const [name = "", ...params] = range.split(";").map((part) => part.trim().toLowerCase());
     const at = params.findIndex((p) => p.startsWith("q="));
     const own = at < 0 ? params : params.slice(0, at);
-    if (own.some((p) => p.replace(/\s*=\s*/, "=") !== "charset=utf-8")) continue;
+    if (own.some((p) => p.replace(/\s*=\s*"?([^"]*)"?$/, "=$1") !== "charset=utf-8")) continue;
     const specificity =
       name === type
         ? 2 + own.length
@@ -101,10 +101,11 @@ function suffixed(path: string): MarkdownTwin | undefined {
   const at = repository(owner, repo);
   if (!at) return undefined;
   if (parts.length === 3 && section === "llms.txt") return { kind: "llms", ...at, form: "llms" };
-  if (parts.length !== 4 || (section !== "issues" && section !== "pull")) return undefined;
+  const kind = section?.toLowerCase();
+  if (parts.length !== 4 || (kind !== "issues" && kind !== "pull")) return undefined;
   const number = file?.endsWith(".md") ? file.slice(0, -3) : "";
   if (!isNumber(number)) return undefined;
-  return { kind: section === "pull" ? "pull" : "issue", ...at, number, form: "suffix" };
+  return { kind: kind === "pull" ? "pull" : "issue", ...at, number, form: "suffix" };
 }
 
 /**

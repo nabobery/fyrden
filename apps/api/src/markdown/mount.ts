@@ -127,15 +127,16 @@ async function pinnedOf(c: AppContext, repo: RepoSummary): Promise<Pinned | unde
     if (isNotFound(error)) return undefined;
     throw error;
   });
+  const file = readme?.type === "file" ? readme : undefined;
   const text =
-    readme?.type === "file" && readme.encoding === "base64" && readme.content !== undefined
-      ? utf8Text(readme.content)
-      : undefined;
+    file?.encoding === "base64" && file.content !== undefined ? utf8Text(file.content) : undefined;
+  // Too large to come inline (`encoding: none`): named, with a link, rather than left out.
+  const tooLarge = file?.encoding === "none";
   return {
     sha,
     entries: root.entries.map(({ type, path }) => ({ type, path })),
     more: root.next_cursor !== null,
-    ...(readme && text !== undefined && { readme: { path: readme.path, text } }),
+    ...(file && (text !== undefined || tooLarge) && { readme: { path: file.path, text } }),
   };
 }
 

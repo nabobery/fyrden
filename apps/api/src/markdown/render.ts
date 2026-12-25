@@ -22,7 +22,8 @@ export function codeSpan(text: string): string {
   const flat = text.replace(CONTROLS, " ");
   const longest = Math.max(0, ...(flat.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longest + 1);
-  const pad = flat.startsWith("`") || flat.endsWith("`") || longest > 0 ? " " : "";
+  const spaced = flat.startsWith(" ") && flat.endsWith(" ") && flat.trim() !== "";
+  const pad = flat.startsWith("`") || flat.endsWith("`") || longest > 0 || spaced ? " " : "";
   return `${fence}${pad}${flat}${pad}${fence}`;
 }
 
@@ -72,7 +73,8 @@ export interface Pinned {
   readonly entries: readonly RootEntry[];
   /** More root entries than `entries` holds. */
   readonly more: boolean;
-  readonly readme?: { readonly path: string; readonly text: string };
+  /** `text` undefined: a README too large to read inline, named and linked at `sha`. */
+  readonly readme?: { readonly path: string; readonly text: string | undefined };
 }
 
 export interface RepoView {
@@ -111,6 +113,10 @@ function facts(view: RepoView): string[] {
   ];
 }
 
+/** A file's page at the pinned commit. */
+const blobLink = (view: RepoView, path: string) =>
+  routablePath(`${repoPath(view.origin, view.repo)}/blob/${view.pinned?.sha}/${urlPath(path)}`);
+
 export function repoMarkdown(view: RepoView): string {
   const { pinned } = view;
   const lines = [...heading(view), ...facts(view)];
@@ -123,7 +129,9 @@ export function repoMarkdown(view: RepoView): string {
       lines.push(
         `## ${inline(pinned.readme.path)}`,
         "",
-        capBytes(pinned.readme.text, TWIN_README_MAX_BYTES),
+        pinned.readme.text === undefined
+          ? `[Truncated: this README is too large to include. Read it at ${blobLink(view, pinned.readme.path)}]`
+          : capBytes(pinned.readme.text, TWIN_README_MAX_BYTES),
         "",
       );
   }
@@ -151,7 +159,7 @@ export function llmsText(view: RepoView): string {
     for (const entry of pinned.entries)
       lines.push(
         entry.type === "file"
-          ? `- [${inline(entry.path)}](${routablePath(`${base}/blob/${pinned.sha}/${urlPath(entry.path)}`)})`
+          ? `- [${inline(entry.path)}](${blobLink(view, entry.path)})`
           : `- ${codeSpan(entryName(entry))}`,
       );
     if (pinned.more) lines.push("- (more entries not shown)");

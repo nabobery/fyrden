@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import {
   capBytes,
+  codeSpan,
   LLMS_TXT_MAX_BYTES,
   llmsText,
   TWIN_COMMENTS,
@@ -445,6 +446,36 @@ describe("generated Markdown", () => {
   });
 });
 
+describe("a README too large to read inline", () => {
+  it("is named with the truncation marker and a link to it at the commit, not dropped", async () => {
+    const name = uniqueId("r");
+    expect((await api("POST", "/user/repos", owner.token, { name })).status).toBe(201);
+    const at = `/repos/${owner.handle}/${name}`;
+    expect(
+      (
+        await api("POST", `${at}/file-commits`, owner.token, {
+          branch: "main",
+          message: "big",
+          changes: [{ path: "README.md", content: `# Big\n\n${"a".repeat(1024 * 1024 + 1)}\n` }],
+        })
+      ).status,
+    ).toBe(201);
+    const sha = (
+      await json<{ commit: { sha: string } }>(api("GET", `${at}/branches/main`, owner.token))
+    ).body.commit.sha;
+    const { res, text } = await get(
+      `/${owner.handle}/${name}?format=markdown`,
+      bearer(owner.token),
+    );
+    expect(res.status).toBe(200);
+    const lines = text.split("\n");
+    expect(lines).toContain("## README.md");
+    expect(lines).toContain(
+      `[Truncated: this README is too large to include. Read it at ${ORIGIN}/${owner.handle}/${name}/blob/${sha}/README.md]`,
+    );
+  });
+});
+
 describe("advertised URLs", () => {
   it("name a repository or file ending .data by %2Edata, so each is its page or twin, not a data request", async () => {
     const name = `${uniqueId("r")}.data`;
@@ -647,6 +678,14 @@ describe("credentials", () => {
 });
 
 describe("caps", () => {
+  it("keeps a code span's own leading and trailing spaces, which CommonMark strips one of", () => {
+    expect(codeSpan(" report.txt ")).toBe("`  report.txt  `");
+    expect(codeSpan(" lead")).toBe("` lead`");
+    expect(codeSpan("   ")).toBe("`   `");
+    expect(codeSpan("plain")).toBe("`plain`");
+    expect(codeSpan(" `tick` ")).toBe("``  `tick`  ``");
+  });
+
   it("cuts a document at its byte cap on a character boundary, the marker within the cap", () => {
     const text = "é".repeat(100);
     // The marker takes 54 bytes of 101: 47 are left, which ends within an "é" (2 bytes each).

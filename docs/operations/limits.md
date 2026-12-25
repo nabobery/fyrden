@@ -1933,8 +1933,8 @@ tie, or `*/*` alone, is the page). Only an issue's and a pull request's twin als
 at `.md` (`/issues/{n}.md`, `/pull/{n}.md`); no file route takes `.md`.
 A path is a twin's only where its HTML page would be that repository's,
 issue's or pull request's, as React Router matches it: segments decoded,
-`issues` and `pull` in any case, trailing slashes ignored (never after
-`llms.txt` or `.md`), a `.data` path not a page, and the owner, name and number those pages accept. A twin's
+`issues` and `pull` in any case (the `.md` suffix and `llms.txt` only in
+lower case), trailing slashes ignored (never after `llms.txt` or `.md`), a `.data` path not a page, and the owner, name and number those pages accept. A twin's
 path takes precedence over every other route but those under reserved
 handles (such as `/api`), the Artifact Twirp router's included. fyrden-web
 forwards each to fyrden-api unchanged, at the same URL (so a DPoP proof
@@ -1978,7 +1978,7 @@ within the cap.
 |---|---|---|
 | `llms.txt` | 128 KiB (131,072 bytes) | Proposed |
 | A twin | 256 KiB | Proposed |
-| A repository twin's README | 64 KiB, UTF-8 text only | Proposed |
+| A repository twin's README | 64 KiB, UTF-8 text only; one too large to read inline (over 1 MiB) is named with a truncation line linking to it | Proposed |
 | Root entries in a repository twin and `llms.txt` | The first 1,000 (one page) | Proposed |
 | Comments in an issue's or pull request's twin | The oldest 100 (one page) | Proposed |
 
