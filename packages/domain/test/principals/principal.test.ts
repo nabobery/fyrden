@@ -24,7 +24,10 @@ describe("isReservedHandle", () => {
       expect(isReservedHandle(h)).toBe(true);
     },
   );
-  it.each(["alice", "mcperson", "apis", "authors"])("leaves %s", (h) => {
+  it.each(["docs", "Docs", "DOCS", "dOcS"])("reserves %s for the documentation's pages", (h) => {
+    expect(isReservedHandle(h)).toBe(true);
+  });
+  it.each(["alice", "mcperson", "apis", "authors", "docsite", "doc"])("leaves %s", (h) => {
     expect(isReservedHandle(h)).toBe(false);
   });
 });

@@ -1,9 +1,10 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { reactRouter } from "@react-router/dev/vite";
 import { defineConfig } from "vite";
+import { docsSite } from "./docs-site.js";
 
 export default defineConfig({
-  plugins: [cloudflare({ viteEnvironment: { name: "ssr" } }), reactRouter()],
+  plugins: [cloudflare({ viteEnvironment: { name: "ssr" } }), reactRouter(), docsSite()],
   // Module workers keep the diff renderer's highlighter worker small: its
   // WebAssembly engine (never used: the JavaScript one is) stays a chunk of
   // its own, loaded only on demand, instead of being inlined (measured: 836

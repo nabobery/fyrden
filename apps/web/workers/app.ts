@@ -2,6 +2,7 @@ import { markdownTwinOf, routablePath, twinnedPage } from "@fyrden/api-contract/
 import { SESSION_COOKIE } from "@fyrden/api-contract/session";
 import { createRequestHandler, RouterContextProvider, type ServerBuild } from "react-router";
 import { cloudflareContext } from "../app/lib/cloudflare.server.js";
+import { docsAnswer, docsTwinOf } from "../app/lib/docs.server.js";
 import { tail } from "./tail.js";
 
 const requestHandler = createRequestHandler(
@@ -109,16 +110,26 @@ function twinRequest(request: Request): Request {
   return new Request(request, { headers });
 }
 
+function repositoryTwin(url: URL): string | undefined {
+  const page = twinnedPage(url.pathname);
+  if (!page) return undefined;
+  const base = `${url.origin}/${page.owner}/${page.repo}`;
+  return page.kind === "repo"
+    ? `${routablePath(base)}?format=markdown`
+    : `${base}/${page.kind === "pull" ? "pull" : "issues"}/${page.number}.md`;
+}
+
+function docsTwin(url: URL): string | undefined {
+  const twin = docsTwinOf(url.pathname);
+  return twin && `${url.origin}${twin}`;
+}
+
 /** A page's HTML answer naming its Markdown twin (`Link`), which `Accept` selects (`Vary`). */
 export function withMarkdownAlternate(request: Request, response: Response): Response {
   const url = new URL(request.url);
-  const page = twinnedPage(url.pathname);
-  if (!page || !response.headers.get("Content-Type")?.startsWith("text/html")) return response;
-  const base = `${url.origin}/${page.owner}/${page.repo}`;
-  const twin =
-    page.kind === "repo"
-      ? `${routablePath(base)}?format=markdown`
-      : `${base}/${page.kind === "pull" ? "pull" : "issues"}/${page.number}.md`;
+  if (!response.headers.get("Content-Type")?.startsWith("text/html")) return response;
+  const twin = docsTwin(url) ?? repositoryTwin(url);
+  if (twin === undefined) return response;
   const answer = new Response(response.body, response);
   answer.headers.append("Vary", "Accept");
   answer.headers.append("Link", `<${twin}>; rel="alternate"; type="text/markdown"`);
@@ -130,6 +141,8 @@ export default {
     if (markdownTwinOf(request)) return (env.API as unknown as Fetcher).fetch(twinRequest(request));
     if (isApiPath(new URL(request.url).pathname))
       return (env.API as unknown as Fetcher).fetch(request);
+    const docs = docsAnswer(request);
+    if (docs) return docs;
     const archive = actionArchiveMiss(request);
     if (archive) return archive;
     const moved = dataSuffixRedirect(request);

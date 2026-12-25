@@ -1,0 +1,169 @@
+import site from "virtual:fyrden-docs";
+import { prefersMarkdown } from "@fyrden/api-contract/markdown-twins";
+import { type DocPage, pageUrl, twinUrl } from "./docs.js";
+import { withoutTrailingSlashes } from "./types.js";
+
+export { site as docs };
+
+const bySource = new Map(site.pages.map((p) => [p.source, p]));
+const byPage = new Map(site.pages.map((p) => [p.page, p]));
+
+export const DOCS_CACHE = "public, max-age=300";
+
+/** The page at `path` under `/docs/` (trailing slashes ignored), else undefined. */
+export function docPageAt(path: string): DocPage | undefined {
+  return byPage.get(withoutTrailingSlashes(path));
+}
+
+const decoded = (segment: string) => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+};
+
+/**
+ * The path under `/docs/` of `pathname`, its segments decoded and its first
+ * `docs` in any case, as React Router matches it; "" for `/docs`. A segment
+ * that decodes to a slash names no page, as React Router keeps it one segment.
+ */
+function underDocs(pathname: string): string | undefined {
+  const [first = "", ...rest] = pathname.slice(1).split("/").map(decoded);
+  if (first.toLowerCase() !== "docs") return undefined;
+  return rest.some((segment) => segment.includes("/")) ? "\0/\0" : rest.join("/");
+}
+
+export function docsTwinOf(pathname: string): string | undefined {
+  const path = underDocs(pathname);
+  const page = path === undefined ? undefined : docPageAt(path);
+  return page && twinUrl(page.source);
+}
+
+function notFound(request: Request): Response {
+  return new Response(request.method === "HEAD" ? null : "Not found.\n", {
+    status: 404,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+function answer(
+  request: Request,
+  body: string,
+  headers: Record<string, string>,
+  etag: string,
+): Response {
+  const all = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": DOCS_CACHE,
+    Vary: "Accept",
+    ETag: etag,
+    ...headers,
+  };
+  const condition = request.headers.get("If-None-Match");
+  const matches =
+    condition !== null &&
+    (condition.trim() === "*" ||
+      condition.split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag));
+  if (matches) return new Response(null, { status: 304, headers: all });
+  return new Response(request.method === "HEAD" ? null : body, { headers: all });
+}
+
+function twin(request: Request, page: DocPage): Response {
+  const origin = new URL(request.url).origin;
+  return answer(
+    request,
+    page.markdown,
+    {
+      "Content-Type": "text/markdown; charset=utf-8",
+      Link: `<${origin}${pageUrl(page.page)}>; rel="alternate"; type="text/html"`,
+    },
+    page.etag,
+  );
+}
+
+const sectionOf = (source: string) => source.slice(0, source.lastIndexOf("/") + 1);
+
+function hashOf(text: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const hex = (n: number) => (n >>> 0).toString(16).padStart(8, "0");
+  return `"${hex(h2)}${hex(h1)}"`;
+}
+
+/** The root `llms.txt`: every page's twin, the README's list first (llmstxt.org's layout). */
+export function llmsText(origin: string): string {
+  const link = (title: string, source: string, summary?: string) =>
+    `- [${title}](${origin}${twinUrl(source)})${summary ? `: ${summary}` : ""}`;
+  const listed = new Set(["README.md", ...site.nav.map((n) => n.source)]);
+  const index = bySource.get("README.md");
+  const sections = new Map<string, DocPage[]>();
+  for (const page of site.pages) {
+    if (listed.has(page.source)) continue;
+    const section = sectionOf(page.source);
+    sections.set(section, [...(sections.get(section) ?? []), page]);
+  }
+  return [
+    "# Fyrden",
+    "",
+    `> ${site.summary}`,
+    "",
+    `Each repository has its own at \`${origin}/{owner}/{repo}/llms.txt\`.`,
+    "",
+    "## Docs",
+    "",
+    ...(index ? [link(index.title, index.source)] : []),
+    ...site.nav.map((n) => link(n.label, n.source, n.summary)),
+    ...[...sections].flatMap(([section, pages]) => [
+      "",
+      `## ${bySource.get(`${section}README.md`)?.title ?? section}`,
+      "",
+      ...pages.map((p) => link(p.title, p.source)),
+    ]),
+    "",
+  ].join("\n");
+}
+
+/**
+ * The answer, before React Router, under `/docs` and to
+ * the root `llms.txt`: a GET or HEAD for a page's `.md` twin, the list or a
+ * page asked for as Markdown (`?format=markdown`, or an `Accept` preferring
+ * it); 404 for a `.md` that is no published file and for any deeper path
+ * that is no page, which a repository's routes would otherwise take
+ * (`docs` is a reserved handle). The Worker sends git's paths to fyrden-api first. Undefined for the pages and the rest of the site.
+ */
+export function docsAnswer(request: Request): Response | undefined {
+  const read = request.method === "GET" || request.method === "HEAD";
+  const url = new URL(request.url);
+  if (url.pathname === "/llms.txt") {
+    if (!read) return undefined;
+    const text = llmsText(url.origin);
+    return answer(request, text, { "Content-Type": "text/plain; charset=utf-8" }, hashOf(text));
+  }
+  const raw = underDocs(url.pathname);
+  if (raw === undefined) return undefined;
+  if (raw.endsWith(".md")) {
+    const page = read ? bySource.get(raw) : undefined;
+    return page ? twin(request, page) : notFound(request);
+  }
+  const path = withoutTrailingSlashes(raw);
+  const page = docPageAt(path);
+  const dataPage = path.endsWith(".data")
+    ? docPageAt(path.slice(0, path.endsWith("/_.data") ? -"/_.data".length : -".data".length))
+    : undefined;
+  if (!page && !dataPage && path.includes("/")) return notFound(request);
+  const asked =
+    url.searchParams.get("format") === "markdown" || prefersMarkdown(request.headers.get("Accept"));
+  return page && read && asked ? twin(request, page) : undefined;
+}
