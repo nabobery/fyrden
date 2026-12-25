@@ -115,10 +115,7 @@ export function IssueIcon(props: IconProps) {
 export function AgentIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <rect x="2.5" y="5" width="11" height="9" rx="2" />
-      <path d="M8 5V2.25M6 2.25h4M6 11.5h4" />
-      <circle cx="5.75" cy="8.5" r="1" fill="currentColor" stroke="none" />
-      <circle cx="10.25" cy="8.5" r="1" fill="currentColor" stroke="none" />
+      <path d="M1.75 3.5h10.5L14.5 8l-2.25 4.5H1.75L3.75 8Z" />
     </Icon>
   );
 }

@@ -592,7 +592,11 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
 
       <div className="subject-layout">
         <div className="subject-main">
-          <section className="subject-description" aria-labelledby="issue-description">
+          <section
+            className="subject-description"
+            aria-labelledby="issue-description"
+            data-by={issue.performed_via_agent_actors.length > 0 ? "agent" : undefined}
+          >
             <h2 id="issue-description" className="visually-hidden">
               Description
             </h2>
@@ -645,6 +649,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
                       anchor={`comment-${comment.id}`}
                       label={`Comment by ${whoActed(comment.user, comment.performed_via_agent_actors, viewer)}`}
                       linked={linked?.id === comment.id}
+                      byAgent={comment.performed_via_agent_actors.length > 0}
                       byline={
                         <>
                           <Author

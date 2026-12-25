@@ -540,15 +540,37 @@ describe("the web UI", () => {
         `${where}: nothing hidden past its edge`,
       ).toBe(true);
     };
+    const scrolled = async (nav: typeof site, count: number, where: string) => {
+      await see(nav.getByRole("link")).toHaveCount(count);
+      await see(nav.locator('[aria-current="page"]'), `the current one ${where}`).toBeInViewport({
+        ratio: 1,
+      });
+      for (const link of await nav.getByRole("link").all()) {
+        await link.evaluate((tab) => tab.scrollIntoView({ block: "nearest", inline: "nearest" }));
+        await see(link, `${await link.textContent()} ${where}`).toBeInViewport({ ratio: 1 });
+      }
+    };
     for (const width of [320, 390, 480]) {
       await page.setViewportSize({ width, height: 800 });
       await visit(page, `${origin}/ada/demo/pulls`);
       await whole(site, 3, `site at ${width}px`);
-      await whole(tabs, 9, `repository tabs at ${width}px`);
+      await scrolled(tabs, 9, `repository tabs at ${width}px`);
       await see(tabs.getByRole("link", { name: "Pull requests" })).toHaveAttribute(
         "aria-current",
         "page",
       );
+      const [mark, chevron] = await Promise.all(
+        [".identity-mark", ".account-menu-chevron"].map((part) =>
+          accountMenu().locator("summary").locator(part).boundingBox(),
+        ),
+      );
+      if (!mark) throw new Error("The account menu shows no one.");
+      expect(mark.x + mark.width, `the account's mark at ${width}px`).toBeLessThanOrEqual(width);
+      if (chevron)
+        expect(
+          chevron.x,
+          `the account menu's chevron clear of its mark at ${width}px`,
+        ).toBeGreaterThanOrEqual(mark.x + mark.width);
       await see(
         page.getByRole("searchbox", { name: "Search issues, pull requests and repositories" }),
       ).toBeInViewport({ ratio: 1 });
@@ -572,6 +594,18 @@ describe("the web UI", () => {
         "aria-current",
       );
     }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await visit(page, `${origin}/ada/demo/settings`);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await see(
+      tabs.getByRole("link", { name: "Settings", exact: true }),
+      "the current tab once the page narrows",
+    ).toBeInViewport({ ratio: 1 });
+    const code = tabs.getByRole("link", { name: "Code", exact: true });
+    await code.focus();
+    await see(code).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 340, height: 800 });
+    await see(code, "the focused tab once the page changes width").toBeInViewport({ ratio: 1 });
     if (before) await page.setViewportSize(before);
   });
 
@@ -825,7 +859,7 @@ describe("the web UI", () => {
 
     await summary.click();
     await see(menu).toHaveAttribute("open", "");
-    await page.locator(".repo-visibility").click();
+    await page.locator("footer.site").click();
     await see(menu).not.toHaveAttribute("open");
 
     await pickScheme("Dark");
@@ -856,6 +890,61 @@ describe("the web UI", () => {
         await see(button).toBeVisible();
         const box = await button.boundingBox();
         expect(box?.height ?? 0, `${name} signed out`).toBeGreaterThanOrEqual(24);
+      }
+
+      const headerTargets = [
+        banner.getByRole("link", { name: "Fyrden" }),
+        ...["System", "Light", "Dark"].map((name) =>
+          scheme.getByRole("button", { name, exact: true }),
+        ),
+        banner.getByRole("link", { name: "Sign in" }),
+      ];
+      const headerBoxes = async () => {
+        const boxes = [];
+        for (const target of headerTargets) {
+          const box = await target.boundingBox();
+          if (!box) throw new Error("a signed-out header target has no box");
+          boxes.push(box);
+        }
+        return boxes;
+      };
+      for (const width of [420, 390, 380]) {
+        await tab.setViewportSize({ width, height: 800 });
+        const centres = (await headerBoxes()).map((box) => box.y + box.height / 2);
+        expect(
+          Math.max(...centres) - Math.min(...centres),
+          `the signed-out header on one row at ${width} px (vertical centres ${centres.join(", ")})`,
+        ).toBeLessThanOrEqual(1);
+      }
+      await tab.setViewportSize({ width: 320, height: 800 });
+      expect(
+        await tab.evaluate<boolean>("document.documentElement.scrollWidth <= window.innerWidth"),
+        "the signed-out header at 320 px stays within the window",
+      ).toBe(true);
+      const narrow = await headerBoxes();
+      for (const [i, box] of narrow.entries()) {
+        const target = headerTargets[i];
+        if (!target) throw new Error(`no header target ${i}`);
+        const minHeight = await target.evaluate((element) => {
+          const view = element.ownerDocument.defaultView;
+          if (!view) throw new Error("no window");
+          return Number.parseFloat(view.getComputedStyle(element).minHeight);
+        });
+        expect(box.width, `header target ${i} wide enough at 320 px`).toBeGreaterThanOrEqual(24);
+        expect(minHeight, `header target ${i} keeps a minimum height`).toBeGreaterThanOrEqual(24);
+        expect(
+          box.height,
+          `header target ${i} as tall as its minimum at 320 px`,
+        ).toBeGreaterThanOrEqual(minHeight - 0.5);
+        for (const other of narrow.slice(i + 1)) {
+          const across =
+            Math.min(box.x + box.width, other.x + other.width) - Math.max(box.x, other.x);
+          const down =
+            Math.min(box.y + box.height, other.y + other.height) - Math.max(box.y, other.y);
+          expect(across > 1 && down > 1, `header target ${i} overlaps another at 320 px`).toBe(
+            false,
+          );
+        }
       }
     } finally {
       await close();
@@ -1018,9 +1107,26 @@ describe("the web UI", () => {
       await visitor.goto(`${origin}/`);
       await visitor.getByRole("button", { name: "Dark", exact: true }).click();
       await see(visitor.locator("html")).toHaveAttribute("data-theme", "dark");
-      await see(visitor.getByRole("button", { name: "Dark", exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "true",
+      const pressed = visitor.getByRole("button", { name: "Dark", exact: true });
+      await see(pressed).toHaveAttribute("aria-pressed", "true");
+      await pressed.hover();
+      await see(pressed).toHaveCSS("background-color", rgbOf(FJORD.dark.chrome.face));
+      await see(pressed).toHaveCSS("color", rgbOf(FJORD.dark.chrome.faceFg));
+      await visitor.emulateMedia({ forcedColors: "active" });
+      await visitor.mouse.move(0, 0);
+      const fill = () =>
+        pressed.evaluate((button) => {
+          const { getComputedStyle } = globalThis as unknown as {
+            getComputedStyle(element: unknown): { backgroundColor: string; color: string };
+          };
+          const { backgroundColor, color } = getComputedStyle(button);
+          return [backgroundColor, color];
+        });
+      const resting = await fill();
+      expect(resting).not.toContain(rgbOf(FJORD.dark.chrome.face));
+      await pressed.hover();
+      expect(await fill(), "the pressed button under the pointer in forced colours").toEqual(
+        resting,
       );
       await see(visitor).toHaveURL(`${origin}/`);
     } finally {

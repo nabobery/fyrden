@@ -2,6 +2,7 @@ import type { listStarred, Output } from "@fyrden/api-contract";
 import { data, Link, redirect, useActionData } from "react-router";
 import { CodeMenu } from "../components/code-menu.js";
 import { FileFinder } from "../components/file-finder.js";
+import { PlusIcon, StarIcon } from "../components/icons.js";
 import { Listing } from "../components/listing.js";
 import { Markdown } from "../components/markdown.js";
 import { Message } from "../components/message.js";
@@ -196,9 +197,6 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
               {entries !== null && (
                 <FileFinder owner={repo.owner} repo={repo.name} gitRef={repo.default_branch} />
               )}
-              <Link className="button" to={`${base}/edit/${ref}/?new=1`}>
-                Add a file
-              </Link>
               <CodeMenu
                 origin={origin}
                 owner={repo.owner}
@@ -207,55 +205,63 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
               />
             </div>
           </div>
-          {entries === null ? (
-            <section className="repo-empty" aria-labelledby="repo-empty">
-              {elsewhere?.on === "no-branch" ? (
-                <>
-                  <h2 id="repo-empty">This repository has no branches</h2>
+          <div className="repo-files">
+            {entries === null ? (
+              <section className="repo-empty" aria-labelledby="repo-empty">
+                {elsewhere?.on === "no-branch" ? (
+                  <>
+                    <h2 id="repo-empty">This repository has no branches</h2>
+                    <p>
+                      {writer
+                        ? "Push an existing repository to it with these commands. If it has no tags either, you can start it here with Add a file."
+                        : "Someone who can write to it can push an existing repository to it with these commands."}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h2 id="repo-empty">
+                      The default branch <code>{repo.default_branch}</code> has no commits
+                    </h2>
+                    {elsewhere?.on !== "branch" ? (
+                      <p>
+                        Either the repository is empty or its commits are on other branches or tags.
+                        These commands push to the default branch.
+                      </p>
+                    ) : (
+                      <p>
+                        Other branches have commits, such as{" "}
+                        <Link to={`${base}/tree/${encodeURIComponent(elsewhere.branch)}`}>
+                          <code>{elsewhere.branch}</code>
+                        </Link>
+                        . These commands push to the default branch.
+                      </p>
+                    )}
+                  </>
+                )}
+                <pre className="repo-empty-commands">{`git remote add origin ${origin}${base}.git\ngit push -u origin ${repo.default_branch}`}</pre>
+              </section>
+            ) : (
+              <>
+                <Listing
+                  owner={repo.owner}
+                  repo={repo.name}
+                  gitRef={repo.default_branch}
+                  entries={entries}
+                />
+                {next && (
                   <p>
-                    {writer
-                      ? "Push an existing repository to it with these commands. If it has no tags either, you can start it here with Add a file."
-                      : "Someone who can write to it can push an existing repository to it with these commands."}
+                    <Link to={`?cursor=${encodeURIComponent(next)}`}>More files</Link>
                   </p>
-                </>
-              ) : (
-                <>
-                  <h2 id="repo-empty">
-                    The default branch <code>{repo.default_branch}</code> has no commits
-                  </h2>
-                  {elsewhere?.on !== "branch" ? (
-                    <p>
-                      Either the repository is empty or its commits are on other branches or tags.
-                      These commands push to the default branch.
-                    </p>
-                  ) : (
-                    <p>
-                      Other branches have commits, such as{" "}
-                      <Link to={`${base}/tree/${encodeURIComponent(elsewhere.branch)}`}>
-                        <code>{elsewhere.branch}</code>
-                      </Link>
-                      . These commands push to the default branch.
-                    </p>
-                  )}
-                </>
-              )}
-              <pre className="repo-empty-commands">{`git remote add origin ${origin}${base}.git\ngit push -u origin ${repo.default_branch}`}</pre>
-            </section>
-          ) : (
-            <>
-              <Listing
-                owner={repo.owner}
-                repo={repo.name}
-                gitRef={repo.default_branch}
-                entries={entries}
-              />
-              {next && (
-                <p>
-                  <Link to={`?cursor=${encodeURIComponent(next)}`}>More files</Link>
-                </p>
-              )}
-            </>
-          )}
+                )}
+              </>
+            )}
+            <p className="repo-add-file">
+              <Link to={`${base}/edit/${ref}/?new=1`}>
+                <PlusIcon />
+                Add a file
+              </Link>
+            </p>
+          </div>
           {readme && (
             <section className="repo-readme" aria-labelledby="readme">
               <h2 id="readme">{readme.name}</h2>
@@ -278,7 +284,10 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
               {repo.is_template && <span className="badge">Template</span>}
             </p>
           )}
-          <p className="repo-about-fact">{countOf(repo.stargazers_count, "star", "stars")}</p>
+          <p className="repo-about-fact">
+            <StarIcon />
+            {countOf(repo.stargazers_count, "star", "stars")}
+          </p>
         </aside>
       </div>
     </main>

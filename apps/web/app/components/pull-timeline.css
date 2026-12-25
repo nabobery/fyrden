@@ -5,8 +5,16 @@
     list-style: none;
   }
   .thread-entry {
-    padding: 1rem 0;
+    padding: var(--space-4) 0;
     border-bottom: 1px solid var(--border);
+  }
+  [data-by="agent"]:is(.thread-entry, .subject-description) {
+    margin-inline: calc(-1 * var(--space-3));
+    padding-inline: var(--space-3);
+    background: var(--agent-wash);
+  }
+  [data-by="agent"] .markdown :not(pre) > code {
+    background: var(--bg);
   }
   .thread-entry > article {
     min-width: 0;
@@ -21,9 +29,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem 0.5rem;
+    gap: var(--space-1) var(--space-2);
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
   }
   .thread-byline a {
     color: var(--muted);
@@ -49,7 +57,7 @@
     color: var(--muted);
   }
   .thread-entry .markdown {
-    margin-top: 0.5rem;
+    margin-top: var(--space-2);
   }
   .review-dismissal {
     overflow-wrap: anywhere;
@@ -57,20 +65,29 @@
   .timeline-event {
     display: flex;
     align-items: baseline;
-    gap: 0.625rem;
-    padding: 0.625rem 0;
+    gap: var(--space-2);
+    padding: var(--space-3) 0;
     border-bottom: 1px solid var(--border);
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
     overflow-wrap: anywhere;
   }
   .timeline-event::before {
     content: "";
     flex: none;
+    align-self: center;
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 2px;
+    background: var(--merged);
+  }
+  .timeline-event[data-kind="closed"]::before {
     width: 0.5rem;
     height: 0.5rem;
-    border: 1.5px solid currentColor;
-    border-radius: 50%;
+    margin-inline: 1px;
+    border-radius: 1px;
+    background: var(--danger);
+    transform: rotate(45deg);
   }
   .verdict {
     display: inline-flex;
@@ -105,9 +122,23 @@
     background: currentColor;
     transform: rotate(45deg);
   }
+  .verdict[data-verdict="commented"],
+  .verdict[data-verdict="dismissed"] {
+    color: var(--muted);
+  }
   .verdict[data-verdict="dismissed"]::before {
     height: 0;
     border-width: 2px 0 0;
     border-radius: 0;
+  }
+  @media (forced-colors: active) {
+    [data-by="agent"]:is(.thread-entry, .subject-description) {
+      border-inline-start: 3px solid CanvasText;
+    }
+    .timeline-event::before,
+    .timeline-event[data-kind="closed"]::before {
+      forced-color-adjust: none;
+      background: CanvasText;
+    }
   }
 }

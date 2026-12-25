@@ -145,7 +145,11 @@ export function ThreadView({
       </p>
       <ol className="thread-comments">
         {thread.comments.map((c) => (
-          <li key={c.id} id={`review-comment-${c.id}`}>
+          <li
+            key={c.id}
+            id={`review-comment-${c.id}`}
+            data-by={c.agents.length > 0 ? "agent" : undefined}
+          >
             <p className="thread-comment-byline">
               <Author actor={c.author} agents={c.agents} viewer={viewer} />{" "}
               <time className="muted" dateTime={new Date(c.at).toISOString()}>
@@ -154,7 +158,7 @@ export function ThreadView({
             </p>
             <Markdown source={c.body} />
             {suggestions.has(c.id) && canAct && (
-              <apply.Form method="post">
+              <apply.Form method="post" className="thread-apply">
                 <input type="hidden" name="intent" value="apply" />
                 <ViewerField />
                 <input type="hidden" name="comment_id" value={c.id} />
@@ -167,7 +171,7 @@ export function ThreadView({
         ))}
       </ol>
       {canAct && (
-        <>
+        <div className="thread-actions">
           <reply.Form method="post" className="thread-reply">
             <input type="hidden" name="intent" value="reply" />
             <ViewerField />
@@ -181,7 +185,7 @@ export function ThreadView({
               value={draft}
               onChange={(e) => setDraft(e.currentTarget.value)}
             />
-            <p className="row">
+            <p className="thread-reply-send">
               <button type="submit" disabled={reply.state !== "idle"}>
                 Reply
               </button>
@@ -197,7 +201,7 @@ export function ThreadView({
             </button>
           </resolve.Form>
           <Outcome answer={resolve.data} done={thread.resolved ? "Resolved." : "Unresolved."} />
-        </>
+        </div>
       )}
     </section>
   );

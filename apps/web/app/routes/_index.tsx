@@ -1,12 +1,14 @@
 import { type MouseEvent, useRef, useState } from "react";
 import { Form, Link, redirect, useActionData } from "react-router";
 import { ActionPanel } from "../components/action-panel.js";
+import { CoastScene } from "../components/coast-scene.js";
 import { PlusIcon } from "../components/icons.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { VisibilityTag } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { apiCall, apiGet, assertSameOrigin, readForm, signedInUser } from "../lib/api.server.js";
+import { countOf } from "../lib/counts.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import { when } from "../lib/pulls.js";
 import type { Repo, ReposPage } from "../lib/types.js";
@@ -88,19 +90,33 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   if (!loaderData.user)
     return (
       <main className="landing">
-        <h1>Fyrden</h1>
-        <p className="landing-lead">Git hosting for people and their agents.</p>
-        {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
-        <ul role="list" className="landing-points">
-          <li>Repositories, pull requests, issues and Actions runs in one place.</li>
-          <li>Agents work through grants you give them and can take back.</li>
-          <li>Runs on your own Cloudflare account.</li>
-        </ul>
-        <p>
-          <a className="button landing-sign-in" href="/auth/sign-in?return_to=%2F">
-            Sign in
-          </a>
-        </p>
+        <div className="landing-hero">
+          <CoastScene />
+          <div className="landing-copy">
+            <h1>Fyrden</h1>
+            <p className="landing-lead">Git hosting for people and their agents.</p>
+            {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
+            <ul role="list" className="landing-points">
+              <li>
+                <span className="landing-mark" data-kind="human" aria-hidden="true" />
+                Repositories, pull requests, issues and Actions runs in one place.
+              </li>
+              <li>
+                <span className="landing-mark" data-kind="agent" aria-hidden="true" />
+                Agents work through grants you give them and can take back.
+              </li>
+              <li>
+                <span className="landing-mark" data-kind="organization" aria-hidden="true" />
+                Runs on your own Cloudflare account.
+              </li>
+            </ul>
+            <p className="landing-actions">
+              <a className="button primary landing-sign-in" href="/auth/sign-in?return_to=%2F">
+                Sign in
+              </a>
+            </p>
+          </div>
+        </div>
       </main>
     );
   const inline = loaderData.newRepository || (refused !== undefined && !openedHere);
@@ -133,14 +149,28 @@ export default function Index({ loaderData }: Route.ComponentProps) {
         </ActionPanel>
       )}
       {loaderData.repos.length === 0 ? (
-        <Message tone="info" announce={false}>
-          No repositories yet.
-        </Message>
+        <section className="home-empty" aria-labelledby="home-empty">
+          <h2 id="home-empty">No repositories yet</h2>
+          <p>
+            Create one with New repository. Its page then shows the commands to push an existing
+            repository to it, or you can add its first file there.
+          </p>
+        </section>
       ) : (
         <div className="home-repos">
           <RuledList label="Repositories">
             {loaderData.repos.map((r) => (
-              <RuledRow key={r.id} meta={<>created {when(r.created_at)}</>}>
+              <RuledRow
+                key={r.id}
+                meta={
+                  <>
+                    {r.stargazers_count > 0 && (
+                      <>{countOf(r.stargazers_count, "star", "stars")} · </>
+                    )}
+                    created {when(r.created_at)}
+                  </>
+                }
+              >
                 <Link className="ruled-row-title" to={`/${r.owner}/${r.name}`}>
                   {r.full_name}
                 </Link>{" "}

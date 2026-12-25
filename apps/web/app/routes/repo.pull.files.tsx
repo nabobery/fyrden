@@ -337,8 +337,16 @@ function FileSection({
           )}
           <ViewedCheckbox file={file.filename} viewed={viewed} />
           <span className="file-nav">
-            {index > 0 && <a href={`#file-${index - 1}`}>Previous file</a>}
-            {index < count - 1 && <a href={`#file-${index + 1}`}>Next file</a>}
+            {index > 0 && (
+              <a href={`#file-${index - 1}`} title="Previous file" className="file-nav-previous">
+                <span className="visually-hidden">Previous file</span>
+              </a>
+            )}
+            {index < count - 1 && (
+              <a href={`#file-${index + 1}`} title="Next file" className="file-nav-next">
+                <span className="visually-hidden">Next file</span>
+              </a>
+            )}
           </span>
         </p>
       </header>
@@ -421,6 +429,7 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
   const paths = useMemo(() => files.map((f) => f.filename), [files]);
   const viewed = useViewed(viewedScope(owner, repo, pull.number, headSha), paths);
   const canReview = pull.state === "open" && viewer !== null;
+  const viewedCount = viewed.files?.size ?? 0;
   const refused = answer?.lineComment?.viewer === viewer ? answer.lineComment : undefined;
   const unplaced =
     refused !== undefined && !files.some((f) => f.filename === refused.path) ? refused : undefined;
@@ -459,7 +468,7 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
           {counted.length === 0 && uncounted > 0 ? (
             <span>Changed lines not counted</span>
           ) : (
-            <span>
+            <span className="files-stat">
               <span className="added">{countOf(added, "addition", "additions")}</span>,{" "}
               <span className="removed">{countOf(removed, "deletion", "deletions")}</span>
               {uncounted > 0 && `, not counting ${countOf(uncounted, "file", "files")}`}
@@ -509,9 +518,12 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
             {canReview && (
               <div className="review-bar">
                 <p>
-                  {viewed.files?.size ?? 0} of {countOf(files.length, "file", "files")} viewed
+                  {viewedCount} of {countOf(files.length, "file", "files")} viewed
                 </p>
-                <a className="button" href="#submit-review">
+                <span className="review-progress" aria-hidden="true">
+                  <span style={{ width: `${(100 * viewedCount) / files.length}%` }} />
+                </span>
+                <a className="button primary" href="#submit-review">
                   Submit review
                 </a>
               </div>

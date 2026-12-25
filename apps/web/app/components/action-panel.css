@@ -4,13 +4,14 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--raised);
-    box-shadow: var(--shadow-card);
   }
   .action-panel-title {
     margin: 0;
     padding: 0.625rem 1rem;
     border-bottom: 1px solid var(--border);
-    font-size: 0.9375rem;
+    background: var(--panel);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    font-size: 1rem;
     font-weight: 600;
   }
   .action-panel-body {

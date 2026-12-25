@@ -31,8 +31,30 @@
   .file-status[data-status="renamed"]::before {
     border-color: var(--accent);
   }
+  .file-status[data-brief] {
+    justify-content: center;
+    min-width: 0.75rem;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .file-status[data-brief]::before {
+    content: none;
+  }
+  .file-status[data-brief][data-status="added"] {
+    color: var(--ok);
+  }
+  .file-status[data-brief][data-status="removed"] {
+    color: var(--danger);
+  }
+  .file-status[data-brief][data-status="modified"] {
+    color: var(--pending);
+  }
+  .file-status[data-brief][data-status="renamed"] {
+    color: var(--accent);
+  }
   .diffstat {
-    font: 400 0.75rem / 1.45 var(--font-mono);
+    font: 500 0.8125rem / 1.45 var(--font-mono);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 }

@@ -141,6 +141,30 @@ describe("Fjord", () => {
         expect(contrast(text, bg), text).toBeGreaterThanOrEqual(4.5);
     });
 
+    it("buttons, marks and the header keep their text and edges readable", () => {
+      const { bg, panel, fg, muted, accent, danger, ok } = scheme.page;
+      const chrome = scheme.chrome;
+      for (const [text, fill] of [
+        [chrome.primaryFg, chrome.primary],
+        [chrome.agentFg, chrome.agent],
+        [chrome.faceFg, chrome.face],
+        [chrome.mastFg, chrome.mast],
+        [chrome.mastMuted, chrome.mast],
+        [bg, chrome.merged],
+        [bg, danger],
+        [muted, chrome.accentWash],
+        [muted, chrome.okWash],
+        [muted, chrome.dangerWash],
+      ] as const)
+        expect(contrast(text, fill), `${text} on ${fill}`).toBeGreaterThanOrEqual(4.5);
+      for (const text of [fg, muted, accent, danger, ok, chrome.faint])
+        expect(contrast(text, chrome.agentWash), text).toBeGreaterThanOrEqual(4.5);
+      for (const surface of [bg, panel, chrome.raised])
+        expect(contrast(chrome.primary, surface), surface).toBeGreaterThanOrEqual(3);
+      expect(contrast(chrome.face, chrome.mast)).toBeGreaterThanOrEqual(3);
+      expect(contrast(chrome.agent, chrome.mast)).toBeGreaterThanOrEqual(3);
+    });
+
     it("page text stays readable on a selected row", () => {
       expect(contrast(scheme.page.fg, scheme.diff.selected)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(scheme.page.accent, scheme.diff.selected)).toBeGreaterThanOrEqual(3);
@@ -180,12 +204,34 @@ describe("Fjord", () => {
       "--pending": scheme.chrome.pending,
       "--pending-wash": scheme.chrome.pendingWash,
       "--shadow": scheme.chrome.shadow,
+      "--primary": scheme.chrome.primary,
+      "--primary-fg": scheme.chrome.primaryFg,
+      "--agent": scheme.chrome.agent,
+      "--agent-fg": scheme.chrome.agentFg,
+      "--agent-wash": scheme.chrome.agentWash,
+      "--face": scheme.chrome.face,
+      "--face-fg": scheme.chrome.faceFg,
+      "--mast": scheme.chrome.mast,
+      "--mast-fg": scheme.chrome.mastFg,
+      "--mast-muted": scheme.chrome.mastMuted,
       "--diff-added": scheme.diff.added,
       "--diff-removed": scheme.diff.removed,
       "--diff-added-word": scheme.diff.addedWord,
       "--diff-removed-word": scheme.diff.removedWord,
       "--diff-selected": scheme.diff.selected,
       ...Object.fromEntries(scheme.ansi.map((c, k) => [`--ansi-${k}`, c])),
+      "--scene-sky": scheme.scene.sky,
+      "--scene-back": scheme.scene.back,
+      "--scene-far": scheme.scene.far,
+      "--scene-coast": scheme.scene.coast,
+      "--scene-rock": scheme.scene.rock,
+      "--scene-foam": scheme.scene.foam,
+      "--scene-beam": scheme.scene.beam,
+      "--scene-sea": scheme.scene.sea,
+      "--scene-sun": scheme.scene.sun,
+      "--scene-ink": scheme.scene.ink,
+      "--scene-band": scheme.scene.band,
+      "--scene-glass": scheme.scene.glass,
     });
     const { light, dark } = schemesIn(css);
     expect(light).toEqual(expected(FJORD.light));

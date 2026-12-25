@@ -64,6 +64,8 @@ interface Screen {
   readonly signedIn: boolean;
   readonly forcedColors?: boolean;
   readonly drawn?: (page: Page) => Promise<void>;
+  /** Data only this screen shows, made once before its first capture. */
+  readonly seeded?: () => Promise<void>;
 }
 
 const R = `/${OWNER}/${REPO}`;
@@ -130,7 +132,8 @@ const SCREENS: readonly Screen[] = [
     title: () => `Files · ${OPEN_PULL_TITLE} · ${IN_REPO}`,
     signedIn: true,
     drawn: async (page) => {
-      // Each file is drawn as it nears the viewport: brought into view in turn, then the top.
+      // Each file is drawn as it nears the viewport and let go far from it: brought into view in
+      // turn, then the top, where only the first is sure to stay drawn.
       const files = page.locator("section.file");
       await see(files).toHaveCount(2);
       for (const file of await files.all()) {
@@ -140,7 +143,9 @@ const SCREENS: readonly Screen[] = [
       await page.evaluate(() =>
         (globalThis as unknown as { scrollTo(x: number, y: number): void }).scrollTo(0, 0),
       );
-      await see(highlightedDiffs(page)).toHaveCount(2);
+      await see(highlightedDiffs(page, files.first())).toHaveCount(1, {
+        timeout: FILE_VIEW_SETTLED_MS,
+      });
     },
   },
   {
@@ -183,6 +188,36 @@ const SCREENS: readonly Screen[] = [
     title: () => "CLI and SDK · Docs · Fyrden",
     heading: "CLI and SDK",
     signedIn: false,
+    forcedColors: true,
+  },
+  {
+    name: "repo-settings",
+    path: () => `${R}/settings`,
+    title: () => `Settings · ${IN_REPO}`,
+    signedIn: true,
+    seeded: async () => {
+      const rulesets = `/repos/${OWNER}/${REPO}/rulesets`;
+      await stack.rest("POST", rulesets, {
+        name: "Keep release branches",
+        enforcement: "active",
+        target: "branch",
+        conditions: { ref_name: { include: ["refs/heads/release/*"], exclude: [] } },
+        rules: [{ type: "deletion" }, { type: "non_fast_forward" }],
+      });
+      await stack.rest("POST", rulesets, {
+        name: "Version tags",
+        enforcement: "evaluate",
+        target: "tag",
+        conditions: { ref_name: { include: ["refs/tags/v*"], exclude: [] } },
+        rules: [{ type: "deletion" }],
+      });
+    },
+  },
+  {
+    name: "ruleset-new",
+    path: () => `${R}/settings/rules/new`,
+    title: () => `New ruleset · Rulesets · ${IN_REPO}`,
+    signedIn: true,
     forcedColors: true,
   },
 ];
@@ -387,6 +422,7 @@ async function capture(screen: Screen, viewport: Viewport, look: Look): Promise<
 describe("the screenshot gallery", () => {
   for (const screen of SCREENS)
     it(`captures ${screen.name}`, { timeout: 600_000 }, async () => {
+      await screen.seeded?.();
       for (const { name: viewport } of VIEWPORTS) {
         const { page } = tabOf(viewport, screen.signedIn);
         for (const colorScheme of SCHEMES) {

@@ -533,7 +533,9 @@ describe("the ruleset editor", () => {
     expect(html).toContain('<label for="bypass">Bypass list</label>');
     expect(html).toMatch(/<option value="admin" selected="">Admins only<\/option>/);
     expect(html).toContain("<legend>Agent reviews</legend>");
-    expect(html).toContain('<label for="pr-allow_agent_approvals">Count reviews by agents</label>');
+    expect(html).toMatch(
+      /<label for="pr-allow_agent_approvals"><span class="identity ruleset-agent-mark" data-kind="agent" aria-hidden="true"><span class="identity-mark"><\/span><\/span>Count reviews by agents<\/label>/,
+    );
     expect(html).toMatch(/<input[^>]*id="pr-allow_agent_approvals"(?![^>]*checked)[^>]*>/);
   });
 

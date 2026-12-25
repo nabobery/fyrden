@@ -441,10 +441,12 @@ describe("a file named only by whitespace", () => {
 
   it("is named escaped in the index and its heading, as its path does", () => {
     const html = draw([file(" "), file("src/ "), file("a/ /b", { previous_filename: " /b" })]);
-    expect(html).toContain('<a href="#file-0" title="%20">%20</a>');
-    expect(html).toContain('<a href="#file-1" title="src/%20">%20</a>');
+    const named = (index: number, title: string, name: string) =>
+      `<a href="#file-${index}" title="${title}"><span class="visually-hidden">${name}</span>`;
+    expect(html).toContain(named(0, "%20", "%20"));
+    expect(html).toContain(named(1, "src/%20", "%20"));
     expect(html).toContain("<summary>a/%20</summary>");
-    expect(html).toContain('<a href="#file-2" title="a/%20/b">b</a>');
+    expect(html).toContain(named(2, "a/%20/b", "b"));
     expect(html).toContain(
       '<h3 id="file-0-name" class="file-name"><span class="path-base">%20</span></h3>',
     );
@@ -591,7 +593,7 @@ describe("the files page as served", () => {
     expect(html).not.toMatch(/usr_a\b|agt_atlas/);
   });
 
-  it("nests the files by folder, each with its status in words and an unread Viewed mark", () => {
+  it("nests the files by folder, each with its status as a letter read in words and an unread Viewed mark", () => {
     const nav = /<nav aria-label="Changed files"[\s\S]*?<\/nav>/.exec(served())?.[0] ?? "";
     expect([...nav.matchAll(/<summary>([^<]*)<\/summary>/g)].map((m) => m[1])).toEqual([
       "Files",
@@ -604,7 +606,9 @@ describe("the files page as served", () => {
       ["#file-2", "c.ts"],
     ]);
     expect(nav.match(/<details[^>]* open=""/g)).toHaveLength(3);
-    expect(nav).toContain('data-status="added">added<');
+    expect(nav).toContain(
+      'data-status="added" data-brief="true" title="added"><span aria-hidden="true">A</span><span class="visually-hidden">added</span>',
+    );
     expect(nav).toMatch(/<input type="checkbox" aria-label="Viewed src\/a\.ts" disabled=""\/>/);
   });
 

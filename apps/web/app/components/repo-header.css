@@ -1,16 +1,33 @@
 @layer components {
+  .repo-head {
+    margin-bottom: var(--space-5);
+    padding-top: var(--space-1);
+    background: var(--mast);
+    border-image: conic-gradient(var(--mast) 0 0) fill 0 / / 0 100vmax;
+    color: var(--mast-fg);
+  }
+  .repo-head :focus-visible {
+    outline-color: var(--face);
+  }
+  .repo-head :is(.repo-action-panel, .connect-agent-sheet-panel) {
+    color: var(--fg);
+  }
+  .repo-head :is(.repo-action-panel, .connect-agent-sheet-panel) :focus-visible {
+    outline-color: var(--primary);
+  }
   .repo-title {
     position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem 0.75rem;
-    margin: 0.25rem 0 0.375rem;
+    gap: var(--space-2) var(--space-4);
+    min-height: 2.75rem;
   }
   .repo-title h1 {
     margin: 0;
-    font-size: clamp(1.25rem, 1rem + 0.8vw, 1.5rem);
-    font-weight: 400;
+    font-size: 1.25rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
     overflow-wrap: anywhere;
   }
   .repo-title h1 a {
@@ -18,28 +35,76 @@
   }
   .repo-title h1 a:hover {
     text-decoration: underline;
-    text-underline-offset: 0.2em;
   }
   .repo-owner,
   .repo-slash {
-    color: var(--muted);
+    color: var(--mast-muted);
   }
   .repo-name {
-    color: var(--fg);
-    font-weight: 650;
+    color: var(--mast-fg);
+    font-weight: 700;
   }
   .repo-visibility {
     padding: 0 0.375rem;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     color: var(--muted);
-    font: 400 0.6875rem / 1.45 var(--font-mono);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.5;
   }
-  .repo-head .tab-strip {
-    margin-top: 0.75rem;
+  .repo-head .repo-visibility {
+    border-color: color-mix(in srgb, var(--mast-muted) 60%, var(--mast));
+    color: var(--mast-muted);
   }
-  .repo-head .tab-strip .tab-end {
-    margin-left: auto;
+  .repo-head > .tab-strip {
+    position: relative;
+    gap: 2px;
+    scroll-padding-inline: var(--gutter);
+    margin: var(--space-1) calc(-1 * var(--gutter)) 0;
+    padding: 0 calc(var(--gutter) - var(--space-3));
+    scrollbar-width: none;
+  }
+  .repo-head > .tab-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .repo-head > .tab-strip a {
+    min-height: 2.5rem;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    color: var(--mast-muted);
+    font-weight: 600;
+  }
+  .repo-head > .tab-strip a:hover {
+    background: color-mix(in srgb, var(--mast-fg) 10%, var(--mast));
+    color: var(--mast-fg);
+  }
+  .repo-head > .tab-strip a[aria-current="page"] {
+    background: var(--bg);
+    box-shadow: inset 0 2px var(--mast-fg);
+    color: var(--fg);
+  }
+  .repo-head > .tab-strip a[aria-current="page"]:focus-visible {
+    outline-color: var(--primary);
+  }
+  @media (forced-colors: active) {
+    .repo-head {
+      border-image-source: none;
+      border-bottom: 1px solid CanvasText;
+      background: Canvas;
+      color: CanvasText;
+    }
+    .repo-head :is(.repo-owner, .repo-name, .tab-strip a, .tab-strip a[aria-current="page"]) {
+      color: LinkText;
+    }
+    .repo-head :is(.repo-slash, .repo-visibility) {
+      color: CanvasText;
+    }
+    .repo-head > .tab-strip a[aria-current="page"] {
+      border: 1px solid CanvasText;
+      border-bottom: 0;
+      background: Canvas;
+    }
   }
 }
 @layer components {
@@ -72,20 +137,33 @@
   .repo-action-menu > summary::-webkit-details-marker {
     display: none;
   }
-  .repo-action-menu[open] > summary {
-    border-color: var(--fg);
-    background: var(--panel);
+  .repo-actions > .repo-action,
+  .repo-actions > form > .repo-action,
+  .repo-actions > details > summary {
+    border-color: color-mix(in srgb, var(--mast-muted) 60%, var(--mast));
+    background: color-mix(in srgb, var(--mast-fg) 6%, var(--mast));
+    color: var(--mast-fg);
+  }
+  .repo-actions > .repo-action:hover,
+  .repo-actions > form > .repo-action:hover:not(:disabled),
+  .repo-actions > details > summary:hover,
+  .repo-actions > details[open] > summary {
+    border-color: var(--mast-muted);
+    background: color-mix(in srgb, var(--mast-fg) 16%, var(--mast));
+  }
+  .repo-actions > form > .repo-action:disabled {
+    color: var(--mast-muted);
   }
   .repo-action-count {
     padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
-    background: var(--panel);
-    color: var(--muted);
+    background: color-mix(in srgb, var(--mast-fg) 14%, var(--mast));
+    color: var(--mast-fg);
     font-variant-numeric: tabular-nums;
   }
   .repo-starred {
     fill: currentColor;
-    color: var(--pending);
+    color: var(--beacon);
   }
   .repo-action-panel {
     position: absolute;
@@ -105,7 +183,7 @@
   }
   .repo-action-panel p {
     margin: 0;
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
   }
   .repo-action-form {
     display: flex;
@@ -131,6 +209,16 @@
       left: 0;
       width: auto;
       max-width: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .repo-actions > .repo-action,
+    .repo-actions > form > .repo-action,
+    .repo-actions > details > summary,
+    .repo-action-count {
+      border-color: ButtonText;
+      background: ButtonFace;
+      color: ButtonText;
     }
   }
 }

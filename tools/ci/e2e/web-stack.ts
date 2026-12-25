@@ -738,6 +738,72 @@ export function crowdedLabelChips(row: Locator): Promise<string[]> {
   });
 }
 
+/**
+ * Ways the comment composer's action buttons break reading order: Tab must reach them in the
+ * order they are drawn (top to bottom, then left to right), "Comment" first, within the window,
+ * the group meeting its row's `edge`.
+ */
+export async function composerActionsOutOfOrder(
+  page: Page,
+  edge: "left" | "right",
+): Promise<string[]> {
+  const actions = page
+    .locator(".composer-actions")
+    .filter({ has: page.getByRole("button", { name: "Comment", exact: true }) });
+  const buttons = actions.locator(":scope > button");
+  const count = await buttons.count();
+  if (count < 2) return [`${count} action buttons, not "Comment" and a state button`];
+  const problems: string[] = [];
+  await buttons.first().focus();
+  for (let i = 1; i < count; i++) {
+    await page.keyboard.press("Tab");
+    const focused = await buttons
+      .nth(i)
+      .evaluate((button) => button === button.ownerDocument.activeElement);
+    if (!focused) problems.push(`Tab from action ${i - 1} does not reach action ${i}`);
+  }
+  const layout = await actions.evaluate((row) => {
+    const view = row.ownerDocument.defaultView;
+    if (!view) throw new Error("no window");
+    const style = view.getComputedStyle(row);
+    const bounds = row.getBoundingClientRect();
+    return {
+      left: bounds.left + Number.parseFloat(style.paddingLeft),
+      right: bounds.right - Number.parseFloat(style.paddingRight),
+      window: row.ownerDocument.documentElement.clientWidth,
+      boxes: [...row.querySelectorAll(":scope > button")].map((button) => {
+        const box = button.getBoundingClientRect();
+        return {
+          name: button.textContent?.trim() ?? "",
+          left: box.left,
+          right: box.right,
+          top: box.top,
+        };
+      }),
+    };
+  });
+  const [first] = layout.boxes;
+  if (first?.name !== "Comment") problems.push(`"${first?.name}" comes first, not "Comment"`);
+  for (const [i, box] of layout.boxes.entries()) {
+    if (box.left < 0 || box.right > layout.window) problems.push(`"${box.name}" leaves the window`);
+    const before = layout.boxes[i - 1];
+    if (!before) continue;
+    if (box.top < before.top - 0.5) problems.push(`"${box.name}" is drawn above "${before.name}"`);
+    else if (Math.abs(box.top - before.top) <= 0.5 && box.left <= before.left)
+      problems.push(`"${box.name}" is drawn left of "${before.name}" on one line`);
+  }
+  if (edge === "right") {
+    const right = Math.max(...layout.boxes.map((box) => box.right));
+    if (Math.abs(right - layout.right) > 1)
+      problems.push(`the group ends at ${right}, not its row's right edge ${layout.right}`);
+  } else {
+    const left = Math.min(...layout.boxes.map((box) => box.left));
+    if (Math.abs(left - layout.left) > 1)
+      problems.push(`the group starts at ${left}, not its row's left edge ${layout.left}`);
+  }
+  return problems;
+}
+
 /** How long a file view may take to settle: its highlighter can fall back through every step. */
 export const FILE_VIEW_SETTLED_MS = 90_000;
 

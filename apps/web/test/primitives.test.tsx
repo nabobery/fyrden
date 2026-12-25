@@ -8,7 +8,7 @@ import { foldersFirst, Listing } from "../app/components/listing.js";
 import { MergeOutcome } from "../app/components/merge-box.js";
 import { Message } from "../app/components/message.js";
 import { PullHeader, PullStatusBadge } from "../app/components/pull-header.js";
-import { Author, Verdict } from "../app/components/pull-timeline.js";
+import { Author, ThreadEntry, Verdict } from "../app/components/pull-timeline.js";
 import { RepoActions, RepoHeader } from "../app/components/repo-header.js";
 import { RunState } from "../app/components/run-ui.js";
 import { StatusBadge } from "../app/components/status-badge.js";
@@ -25,8 +25,24 @@ const withRouter = (element: React.ReactElement): string => {
   return renderToString(<Stub initialEntries={["/"]} />);
 };
 
+function withoutHidden(html: string): string {
+  let shown = "";
+  let hiddenDepth = 0;
+  for (const part of html.split(/(<[^>]+>)/)) {
+    const open = /^<(\w+)[^>]*>$/.test(part) && !part.endsWith("/>");
+    const close = part.startsWith("</");
+    if (hiddenDepth > 0) {
+      if (open) hiddenDepth += 1;
+      else if (close) hiddenDepth -= 1;
+      if (hiddenDepth === 0) shown += " ";
+    } else if (open && part.includes('aria-hidden="true"')) hiddenDepth = 1;
+    else shown += part;
+  }
+  return shown;
+}
+
 function textOutsideHiddenWithLabels(html: string): string {
-  const shown = html.replace(/<(\w+)[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/\1>/g, " ");
+  const shown = withoutHidden(html);
   return shown
     .replace(/<!-- -->/g, "")
     .replace(/<[^>]*aria-label="([^"]*)"[^>]*>/g, " $1 ")
@@ -51,7 +67,44 @@ describe("Identity", () => {
     expect(html).not.toContain("identity-tag");
   });
 
+  it("names an organization by handle only, with uppercase initials", () => {
+    const html = renderToString(<Identity kind="organization" handle="acme-labs" />);
+    expect(html).toContain('data-kind="organization"');
+    expect(html).toMatch(/<span class="identity-mark" aria-hidden="true">AL<\/span>/);
+    expect(textOutsideHiddenWithLabels(html)).toBe("acme-labs");
+    expect(html).not.toContain("identity-tag");
+  });
+
+  it("adds nothing for an agent's owner unless the owner is given", () => {
+    const html = renderToString(<Identity kind="agent" handle="builder" />);
+    expect(html).not.toContain("identity-owner");
+    expect(html).not.toContain("visually-hidden");
+  });
+
   it.each([
+    ["human", "nabobery", "N"],
+    ["organization", "acme", "A"],
+  ] as const)("badges an agent acting for a %s, adding no words", (kind, owner, initial) => {
+    const html = renderToString(
+      <Identity kind="agent" handle="builder" actingFor={{ handle: owner, kind }} />,
+    );
+    expect(html).toContain(
+      `<span class="identity-mark" aria-hidden="true">bu<span class="identity-owner" data-kind="${kind}">${initial}</span></span>`,
+    );
+    expect(html).not.toContain("visually-hidden");
+    expect(textOutsideHiddenWithLabels(html)).toBe("builder agent");
+  });
+
+  it("badges no one but an agent", () => {
+    const html = renderToString(
+      <Identity kind="human" handle="ada" actingFor={{ handle: "acme", kind: "organization" }} />,
+    );
+    expect(html).not.toContain("identity-owner");
+    expect(textOutsideHiddenWithLabels(html)).toBe("ada");
+  });
+
+  it.each([
+    ["acme", "organization", "AC"],
     ["ingrid-holm", "human", "IH"],
     ["kestrel", "agent", "ke"],
     ["a", "human", "A"],
@@ -256,15 +309,37 @@ describe("Principal", () => {
   });
 });
 
+describe("ThreadEntry", () => {
+  it("marks an agent's entry, and no one else's", () => {
+    const entry = (byAgent = false) =>
+      renderToString(
+        <ThreadEntry anchor="comment-1" label="Comment" byAgent={byAgent} byline="ada">
+          <p>Hello</p>
+        </ThreadEntry>,
+      );
+    expect(entry(true)).toContain('<li id="comment-1" class="thread-entry" data-by="agent">');
+    expect(entry()).toContain('<li id="comment-1" class="thread-entry">');
+  });
+});
+
 describe("Author", () => {
   const ada = { id: "usr_ada", login: "ada", type: "user" } as const;
   const atlas = { id: "agt_atlas", login: "atlas-bot", type: "agent" } as const;
   const scout = { id: "agt_scout", login: "scout-bot", type: "agent" } as const;
 
-  it("names the acting agent first, then whom it acted for", () => {
+  it("names the acting agent first, badged with whom it acted for, then that one in words", () => {
     const html = renderToString(<Author actor={ada} agents={[atlas]} viewer={null} />);
+    expect(html).toContain('<span class="identity-owner" data-kind="human">A</span>');
     expect(textOutsideHiddenWithLabels(html)).toBe("atlas-bot agent acting for ada");
     expect(whoActed(ada, [atlas], null)).toBe("atlas-bot acting for ada");
+  });
+
+  it("badges the agent with the viewer when the viewer is named by id alone", () => {
+    const html = renderToString(
+      <Author actor="usr_ada" agents={[atlas]} viewer="usr_ada" viewerHandle="ada" />,
+    );
+    expect(html).toContain('<span class="identity-owner" data-kind="human">A</span>');
+    expect(textOutsideHiddenWithLabels(html)).toBe("atlas-bot agent acting for ada (you)");
   });
 
   it("follows a chain of agents down to the person", () => {
@@ -272,6 +347,7 @@ describe("Author", () => {
     expect(textOutsideHiddenWithLabels(html)).toBe(
       "scout-bot agent acting for atlas-bot agent acting for ada (you)",
     );
+    expect(html.match(/identity-owner/g)).toHaveLength(1);
     expect(whoActed(ada, [scout, atlas], "usr_ada")).toBe(
       "scout-bot acting for atlas-bot acting for you",
     );
@@ -288,6 +364,7 @@ describe("Author", () => {
     const html = renderToString(<Author actor={ada} agents={[gone]} viewer={null} />);
     expect(html).not.toContain("agt_gone");
     expect(textOutsideHiddenWithLabels(html)).toBe("unavailable account acting for ada");
+    expect(html).not.toContain("identity-owner");
     expect(who(gone, null)).toBe("unavailable account");
   });
 });

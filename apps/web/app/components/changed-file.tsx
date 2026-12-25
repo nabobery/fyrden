@@ -13,7 +13,29 @@ const STATUS_TEXT: Record<PullFile["status"], string> = {
   changed: "mode changed",
 };
 
-export function FileStatus({ status }: { status: PullFile["status"] }) {
+const STATUS_LETTER: Record<PullFile["status"], string> = {
+  added: "A",
+  removed: "D",
+  modified: "M",
+  renamed: "R",
+  changed: "C",
+};
+
+/** `brief` draws the status as one letter and keeps its words for assistive technology. */
+export function FileStatus({
+  status,
+  brief = false,
+}: {
+  status: PullFile["status"];
+  brief?: boolean;
+}) {
+  if (brief)
+    return (
+      <span className="file-status" data-status={status} data-brief title={STATUS_TEXT[status]}>
+        <span aria-hidden="true">{STATUS_LETTER[status]}</span>
+        <span className="visually-hidden">{STATUS_TEXT[status]}</span>
+      </span>
+    );
   return (
     <span className="file-status" data-status={status}>
       {STATUS_TEXT[status]}

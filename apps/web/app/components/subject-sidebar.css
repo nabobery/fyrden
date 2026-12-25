@@ -5,24 +5,46 @@
     min-width: 0;
     font-size: 0.875rem;
   }
+  .subject-sidebar p {
+    margin: var(--space-1) 0 0;
+    overflow-wrap: anywhere;
+  }
+  .subject-sidebar h3 {
+    grid-column: 1;
+    margin: 0 0 var(--space-1);
+    color: var(--fg);
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .subject-sidebar > section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-3);
+    align-items: baseline;
+  }
   .subject-sidebar > section,
   .subject-sidebar > details {
-    padding: 0.875rem 0;
+    padding: var(--space-4) 0;
     border-top: 1px solid var(--border);
   }
   .subject-sidebar > section:first-of-type {
-    border-top-color: var(--fg);
+    padding-top: var(--space-1);
+    border-top: 0;
   }
-  .subject-sidebar h3 {
-    margin: 0 0 0.5rem;
-    font-size: 0.75rem;
+  .subject-sidebar > section > :not(h3) {
+    grid-column: 1 / -1;
+  }
+  .subject-sidebar > section > p:last-child:not(:nth-child(2)):has(> a:only-child) {
+    grid-row: 1;
+    grid-column: 2;
+    margin: 0;
+  }
+  .subject-sidebar a {
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    text-decoration: none;
   }
-  .subject-sidebar p {
-    margin: 0.375rem 0 0;
-    overflow-wrap: anywhere;
+  .subject-sidebar a:is(:hover, :focus-visible) {
+    text-decoration: underline;
   }
   .subject-sidebar section > :nth-child(2) {
     margin-top: 0;

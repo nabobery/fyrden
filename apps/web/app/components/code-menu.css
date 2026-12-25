@@ -7,9 +7,9 @@
     align-items: center;
     gap: var(--space-1);
     min-height: var(--control);
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-fg);
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-fg);
     font-weight: 600;
     list-style: none;
   }
@@ -18,8 +18,8 @@
   }
   .code-menu > summary:hover,
   .code-menu[open] > summary {
-    border-color: var(--fg);
-    background: var(--accent);
+    border-color: color-mix(in srgb, var(--primary) 86%, var(--fg));
+    background: color-mix(in srgb, var(--primary) 86%, var(--fg));
   }
   .code-menu[open] .code-menu-chevron {
     transform: rotate(180deg);
@@ -55,10 +55,8 @@
   }
   .code-menu-field label {
     margin: 0;
-    font-size: 0.75rem;
+    font-size: 0.875rem;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .code-menu-value {
     display: flex;

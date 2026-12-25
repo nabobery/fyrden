@@ -4,19 +4,41 @@
     margin: 0.5rem 0;
   }
   .diff-body:focus-visible {
-    outline-offset: 0;
+    outline-offset: -2px;
   }
   .patch-text {
     max-height: 40rem;
     overflow: auto;
   }
+  .line-comment > summary {
+    font-weight: 600;
+  }
+  .line-comment[open] > summary {
+    margin-bottom: var(--space-2);
+  }
+  .line-comment > form {
+    max-width: 45rem;
+  }
+  .line-comment label {
+    font-size: 0.875rem;
+  }
   .line-fields {
     margin: 0 0 var(--space-2);
+    padding: 0;
+    border: 0;
+  }
+  .line-fields > .row {
+    align-items: flex-end;
+    gap: var(--space-2) var(--space-4);
   }
   .line-fields > .row[hidden] {
     display: none;
   }
+  .line-fields > .row input {
+    width: 7rem;
+  }
   .line-fields > legend {
+    padding: 0;
     font-weight: 600;
   }
   .line-fields-toggle {
@@ -24,12 +46,18 @@
     align-items: center;
     gap: var(--space-1);
     min-height: var(--control);
-    padding: 0 var(--space-1);
+    padding: 0 var(--space-1) 0 0;
     border: 0;
     background: none;
     color: inherit;
     font: inherit;
     cursor: pointer;
+  }
+  .line-fields-toggle:hover:not(:disabled) {
+    border-color: transparent;
+    background: none;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
   }
   .line-fields-toggle::before {
     content: "";
@@ -43,29 +71,162 @@
   .line-fields-toggle[aria-expanded="true"]::before {
     transform: rotate(45deg);
   }
-  .thread {
-    margin: 0.5rem;
+  .threads {
+    background: var(--panel);
+  }
+  .threads:last-child {
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+  .threads h4 {
+    margin: 0 0 var(--space-1);
+    padding-top: var(--space-2);
+    font-size: 0.875rem;
+  }
+  .thread.panel {
+    max-width: 55rem;
+    margin: 0;
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    border: 0;
+    border-radius: 0;
+    background: none;
     font-family: var(--font-sans);
     white-space: normal;
   }
-  .thread.resolved {
-    border-style: dashed;
+  .threads > .thread.panel {
+    padding-inline: 0;
+  }
+  .thread-anchor {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-2);
+    margin: 0 0 var(--space-2);
+    font-size: 0.875rem;
+  }
+  .thread-anchor .badge {
+    border-color: var(--border);
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
   .thread-comments {
-    list-style: none;
+    margin: 0;
     padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--bg);
+    list-style: none;
+  }
+  .thread.resolved .thread-comments {
+    border-style: dashed;
+    border-color: var(--border-strong);
+  }
+  .thread-comments > li {
+    padding: var(--space-3) var(--space-4);
+  }
+  .thread-comments > li + li {
+    border-top: 1px solid var(--border);
+  }
+  .thread-comments > li[data-by="agent"] {
+    background: var(--agent-wash);
   }
   .thread-comment-byline {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
+    gap: var(--space-1) var(--space-3);
     min-width: 0;
+    margin: 0 0 var(--space-1);
+    font-size: 0.875rem;
   }
-  .thread-anchor .badge {
-    margin-left: 0.25rem;
+  .thread-comment-byline time {
+    margin-inline-start: auto;
+    font: 400 0.8125rem / 1.5 var(--font-mono);
   }
-  .threads h4 {
-    margin: 1rem 0 0.25rem;
+  .thread-comments .markdown {
+    max-width: 66ch;
+    font-size: 0.9375rem;
+  }
+  .thread-comments .markdown > :first-child {
+    margin-top: 0;
+  }
+  .thread-comments .markdown > :last-child {
+    margin-bottom: 0;
+  }
+  .thread-comments .markdown pre:has(> code.language-suggestion) {
+    padding: 0 var(--space-3) var(--space-1);
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: var(--diff-added);
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .thread-comments .markdown pre:has(> code.language-suggestion)::before {
+    content: "Suggested change";
+    display: block;
+    margin: 0 calc(-1 * var(--space-3)) var(--space-1);
+    padding: var(--space-1) var(--space-3);
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    font: 400 0.8125rem / 1.5 var(--font-sans);
+  }
+  .thread-apply {
+    margin-top: var(--space-2);
+  }
+  .thread-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+  }
+  .thread-reply {
+    display: contents;
+  }
+  .thread-actions > .thread-reply > label,
+  .thread-actions > .thread-reply > textarea,
+  .thread-actions > p {
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  .thread-actions > .thread-reply > label {
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+  }
+  .thread-actions > .thread-reply > textarea {
+    min-height: 2.75rem;
+    font-family: var(--font-sans);
+  }
+  .thread-reply-send {
+    margin: 0;
+  }
+  .thread-actions > form:not(.thread-reply) {
+    margin-inline-start: auto;
+  }
+  .thread-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--control);
+  }
+  @media (max-width: 40rem) {
+    .thread.panel {
+      padding-inline: var(--space-3);
+    }
+    .thread-comments > li {
+      padding: var(--space-3);
+    }
+  }
+  @media (forced-colors: active) {
+    .threads,
+    .thread-comments,
+    .thread-comments > li[data-by="agent"],
+    .thread-comments .markdown pre:has(> code.language-suggestion) {
+      background: Canvas;
+    }
   }
 }

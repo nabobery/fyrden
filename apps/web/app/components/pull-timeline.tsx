@@ -2,7 +2,7 @@ import type { ActorSummary } from "@fyrden/api-contract";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { type ActorRef, type ReviewState, when, whoActed } from "../lib/pulls.js";
-import { Principal } from "./identity.js";
+import { type AgentOwner, Identity, Principal } from "./identity.js";
 import { Markdown } from "./markdown.js";
 import { Reactions, type Rollup } from "./reactions.js";
 import "./pull-timeline.css";
@@ -56,6 +56,12 @@ export interface ViewerNames {
   viewerHandle?: string | null | undefined;
 }
 
+function ownerOf(actor: ActorRef, viewer: string | null, viewerHandle: string | null | undefined) {
+  const handle = typeof actor === "string" ? (actor === viewer ? viewerHandle : null) : actor.login;
+  if (!handle || (typeof actor !== "string" && actor.type === "agent")) return undefined;
+  return { handle, kind: "human" } satisfies AgentOwner;
+}
+
 /** Who did something: the agents that acted, the acting one first, then whom they acted for. */
 export function Author({
   actor,
@@ -63,12 +69,21 @@ export function Author({
   viewer,
   viewerHandle,
 }: { actor: ActorRef; agents: readonly ActorSummary[] } & ViewerNames) {
+  const owner = ownerOf(actor, viewer, viewerHandle);
+  const last = agents.length - 1;
+  const badged = owner !== undefined && agents[last]?.login != null;
   return (
     <span className="thread-author">
       {agents.map((agent, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: one agent may appear twice in a chain.
         <span key={`${i}-${agent.id}`} className="thread-agent">
-          <Principal actor={agent} viewer={viewer} />
+          {badged && i === last && agent.login !== null ? (
+            <span className="principal">
+              <Identity kind="agent" handle={agent.login} actingFor={owner} />
+            </span>
+          ) : (
+            <Principal actor={agent} viewer={viewer} />
+          )}
           <span className="thread-via">acting for</span>
         </span>
       ))}
@@ -85,17 +100,19 @@ export function ThreadEntry({
   anchor,
   label,
   linked = false,
+  byAgent = false,
   byline,
   children,
 }: {
   anchor: string;
   label: string;
   linked?: boolean;
+  byAgent?: boolean;
   byline: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <li id={anchor} className="thread-entry">
+    <li id={anchor} className="thread-entry" data-by={byAgent ? "agent" : undefined}>
       <article className={linked ? "linked" : undefined} aria-label={label}>
         <header className="thread-byline">{byline}</header>
         {children}
@@ -140,6 +157,7 @@ export function Timeline({
               anchor={`comment-${item.id}`}
               label={`Comment by ${whoActed(item.author, item.agents, viewer)}`}
               linked={linked === item.id}
+              byAgent={item.agents.length > 0}
               byline={
                 <>
                   <Author actor={item.author} agents={item.agents} {...names} />
@@ -169,6 +187,7 @@ export function Timeline({
               key={`r${item.id}`}
               anchor={`review-${item.id}`}
               label={`Review by ${whoActed(item.author, item.agents, viewer)}`}
+              byAgent={item.agents.length > 0}
               byline={
                 <>
                   <Author actor={item.author} agents={item.agents} {...names} />
@@ -189,7 +208,7 @@ export function Timeline({
             </ThreadEntry>
           );
         return (
-          <li key={item.kind} className="timeline-event">
+          <li key={item.kind} className="timeline-event" data-kind={item.kind}>
             <span>
               {item.kind === "merged" ? "Merged" : "Closed"}
               {item.by && (

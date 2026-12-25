@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { DiffStat, type FileEntry, FileStatus, shownPath } from "./changed-file.js";
 import { shownName } from "./code-path.js";
 import { type Viewed, ViewedCheckbox } from "./diff/viewed.js";
@@ -61,18 +62,67 @@ function nodeOf<F>(entry: TreeFile<F> | Folder<F>): TreeNode<F> {
   return { name, children: entries.map(nodeOf) };
 }
 
-function Nodes({ nodes, viewed }: { nodes: readonly TreeNode<FileEntry>[]; viewed: Viewed }) {
+const NAME_END = 8;
+const characters = new Intl.Segmenter("en", { granularity: "grapheme" });
+
+/** A name's start and its last characters, cut between whole characters. */
+export function nameParts(name: string): readonly [start: string, end: string] {
+  const parts = Array.from(characters.segment(name), (part) => part.segment);
+  const cut = Math.max(0, parts.length - NAME_END);
+  return [parts.slice(0, cut).join(""), parts.slice(cut).join("")];
+}
+
+function TreeName({ name }: { name: string }) {
+  const shown = shownName(name);
+  const [start, end] = nameParts(shown);
+  return (
+    <>
+      <span className="visually-hidden">{shown}</span>
+      <span className="file-tree-name" aria-hidden="true">
+        <span className="file-tree-name-start">{start}</span>
+        <span className="file-tree-name-end">{end}</span>
+      </span>
+    </>
+  );
+}
+
+const onHashChange = (change: () => void) => {
+  window.addEventListener("hashchange", change);
+  return () => window.removeEventListener("hashchange", change);
+};
+
+function useHash(): string {
+  return useSyncExternalStore(
+    onHashChange,
+    () => window.location.hash,
+    () => "",
+  );
+}
+
+function Nodes({
+  nodes,
+  viewed,
+  current,
+}: {
+  nodes: readonly TreeNode<FileEntry>[];
+  viewed: Viewed;
+  current: string;
+}) {
   return (
     // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
     <ul role="list" className="file-tree">
       {nodes.map((node) =>
         "file" in node ? (
           <li key={`file:${node.file.filename}`} className="file-tree-file">
-            <a href={`#file-${node.index}`} title={shownPath(node.file.filename)}>
-              {shownName(node.name)}
+            <a
+              href={`#file-${node.index}`}
+              title={shownPath(node.file.filename)}
+              aria-current={current === `#file-${node.index}` ? "location" : undefined}
+            >
+              <TreeName name={node.name} />
             </a>
             <span className="file-tree-facts">
-              <FileStatus status={node.file.status} />
+              <FileStatus status={node.file.status} brief />
               <DiffStat additions={node.file.additions} deletions={node.file.deletions} />
               <ViewedCheckbox file={node.file.filename} viewed={viewed} />
             </span>
@@ -81,7 +131,7 @@ function Nodes({ nodes, viewed }: { nodes: readonly TreeNode<FileEntry>[]; viewe
           <li key={`folder:${node.name}`}>
             <details open className="disclosure">
               <summary>{shownPath(node.name)}</summary>
-              <Nodes nodes={node.children} viewed={viewed} />
+              <Nodes nodes={node.children} viewed={viewed} current={current} />
             </details>
           </li>
         ),
@@ -91,5 +141,5 @@ function Nodes({ nodes, viewed }: { nodes: readonly TreeNode<FileEntry>[]; viewe
 }
 
 export function FileTree({ files, viewed }: { files: readonly FileEntry[]; viewed: Viewed }) {
-  return <Nodes nodes={fileTree(files)} viewed={viewed} />;
+  return <Nodes nodes={fileTree(files)} viewed={viewed} current={useHash()} />;
 }

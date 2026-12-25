@@ -64,10 +64,8 @@
   .ref-switcher-group h3 {
     margin: 0 0 var(--space-1);
     color: var(--muted);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .ref-switcher-group ul {
     margin: 0;

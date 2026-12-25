@@ -6,6 +6,7 @@ import type { Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   accessible as axe,
+  composerActionsOutOfOrder,
   crowdedLabelChips,
   holdRoute,
   LAYOUT_LABELS,
@@ -135,6 +136,33 @@ describe("issues in the web UI", () => {
     await page.getByRole("link", { name: "Closed", exact: true }).click();
     await see(page.getByRole("link", { name: /crash/ })).toBeVisible();
     await accessible("closed issues");
+    const before = page.viewportSize();
+    const row = page
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: /crash/ }) });
+    for (const width of [320, 900, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const [state, ...others] = await Promise.all(
+        [".status-badge", ".ruled-row-title", ".subject-rows-by", ".subject-rows-when"].map(
+          (part) => row.locator(part).boundingBox(),
+        ),
+      );
+      if (!state) throw new Error("The closed issue's row has no state.");
+      for (const other of others) {
+        if (!other) throw new Error("The closed issue's row is missing a part.");
+        const apart =
+          state.x + state.width <= other.x ||
+          other.x + other.width <= state.x ||
+          state.y + state.height <= other.y ||
+          other.y + other.height <= state.y;
+        expect(apart, `the state clear of the rest of its row at ${width}px`).toBe(true);
+      }
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `the closed list at ${width}px`,
+      ).toBeLessThanOrEqual(width);
+    }
+    if (before) await page.setViewportSize(before);
     await page.getByRole("link", { name: /crash/ }).click();
     await page.getByRole("button", { name: "Reopen issue" }).click();
     await see(statusOf(page)).toHaveText("Reopened.");
@@ -1020,6 +1048,10 @@ describe("issues in the web UI", () => {
         if (!column || !side) throw new Error("no layout");
         if (width === 1280) expect(side.x).toBeGreaterThan(column.x + column.width);
         else expect(side.y).toBeGreaterThanOrEqual(column.y + column.height);
+        expect(
+          await composerActionsOutOfOrder(page, width === 1280 ? "right" : "left"),
+          `composer actions at ${width}px`,
+        ).toEqual([]);
         await page.locator("#comment-body").fill(`Said at ${width} pixels.`);
         await page.getByRole("button", { name: "Comment", exact: true }).click();
         await see(statusOf(page)).toHaveText("Comment added.");

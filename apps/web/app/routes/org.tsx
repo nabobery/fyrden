@@ -2,6 +2,7 @@ import type { listMembers, listTeams, listUserOrgs, Output } from "@fyrden/api-c
 import { isReservedHandle, isValidHandle } from "@fyrden/domain";
 import type { ReactNode } from "react";
 import { data, Link, type RouterContextProvider } from "react-router";
+import { Identity } from "../components/identity.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { VisibilityTag } from "../components/repo-header.js";
@@ -135,7 +136,9 @@ export default function Organization({ loaderData }: Route.ComponentProps) {
   return (
     <main className="org-page">
       <div className="org-head">
-        <h1>{login}</h1>
+        <h1>
+          <Identity kind="organization" handle={login} size="large" />
+        </h1>
         <span className="repo-visibility">Organization</span>
         {role !== null && (
           <span className="muted">
