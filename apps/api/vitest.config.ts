@@ -1,5 +1,6 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { configDefaults, defineConfig, type TestProjectInlineConfiguration } from "vitest/config";
+import { balancedShards } from "./test/setup/balanced-shards.ts";
 
 function localWorkers(): { maxWorkers?: number } {
   const workers = Number(process.env.FYRDEN_TEST_WORKERS) || (process.env.CI ? 0 : 2);
@@ -26,6 +27,7 @@ export default defineConfig(async () => {
   }): TestProjectInlineConfiguration {
     return {
       plugins: [
+        balancedShards(),
         cloudflareTest({
           remoteBindings: false,
           wrangler: { configPath: "./wrangler.jsonc" },

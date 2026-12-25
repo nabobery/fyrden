@@ -17,8 +17,11 @@ export interface CiSelection {
   readonly interop: boolean;
   readonly shuffleApi: boolean;
   readonly shuffleAdapters: boolean;
-  /** Unsplit shuffled passes of the API's suite, so files of different shards meet. */
-  readonly shuffleWhole: boolean;
+  /**
+   * Three more shuffled seeds (six, not three) of each selected suite, so an
+   * order-dependent test has more file orders in which to fail.
+   */
+  readonly shuffleExtraSeeds: boolean;
   readonly reason: string;
 }
 
@@ -89,8 +92,8 @@ const RUN_EVERYTHING: readonly RegExp[] = [
  * Code whose effects outlive one test (alarms, the outbox, queues, cron and
  * maintenance jobs, concurrency slots) and the workerd test setup and shared
  * helpers: a change here can make one file's tests depend on another file
- * running first. Other paths that select every job leave whole passes to the
- * nightly workflow, unless the selector cannot place them.
+ * running first. Other paths that select every job leave the extra seeds to the
+ * nightly workflow's whole passes, unless the selector cannot place them.
  */
 const ORDER_SENSITIVE: readonly RegExp[] = [
   /^apps\/api\/src\/(effects|queues|cron)\//,
@@ -110,7 +113,7 @@ const ORDER_SENSITIVE_LINE = /alarm|outbox/i;
 function everything(
   workspace: readonly PackageReads[],
   reason: string,
-  shuffleWhole = true,
+  shuffleExtraSeeds = true,
 ): CiSelection {
   return {
     api: true,
@@ -120,7 +123,7 @@ function everything(
     interop: true,
     shuffleApi: true,
     shuffleAdapters: true,
-    shuffleWhole,
+    shuffleExtraSeeds,
     reason,
   };
 }
@@ -162,7 +165,7 @@ export function selectCi({
   const index = readersIndex(workspace);
   const affected = new Set<string>();
   // Every path is placed even when a global one selects every job, so an
-  // unplaceable path still selects the whole shuffle passes.
+  // unplaceable path still selects the extra shuffle seeds.
   for (const path of allPaths) {
     if (isGlobal(path)) continue;
     const page = REVIEW_POLICY.test(path) ? "@fyrden/testing" : GENERATED_PAGES.get(path);
@@ -205,7 +208,7 @@ export function selectCi({
     interop: integration,
     shuffleApi: api,
     shuffleAdapters: affected.has(ADAPTERS),
-    shuffleWhole: api && orderSensitive,
+    shuffleExtraSeeds: api && orderSensitive,
     reason:
       sorted.length === 0
         ? "documentation only: static checks alone"
@@ -327,15 +330,18 @@ export function changedLines(
 }
 
 const API_SHUFFLE_SHARDS = [1, 2, 3, 4];
+const SHUFFLE_PASSES = [1, 2, 3];
+const EXTRA_SHUFFLE_PASSES = [1, 2, 3, 4, 5, 6];
 
 /**
  * One `name=value` line an output, for $GITHUB_OUTPUT: literal booleans a
  * job's `if` can compare, the packages as compact JSON, and the shuffle
- * shards as a matrix vector.
+ * seeds and shards as matrix vectors.
  */
 export function outputLines(selection: CiSelection): string[] {
   const packages = selection.coveragePackages;
   const shards = selection.shuffleApi ? API_SHUFFLE_SHARDS : [1];
+  const passes = selection.shuffleExtraSeeds ? EXTRA_SHUFFLE_PASSES : SHUFFLE_PASSES;
   return [
     `api=${selection.api}`,
     `e2e=${selection.e2e}`,
@@ -344,7 +350,7 @@ export function outputLines(selection: CiSelection): string[] {
     `shuffle-api=${selection.shuffleApi}`,
     `shuffle-adapters=${selection.shuffleAdapters}`,
     `shuffle-shards=${JSON.stringify(shards)}`,
-    `shuffle-whole=${selection.shuffleWhole}`,
+    `shuffle-passes=${JSON.stringify(passes)}`,
     `has-packages=${packages.length > 0}`,
     `coverage-packages=${JSON.stringify(packages)}`,
   ];

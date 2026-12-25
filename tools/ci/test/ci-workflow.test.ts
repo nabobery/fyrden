@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ interface Step {
   readonly with?: Record<string, unknown>;
   readonly run?: string;
   readonly env?: Record<string, string>;
+  readonly "working-directory"?: string;
 }
 interface Job {
   readonly name?: string;
@@ -47,7 +48,6 @@ const REQUIRED = {
 const GATES: Record<string, string> = {
   packages: "has-packages",
   api: "api",
-  "api-coverage": "api",
   e2e: "e2e",
   interop: "interop",
   "contract-run": "contract",
@@ -109,6 +109,9 @@ describe("ci.yml", () => {
     expect(run.strategy?.matrix?.shard).toBe(
       `\${{ fromJSON(needs.detect.outputs.shuffle-shards) }}`,
     );
+    expect(run.strategy?.matrix?.pass).toBe(
+      `\${{ fromJSON(needs.detect.outputs.shuffle-passes) }}`,
+    );
     const gateOf = (pkg: string) =>
       (run.steps ?? []).find(({ run: command }) => command?.startsWith(`pnpm --filter ${pkg} `))
         ?.if;
@@ -120,9 +123,9 @@ describe("ci.yml", () => {
 
   it("makes the required checks wait for detect and every job they stand for", () => {
     expect(needsOf("check").sort()).toEqual(
-      ["static", "migrations", "packages", "api", "api-coverage", "e2e", "detect", "runner"].sort(),
+      ["static", "migrations", "packages", "api", "e2e", "detect", "runner"].sort(),
     );
-    expect(needsOf("shuffle").sort()).toEqual(["detect", "shuffle-run", "shuffle-whole"]);
+    expect(needsOf("shuffle").sort()).toEqual(["detect", "shuffle-run"]);
     expect(needsOf("contract").sort()).toEqual(["contract-run", "detect"]);
     for (const id of ["check", "shuffle", "contract"]) expect(job(id).if, id).toBe("always()");
     expect(needsOf("deploy")).toEqual(
@@ -209,6 +212,36 @@ describe("ci.yml", () => {
     });
   });
 
+  it("merges the API shards' reports in check, only when detect selected the API", () => {
+    expect(jobs).not.toHaveProperty("api-coverage");
+    const steps = job("check").steps ?? [];
+    const gate = steps.findIndex(({ env }) => env?.NEEDS);
+    const merge = steps.findIndex(({ run }) =>
+      run?.includes("vitest run --merge-reports --coverage"),
+    );
+    const present = steps.findIndex(({ run }) => run?.includes(".vitest/blob/blob-$shard-4.json"));
+    const once = steps.findIndex(({ run }) => run?.includes(".vitest/inventory.txt"));
+    const upload = steps.findIndex(({ with: w }) => w?.name === "coverage-api");
+    const download = steps.findIndex(({ with: w }) => w?.pattern === "api-blob-*");
+    const checkout = steps.findIndex(({ uses }) => uses?.startsWith("actions/checkout@"));
+    const order = [checkout, download, present, merge, once, upload];
+    for (const at of order) {
+      expect(at).toBeGreaterThan(gate);
+      expect(steps[at]?.if).toBe("needs.detect.outputs.api == 'true'");
+    }
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(steps[merge]?.run).toContain("--outputFile.json=.vitest/merged.json");
+    expect(steps[merge]?.run).toContain("vitest list --filesOnly --json=.vitest/inventory.json");
+    expect(steps[once]?.["working-directory"]).toBe("apps/api");
+    expect(steps[present]?.["working-directory"]).toBe("apps/api");
+    expect(steps[merge]?.["working-directory"]).toBe("apps/api");
+    expect(steps[download]?.with).toMatchObject({
+      path: "apps/api/.vitest/blob",
+      "merge-multiple": true,
+    });
+    for (const step of steps) expect(step).not.toHaveProperty("continue-on-error");
+  });
+
   it("hands the e2e run a gallery directory and uploads it whether or not the run passed", () => {
     const steps = job("e2e").steps ?? [];
     const run = steps.find(({ run }) => run?.includes("turbo run test:e2e"));
@@ -241,11 +274,12 @@ function gateScript(id: string): string {
 }
 
 const E2E_MARKERS = ["shard-1.ok", "shard-2.ok"];
-const SHUFFLE_API_MARKERS = [1, 2, 3].flatMap((pass) =>
-  [1, 2, 3, 4].map((shard) => `pass-${pass}-shard-${shard}.ok`),
-);
-const SHUFFLE_ADAPTERS_MARKERS = [1, 2, 3].map((pass) => `pass-${pass}-shard-1.ok`);
-const SHUFFLE_WHOLE_MARKERS = [1, 2, 3].map((pass) => `pass-${pass}.ok`);
+const shuffleMarkers = (seeds: number, shards: number) =>
+  Array.from({ length: seeds }, (_, p) =>
+    Array.from({ length: shards }, (_, s) => `pass-${p + 1}-shard-${s + 1}.ok`),
+  ).flat();
+const SHUFFLE_API_MARKERS = shuffleMarkers(3, 4);
+const SHUFFLE_ADAPTERS_MARKERS = shuffleMarkers(3, 1);
 
 function passes(
   id: string,
@@ -263,7 +297,6 @@ function passes(
         EVENT: event,
         E2E_SHARDS_DIR: dir,
         SHUFFLE_SHARDS_DIR: dir,
-        SHUFFLE_WHOLE_DIR: dir,
       },
       encoding: "utf8",
     });
@@ -281,13 +314,14 @@ const SELECTED_NONE = {
   "shuffle-api": "false",
   "shuffle-adapters": "false",
   "shuffle-shards": "[1]",
-  "shuffle-whole": "false",
+  "shuffle-passes": "[1,2,3]",
   "has-packages": "false",
   runner: "false",
 };
 const SELECTED_ALL = {
   ...Object.fromEntries(Object.keys(SELECTED_NONE).map((k) => [k, "true"])),
   "shuffle-shards": "[1,2,3,4]",
+  "shuffle-passes": "[1,2,3,4,5,6]",
 };
 
 const detect = (result: Result, outputs: Record<string, string> = SELECTED_NONE) => ({
@@ -305,7 +339,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     migrations: done(results.migrations ?? "success"),
     packages: done(results.packages ?? "success"),
     api: done(results.api ?? "success"),
-    "api-coverage": done(results["api-coverage"] ?? "success"),
     e2e: done(results.e2e ?? "success"),
     runner: done(results.runner ?? "success"),
     detect: detected,
@@ -332,7 +365,7 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
   });
 
   it("accepts no other job's skip on a push", () => {
-    for (const id of ["static", "packages", "api", "api-coverage", "e2e", "runner"])
+    for (const id of ["static", "packages", "api", "e2e", "runner"])
       expect(
         passes(
           "check",
@@ -354,17 +387,16 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     const skipped: Partial<Record<string, Result>> = {
       packages: "skipped",
       api: "skipped",
-      "api-coverage": "skipped",
       e2e: "skipped",
       runner: "skipped",
     };
     expect(passes("check", checkNeeds(skipped, detect("success")))).toBe(true);
   });
 
-  it.each(["packages", "api", "api-coverage", "e2e", "runner"])(
+  it.each(["packages", "api", "e2e", "runner"])(
     "fails check when %s was skipped though detect selected it",
     (id) => {
-      const output = id === "packages" ? "has-packages" : id === "api-coverage" ? "api" : id;
+      const output = id === "packages" ? "has-packages" : id;
       const outputs = { ...SELECTED_NONE, [output]: "true" };
       expect(
         passes("check", checkNeeds({ [id]: "skipped" }, detect("success", outputs)), E2E_MARKERS),
@@ -376,7 +408,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     const skipped: Partial<Record<string, Result>> = {
       packages: "skipped",
       api: "skipped",
-      "api-coverage": "skipped",
       e2e: "skipped",
       runner: "skipped",
     };
@@ -424,14 +455,12 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
       passes("shuffle", {
         detect: none,
         "shuffle-run": done("skipped"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(true);
     expect(
       passes("shuffle", {
         detect: none,
         "shuffle-run": done("success"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(true);
 
@@ -443,21 +472,21 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     expect(
       passes(
         "shuffle",
-        { detect: apiSelected, "shuffle-run": done("skipped"), "shuffle-whole": done("skipped") },
+        { detect: apiSelected, "shuffle-run": done("skipped") },
         SHUFFLE_API_MARKERS,
       ),
     ).toBe(false);
     expect(
       passes(
         "shuffle",
-        { detect: apiSelected, "shuffle-run": done("success"), "shuffle-whole": done("skipped") },
+        { detect: apiSelected, "shuffle-run": done("success") },
         SHUFFLE_API_MARKERS,
       ),
     ).toBe(true);
     expect(
       passes(
         "shuffle",
-        { detect: apiSelected, "shuffle-run": done("success"), "shuffle-whole": done("skipped") },
+        { detect: apiSelected, "shuffle-run": done("success") },
         SHUFFLE_API_MARKERS.filter((m) => m !== "pass-3-shard-4.ok"),
       ),
     ).toBe(false);
@@ -473,7 +502,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
         {
           detect: adaptersSelected,
           "shuffle-run": done("skipped"),
-          "shuffle-whole": done("skipped"),
         },
         SHUFFLE_ADAPTERS_MARKERS,
       ),
@@ -484,7 +512,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
         {
           detect: adaptersSelected,
           "shuffle-run": done("success"),
-          "shuffle-whole": done("skipped"),
         },
         SHUFFLE_ADAPTERS_MARKERS,
       ),
@@ -495,7 +522,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
         {
           detect: adaptersSelected,
           "shuffle-run": done("success"),
-          "shuffle-whole": done("skipped"),
         },
         SHUFFLE_ADAPTERS_MARKERS.filter((m) => m !== "pass-2-shard-1.ok"),
       ),
@@ -507,73 +533,65 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
       "shuffle-shards": "[1]",
     });
     expect(
-      passes(
-        "shuffle",
-        { detect: badVector, "shuffle-run": done("success"), "shuffle-whole": done("skipped") },
-        SHUFFLE_API_MARKERS,
-      ),
+      passes("shuffle", { detect: badVector, "shuffle-run": done("success") }, SHUFFLE_API_MARKERS),
     ).toBe(false);
 
     expect(
       passes("shuffle", {
         detect: detect("failure"),
         "shuffle-run": done("skipped"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(false);
     expect(
       passes("shuffle", {
         detect: none,
         "shuffle-run": done("failure"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(false);
     expect(
       passes("shuffle", {
         detect: none,
         "shuffle-run": done("cancelled"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(false);
   });
 
-  it("gates the shuffle check on the whole passes and their markers when detect selects them", () => {
-    const selected = detect("success", {
+  it("gates the shuffle check on six seeds' markers when detect selects them", () => {
+    const sixSeeds = detect("success", {
       ...SELECTED_NONE,
       "shuffle-api": "true",
       "shuffle-shards": "[1,2,3,4]",
-      "shuffle-whole": "true",
+      "shuffle-passes": "[1,2,3,4,5,6]",
     });
-    const run = done("success");
-    const markers = [...SHUFFLE_API_MARKERS, ...SHUFFLE_WHOLE_MARKERS];
-    const gate = (whole: Result, files: readonly string[] = markers) =>
-      passes(
-        "shuffle",
-        { detect: selected, "shuffle-run": run, "shuffle-whole": done(whole) },
-        files,
-      );
-    expect(gate("success")).toBe(true);
-    expect(gate("skipped")).toBe(false);
-    expect(gate("failure")).toBe(false);
-    expect(gate("cancelled")).toBe(false);
+    const markers = shuffleMarkers(6, 4);
+    const gate = (outputs: ReturnType<typeof detect>, files: readonly string[]) =>
+      passes("shuffle", { detect: outputs, "shuffle-run": done("success") }, files);
+    expect(gate(sixSeeds, markers)).toBe(true);
+    expect(gate(sixSeeds, SHUFFLE_API_MARKERS)).toBe(false);
     expect(
       gate(
-        "success",
-        markers.filter((m) => m !== "pass-2.ok"),
+        sixSeeds,
+        markers.filter((m) => m !== "pass-5-shard-2.ok"),
       ),
     ).toBe(false);
 
-    const notSelected = detect("success", { ...SELECTED_NONE, "shuffle-whole": "" });
-    expect(
-      passes("shuffle", {
-        detect: notSelected,
-        "shuffle-run": done("skipped"),
-        "shuffle-whole": done("skipped"),
-      }),
-    ).toBe(false);
-    expect(passes("shuffle", { detect: detect("success"), "shuffle-run": done("skipped") })).toBe(
-      false,
-    );
+    const adaptersSixSeeds = detect("success", {
+      ...SELECTED_NONE,
+      "shuffle-adapters": "true",
+      "shuffle-shards": "[1]",
+      "shuffle-passes": "[1,2,3,4,5,6]",
+    });
+    expect(gate(adaptersSixSeeds, shuffleMarkers(6, 1))).toBe(false);
+
+    for (const vector of ["", "[1,2]", "[1,2,3,4]", "[2,3,4]", "[1,2,3,4,5,6,7]"]) {
+      const odd = detect("success", {
+        ...SELECTED_NONE,
+        "shuffle-api": "true",
+        "shuffle-shards": "[1,2,3,4]",
+        "shuffle-passes": vector,
+      });
+      expect(gate(odd, shuffleMarkers(7, 4))).toBe(false);
+    }
   });
 
   it("gates the contract check on detect and its contract output", () => {
@@ -622,5 +640,88 @@ describe.skipIf(!hasJq && !process.env.CI)("the package filters", () => {
     "",
   ])("refuses %j", (packages) => {
     expect(filters(packages).status).not.toBe(0);
+  });
+});
+
+describe("check's API shard report check", () => {
+  const script = () => {
+    const run = job("check").steps?.find(({ run }) =>
+      run?.includes(".vitest/blob/blob-$shard-4.json"),
+    )?.run;
+    if (!run) throw new Error("no shard report check in check");
+    return run;
+  };
+  const present = (shards: readonly number[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-api-blobs-"));
+    try {
+      mkdirSync(join(dir, ".vitest/blob"), { recursive: true });
+      for (const shard of shards)
+        writeFileSync(join(dir, `.vitest/blob/blob-${shard}-4.json`), "{}");
+      return spawnSync("bash", ["-e", "-c", script()], { cwd: dir, encoding: "utf8" }).status === 0;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("passes with all four shards' reports", () => {
+    expect(present([1, 2, 3, 4])).toBe(true);
+  });
+
+  it.each([1, 2, 3, 4])("fails when shard %i's report is missing", (missing) => {
+    expect(present([1, 2, 3, 4].filter((shard) => shard !== missing))).toBe(false);
+  });
+});
+
+describe("check's one-run-per-file check of the API shards", () => {
+  const script = () => {
+    const run = job("check").steps?.find(({ run }) => run?.includes(".vitest/inventory.txt"))?.run;
+    if (!run) throw new Error("no one-run-per-file check in check");
+    return run;
+  };
+  const once = (inventory: readonly string[], ran: readonly string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-api-inventory-"));
+    try {
+      mkdirSync(join(dir, ".vitest"));
+      const list = inventory.map((file) => ({ file, projectName: "api" }));
+      writeFileSync(join(dir, ".vitest/inventory.json"), JSON.stringify(list));
+      const testResults = ran.map((name) => ({ name, status: "passed" }));
+      writeFileSync(join(dir, ".vitest/merged.json"), JSON.stringify({ testResults }));
+      return spawnSync("bash", ["-e", "-c", script()], { cwd: dir, encoding: "utf8" }).status === 0;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const files = ["/w/test/a.test.ts", "/w/test/b.test.ts", "/w/test/c.test.ts"];
+
+  it("passes when the merged report has each listed file once, in any order", () => {
+    expect(once(files, [...files].reverse())).toBe(true);
+  });
+
+  it("fails when a file did not run, ran twice, is not in the suite, or is in two projects", () => {
+    expect(once(files, files.slice(1))).toBe(false);
+    expect(once(files, [...files, files[0] ?? ""])).toBe(false);
+    expect(once(files, [...files, "/w/test/z.test.ts"])).toBe(false);
+    expect(once([], [])).toBe(false);
+    const twice = [files[0] ?? "", ...files];
+    expect(once(twice, twice)).toBe(false);
+  });
+});
+
+describe("the runner job's releases", () => {
+  const runOf = (version: string) =>
+    job("runner").steps?.find(
+      ({ env, run }) => env?.RUNNER_VERSION === version && run?.includes("test:runner"),
+    )?.run;
+
+  it("runs every runner file on 6.0.0 and all but the release-independent one on 5.4.1", () => {
+    expect(runOf("6.0.0")).toBe("pnpm --filter @fyrden/ci-tools test:runner");
+    expect(runOf("5.4.1")).toBe(
+      "pnpm --filter @fyrden/ci-tools test:runner --exclude runner/raw-live-logs.test.ts",
+    );
+  });
+
+  it("keeps raw-live-logs.test.ts independent of the release it is left out for", () => {
+    const test = readFileSync(resolve(root, "tools/ci/runner/raw-live-logs.test.ts"), "utf8");
+    expect(test).not.toMatch(/RUNNER_VERSION|runnerVersion|\.\/binary(\.ts|\.js)?["']/);
   });
 });

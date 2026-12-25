@@ -135,8 +135,9 @@ outputs `false` for it. Each passing `e2e` and `shuffle-run` matrix shard
 uploads a completion marker artifact, and `check` and `shuffle` verify every
 expected shard marker is present so a shard cancelled before runner assignment
 cannot pass the gate silently. The shuffle gate accepts a skipped `shuffle-run`
-only when both suite outputs are `false`, and a skipped `shuffle-whole` only
-when its output is `false`; adapters-only changes allocate one shard per seed. The contract
+only when both suite outputs are `false`, and expects a marker for every seed
+in `shuffle-passes` (three, or six for order-sensitive API changes);
+adapters-only changes allocate one shard per seed. The contract
 suites run in `contract-run`, with their result gathered by the required
 `API contracts (MCP conformance, Schemathesis)` check.
 
@@ -236,6 +237,8 @@ saving is one stack's start, not measured.
 
 ### Whole-suite shuffle passes in pull requests
 
+Replaced by six sharded seeds; see the next section.
+
 Changes to alarms, the outbox, jobs, concurrency or workerd test setup needed
 a local `pnpm turbo run test:shuffle` (three whole passes) before merge,
 because the sharded shuffle jobs never run files of different shards
@@ -267,6 +270,138 @@ changed lines name neither. It also leaves out dependency bumps, Vitest and
 the Workers pool included, and changes to the workflow itself. The nightly
 workflow covers those within a day.
 
+### Six sharded seeds instead of whole passes
+
+The whole passes above made a selected pull request wait about 31 minutes
+(3 passing whole-pass jobs, p50 31.4, max 38.0, 2026-12-15 to 25) for the
+shuffle check, against 9 to 11 minutes for a sharded seed (p50 of 415 to 425
+passing jobs per shard; shard 2 is the slowest, p95 13.4). Each test file
+gets its own workerd runtime and storage from the Workers pool, so the only
+orders a split pass never runs are those of files in different shards. Those
+pull requests now run six sharded seeds instead of three plus three whole
+passes: `detect` outputs `shuffle-passes=[1,2,3,4,5,6]`, `shuffle-run` takes
+its seed axis from it, and the gate expects 24 markers. Seeds 4 to 6 use the
+values the whole passes used. Each file still sees six shuffled orders of its
+own tests and of its shard's files; files of different shards meet in the
+nightly workflow's ten whole passes against `main`.
+
+The cost moves from 3 long jobs to 12 short ones (about 117 runner-minutes
+at the shard p50s, against about 94 for the whole passes), which compete for
+the 20 concurrent jobs. On draft PR #395, which selects six seeds, they
+waited a median 7.8 minutes for a runner (at most 12.8) and ran 7.7 to 12.8
+minutes; see "Measured on CI (draft PR #395)" below.
+
+### API shards balanced by recorded time
+
+Vitest's `--shard` assigns files by a hash of their path. Both of the slowest
+files landed in shard 2, the slowest coverage shard on most runs. The API's
+config now adds a plugin (`apps/api/test/setup/balanced-shards.ts`) that keeps
+the sequencer Vitest chose, so seeded file shuffles are unchanged, and
+replaces only its split. Files go heaviest first into the lightest shard by
+`apps/api/test/shard-weights.json`: seconds a file took under coverage on CI
+(setup, collection and tests), the median over runs. A file the record lacks
+weighs the record's median. The coverage and shuffle shards use the same
+split.
+
+The record is committed, not written by CI. Refresh it from recent runs'
+blob reports:
+
+```sh
+gh run download <run> -p 'api-blob-*' -D <dir>   # one or more runs
+node tools/ci/src/api-shard-weights.ts <dir>... > apps/api/test/shard-weights.json
+```
+
+The first record comes from 8 coverage runs (2026-12-15 to 24). By it, the
+hash split gives shards of 2136, 2491, 2244 and 2426 seconds of file time, and
+the balanced split 2321, 2330, 2321 and 2325. At about three files at once per
+shard, the slowest shard should end about 55 seconds sooner. `check` now also
+lists the suite's files and fails unless the merged report has each exactly
+once. A test in `tools/ci` runs Vitest with the plugin on a fixture: the
+split follows the weights, every file runs once, and seeds still reorder
+the files.
+
+On draft PR #395 (one run) the shards' file time was 2280, 1675, 1913 and
+2490 seconds, against the record's 2321 to 2330: a file's time varies more
+from run to run than the split can even out. `push.pack-count-cap.test.ts`
+took 178 s against its recorded 107. The record still lists
+`runner.logs.viewers.test.ts` at 261 s, from before the parser change; it
+took 199 s on that run. Refresh the record after a few runs on `main`.
+
+### API coverage merged inside `check`
+
+The `api-coverage` job merged the four shards' blob reports and coverage.
+It needed a runner after the last shard ended: a median 7 seconds, but
+11.0 minutes at p95 (139 pull request runs, 2026-12-15 to 25), all of it on
+the required check's path. `check` now downloads the reports, fails unless
+all four are present, and merges them itself, after its gate on every other
+job.
+
+### The scripted runner test once, and the nightly matrices capped
+
+`tools/ci/runner/raw-live-logs.test.ts` drives the runner protocol from a
+scripted runner, not a release binary, so the runner job's 5.4.1 step leaves
+it out and the 6.0.0 step runs it. The nightly workflow is scheduled at 03:17
+UTC but GitHub started it between 09:05 and 10:26 UTC, while pull requests
+run. Its `shuffle` (10 jobs), `api-seeded` and `interop` matrices now run at
+most 4, 2 and 2 jobs at a time, so it holds fewer of the 20 runners; the
+nightly run takes longer in exchange.
+
+### Stored log text read in runs
+
+A live viewer reads a log chunk again from its start for each window, so the
+near-limit viewer test (a 24 MiB chunk of `\u0001` escapes) parses the chunk
+about 26 times. `readLogLines` passed each byte through the parser's state
+machine. It now consumes runs of plain ASCII and whole `\uXXXX` escapes in one
+loop and leaves the rest, and any escape split across reads, to the
+byte-at-a-time path. One 24 MiB read in Node took 311 ms before and 95 ms
+after; under Istanbul, 778 and 210 ms (3 runs each). The test under coverage
+took a median 105.4 s on CI before (8 runs, 97.5 to 160.3) and 67.8 s on
+draft PR #395 (one run); locally, 28.0 to 28.7 s before and 9.3 s after.
+
+### Measured on CI (draft PR #395)
+
+Run [51745008174](https://github.com/nabobery/fyrden/actions/runs/51745008174)
+(`16a338c`) changes the API's test setup, so it selected every job and six
+shuffle seeds: 43 jobs. One run, so these are a sample, not a median:
+
+| | Before (139 runs, 2026-12-15 to 25) | Draft PR #395 |
+|---|---|---|
+| `check` finished | p50 20.2 min | 17.1 min |
+| Slowest API coverage shard | p50 14.5 min (p25 10.8, p75 17.0; 103 runs) | 15.9 min |
+| Coverage shards' wait for a runner | | 0.1 min each |
+| `shuffle`, order-sensitive change | a whole-pass job alone ran 31.4 min p50 (3 jobs) | finished at 24.8 min |
+| Shuffle jobs' wait for a runner | | median 7.8, max 12.8 min |
+
+The shuffle check was the last to finish. Its 24 jobs started after the
+coverage shards and queued behind them for the 20 runners.
+
+### Where an API test file's setup time goes (measured, not changed)
+
+Each API test file starts its own workerd runtime, and its setup files took
+a median 12.4 s a file on CI coverage shards (8 runs, 2026-12-15 to 24),
+about 6,000 s of the 9,300 s a run's files spend. Run
+[51736896343](https://github.com/nabobery/fyrden/actions/runs/51736896343)
+(branch `measure/api-setup-cost`, one hosted job per mode) timed 40 empty
+test files under different sets of setup files. Without coverage, one run of
+each set (40 files each; the full set run twice gave 420.4 s and 418.6 s):
+
+| Setup files | Setup, sum | Median a file | Job wall |
+|---|---|---|---|
+| all six | 420.4 s | 10.2 s | 168 s |
+| none | 0 | 0 | 23 s |
+| migrations only | 273.0 s | 6.5 s | 116 s |
+| live-memo only | 193.5 s | 4.6 s | 88 s |
+| all but live-memo | 421.9 s | 10.3 s | 168 s |
+| all but migrations | 311.5 s | 7.6 s | 131 s |
+
+Leaving out `live-memo.ts` (and the source modules it imports) saves
+nothing, because the other setup files load the same modules; applying the
+D1 migrations costs about 2.7 s a file once the rest is loaded. The rest is
+likely the module loading each fresh runtime repeats (not measured apart). Forty real test files
+with every setup file took 421.2 s of setup, and 416.0 s without
+`live-memo.ts`. The coverage job's two runs of the full set gave 378.9 s and
+578.0 s, too far apart to use.
+
 ## Candidate next steps
 
 - Measure the active job selection on hosted pull requests, including a
@@ -279,3 +414,6 @@ workflow covers those within a day.
   that Turbo cannot replay would pay the restore.
 - `browseFixtures` (2.06 MiB, measured) is the next largest fixture every API
   file receives. Six files read it.
+- Applying the 96 D1 migrations costs about 2.7 s an API file (measured
+  above), about 20 runner-minutes a run. Applying a prebuilt schema instead
+  would need a check that it equals the migrations' result.

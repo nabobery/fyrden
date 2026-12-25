@@ -35,3 +35,25 @@ it("fails the JGit step when a jar cannot be downloaded, and exports no classpat
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("caps every nightly matrix of more than two jobs, so pull requests keep runners", () => {
+  const all = parse(readFileSync(resolve(root, ".github/workflows/nightly.yml"), "utf8")) as {
+    jobs: Record<
+      string,
+      { strategy?: { "max-parallel"?: number; matrix?: Record<string, unknown> } }
+    >;
+  };
+  const legs = (matrix: Record<string, unknown>) => {
+    const axes = Object.entries(matrix).filter(([key]) => key !== "include");
+    if (axes.length === 0) return ((matrix.include as unknown[] | undefined) ?? []).length;
+    return axes.reduce((n, [, values]) => n * (values as unknown[]).length, 1);
+  };
+  const wide = Object.entries(all.jobs).flatMap(([id, { strategy }]) =>
+    strategy?.matrix && legs(strategy.matrix) > 2 ? [[id, strategy["max-parallel"]] as const] : [],
+  );
+  expect(wide.map(([id]) => id).sort()).toEqual(["api-seeded", "interop", "mutation", "shuffle"]);
+  for (const [id, cap] of wide) {
+    expect(cap, id).toBeGreaterThanOrEqual(1);
+    expect(cap, id).toBeLessThanOrEqual(6);
+  }
+});
