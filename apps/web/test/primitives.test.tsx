@@ -51,7 +51,44 @@ describe("Identity", () => {
     expect(html).not.toContain("identity-tag");
   });
 
+  it("names an organization by handle only, with uppercase initials", () => {
+    const html = renderToString(<Identity kind="organization" handle="acme-labs" />);
+    expect(html).toContain('data-kind="organization"');
+    expect(html).toMatch(/<span class="identity-mark" aria-hidden="true">AL<\/span>/);
+    expect(textOutsideHiddenWithLabels(html)).toBe("acme-labs");
+    expect(html).not.toContain("identity-tag");
+  });
+
+  it("adds nothing for an agent's owner unless the owner is given", () => {
+    const html = renderToString(<Identity kind="agent" handle="builder" />);
+    expect(html).not.toContain("identity-owner");
+    expect(html).not.toContain("visually-hidden");
+  });
+
   it.each([
+    ["human", "nabobery", "N"],
+    ["organization", "acme", "A"],
+  ] as const)("badges an agent acting for a %s, named in words", (kind, owner, initial) => {
+    const html = renderToString(
+      <Identity kind="agent" handle="builder" actingFor={{ handle: owner, kind }} />,
+    );
+    expect(html).toContain(
+      `<span class="identity-mark" aria-hidden="true">bu<span class="identity-owner" data-kind="${kind}">${initial}</span></span>`,
+    );
+    expect(html).toContain(`<span class="visually-hidden"> for ${owner}</span>`);
+    expect(textOutsideHiddenWithLabels(html)).toBe(`builder agent for ${owner}`);
+  });
+
+  it("badges no one but an agent", () => {
+    const html = renderToString(
+      <Identity kind="human" handle="ada" actingFor={{ handle: "acme", kind: "organization" }} />,
+    );
+    expect(html).not.toContain("identity-owner");
+    expect(textOutsideHiddenWithLabels(html)).toBe("ada");
+  });
+
+  it.each([
+    ["acme", "organization", "AC"],
     ["ingrid-holm", "human", "IH"],
     ["kestrel", "agent", "ke"],
     ["a", "human", "A"],

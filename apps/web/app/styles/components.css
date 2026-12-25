@@ -45,9 +45,9 @@
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
 }
 .theme-control button[aria-pressed="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
 }
 .theme-control button:focus-visible {
   position: relative;
@@ -59,7 +59,14 @@
 }
 
 header.site {
-  border-bottom: 1px solid var(--border);
+  background: var(--mast);
+  color: var(--mast-fg);
+}
+header.site :focus-visible {
+  outline-color: var(--face);
+}
+header.site :is(.account-menu-panel, dialog) :focus-visible {
+  outline-color: var(--primary);
 }
 .site-inner {
   display: flex;
@@ -67,7 +74,7 @@ header.site {
   align-items: center;
   gap: var(--space-1) var(--space-5);
   max-width: var(--container);
-  min-height: 3.25rem;
+  min-height: 3.5rem;
   margin: 0 auto;
   padding: var(--space-2) var(--gutter);
 }
@@ -77,16 +84,35 @@ header.site .brand {
   align-items: center;
   gap: var(--space-2);
   min-height: var(--control);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  color: var(--mast-fg);
+  font-size: 1.1875rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   text-decoration: none;
   white-space: nowrap;
-  color: var(--fg);
 }
-header.site .brand svg {
+.brand-mark {
   flex: none;
-  border-radius: var(--radius-md);
-  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.brand-mark-tile {
+  fill: var(--mast-fg);
+}
+.brand-mark-beam {
+  fill: var(--agent);
+}
+.brand-mark-lamp {
+  fill: var(--mast);
+}
+@media (forced-colors: active) {
+  .brand-mark-tile {
+    fill: CanvasText;
+  }
+  .brand-mark-beam {
+    fill: Canvas;
+  }
+  .brand-mark-lamp {
+    fill: Canvas;
+  }
 }
 .site-nav {
   display: flex;
@@ -99,21 +125,21 @@ header.site .brand svg {
   align-items: center;
   min-height: var(--control);
   padding-block-end: 2px;
-  color: var(--fg);
-  font-weight: 500;
+  color: var(--mast-muted);
+  font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
 }
 .site-nav a:hover,
 .site-sign-in:hover {
   padding-block-end: 0;
-  border-bottom: 2px solid var(--border-strong);
+  color: var(--mast-fg);
+  border-bottom: 2px solid var(--mast-muted);
 }
 .site-nav a[aria-current="page"] {
   padding-block-end: 0;
-  color: var(--fg);
-  font-weight: 600;
-  border-bottom: 2px solid var(--fg);
+  color: var(--mast-fg);
+  border-bottom: 2px solid var(--mast-fg);
 }
 .site-nav a:focus-visible {
   outline-offset: -2px;
@@ -121,19 +147,44 @@ header.site .brand svg {
 header.site .site-search {
   flex: 1 1 12rem;
   grid-area: search;
-  max-width: 20rem;
+  max-width: 22rem;
   min-width: 0;
 }
 header.site .site-search input {
   width: 100%;
-  background: var(--panel);
-  font-size: 0.8125rem;
+  border-color: color-mix(in srgb, var(--mast-muted) 70%, var(--mast));
+  background: color-mix(in srgb, var(--mast-fg) 8%, var(--mast));
+  color: var(--mast-fg);
+  font-size: 0.875rem;
+}
+header.site .site-search input::placeholder {
+  color: var(--mast-muted);
+}
+header.site .site-search input:hover {
+  border-color: var(--mast-muted);
+}
+header.site .site-palette,
+header.site > .site-inner > .theme-control button {
+  border-color: color-mix(in srgb, var(--mast-muted) 70%, var(--mast));
+  background: color-mix(in srgb, var(--mast-fg) 8%, var(--mast));
+  color: var(--mast-fg);
+}
+header.site .site-palette:hover,
+header.site > .site-inner > .theme-control button:hover:not(:disabled) {
+  border-color: var(--mast-muted);
+  background: color-mix(in srgb, var(--mast-fg) 16%, var(--mast));
 }
 header.site > .site-inner > .theme-control {
   margin-left: auto;
 }
+header.site > .site-inner > .theme-control button[aria-pressed="true"] {
+  border-color: var(--face);
+  background: var(--face);
+  color: var(--face-fg);
+}
 .site-sign-in {
   margin-left: var(--space-1);
+  color: var(--mast-fg);
 }
 
 .account-menu {
@@ -159,20 +210,17 @@ header.site > .site-inner > .theme-control {
 }
 .account-menu > summary:hover,
 .account-menu[open] > summary {
-  background: var(--panel);
+  background: color-mix(in srgb, var(--mast-fg) 12%, var(--mast));
 }
 .account-menu > summary .identity {
   flex: 0 1 auto;
 }
-.account-menu .identity-handle {
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  font-weight: 400;
-  color: var(--muted);
+.account-menu > summary .identity-handle {
+  color: var(--mast-fg);
 }
 .account-menu-chevron {
   flex: none;
-  color: var(--muted);
+  color: var(--mast-muted);
 }
 .account-menu-panel {
   position: absolute;
@@ -188,6 +236,7 @@ header.site > .site-inner > .theme-control {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--raised);
+  color: var(--fg);
   box-shadow: var(--shadow-popover);
 }
 .account-menu-panel nav {
@@ -208,19 +257,41 @@ header.site > .site-inner > .theme-control {
 }
 .account-menu-panel nav a[aria-current="page"] {
   background: var(--accent-wash);
-  color: var(--accent);
+  color: var(--fg);
   font-weight: 600;
 }
 @media (forced-colors: active) {
   .account-menu-panel nav a[aria-current="page"] {
     border-inline-start: 0.25rem solid CanvasText;
   }
-  .theme-control button[aria-pressed="true"] {
+  .theme-control button[aria-pressed="true"],
+  header.site > .site-inner > .theme-control button[aria-pressed="true"] {
     forced-color-adjust: none;
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
     outline-color: CanvasText;
+  }
+  header.site {
+    border-bottom: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  header.site :is(.brand, .site-nav a, .site-nav a[aria-current="page"], .site-sign-in) {
+    color: LinkText;
+  }
+  .account-menu > summary .identity-handle {
+    color: CanvasText;
+  }
+  header.site .site-search input,
+  header.site .site-palette,
+  header.site > .site-inner > .theme-control button {
+    border-color: ButtonText;
+    background: Field;
+    color: FieldText;
+  }
+  header.site .site-search input::placeholder {
+    color: GrayText;
   }
 }
 .account-menu-panel nav a:focus-visible {
@@ -232,7 +303,7 @@ header.site > .site-inner > .theme-control {
 }
 .account-menu-panel .theme-control button {
   flex: 1 1 0;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
 }
 .account-menu-sign-out {
   margin: 0;
@@ -282,40 +353,45 @@ footer.site {
   padding: var(--space-4) var(--gutter) var(--space-7);
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
 }
 
 .tab-strip {
   display: flex;
-  gap: 1.75rem;
-  margin: 0 calc(-1 * var(--gutter)) var(--space-5);
-  padding: 0 var(--gutter);
-  border-bottom: 1px solid var(--border);
   overflow-x: auto;
 }
 .tab-strip a {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  min-height: 2.75rem;
-  border-bottom: 2px solid transparent;
-  color: var(--muted);
   text-decoration: none;
   white-space: nowrap;
-}
-.tab-strip a:hover {
-  color: var(--fg);
-  border-bottom-color: var(--border-strong);
-}
-.tab-strip a[aria-current="page"] {
-  color: var(--fg);
-  font-weight: 600;
-  border-bottom-color: var(--fg);
 }
 .tab-strip a:focus-visible {
   outline-offset: -2px;
 }
+:not(.repo-head) > .tab-strip {
+  gap: 1.75rem;
+  margin: 0 calc(-1 * var(--gutter)) var(--space-5);
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--border);
+}
+:not(.repo-head) > .tab-strip a {
+  min-height: 2.75rem;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-weight: 600;
+}
+:not(.repo-head) > .tab-strip a:hover {
+  color: var(--fg);
+  border-bottom-color: var(--border-strong);
+}
+:not(.repo-head) > .tab-strip a[aria-current="page"] {
+  color: var(--fg);
+  border-bottom-color: var(--fg);
+}
 @media (max-width: 47.99rem) {
-  .tab-strip {
+  :not(.repo-head) > .tab-strip {
     flex-wrap: wrap;
     gap: 0 1.25rem;
     overflow-x: visible;
@@ -366,6 +442,7 @@ footer.site {
 
 .ruled-row-title a,
 a.ruled-row-title {
+  color: var(--fg);
   text-decoration: none;
 }
 .ruled-row-title a:is(:hover, :focus-visible),
@@ -420,8 +497,8 @@ code.branch,
   border-color: var(--danger);
 }
 .badge.check-pending {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--pending);
+  border-color: var(--pending);
 }
 .badge.check-expected {
   color: var(--muted);

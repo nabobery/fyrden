@@ -22,7 +22,7 @@ export interface Scheme {
   /**
    * Rules, quiet text, the fills behind states, controls, principals' marks and the site header;
    * `beacon` marks live work and is never text, and `shadow` is only mixed into shadows and scrims.
-   * `agent` marks an agent and is never text, a link, a state or a focus ring.
+   * `agent` marks an agent, and the beam of the brand mark; it is never text, a link, a state or a focus ring.
    * `mast` is the header fill in both schemes.
    */
   readonly chrome: {

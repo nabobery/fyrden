@@ -131,11 +131,10 @@ function ThemeControl() {
 
 function BrandMark() {
   return (
-    <svg width="26" height="26" viewBox="0 0 36 36" aria-hidden="true">
-      <rect width="36" height="36" fill="#0f1b20" />
-      <path d="M18 18 33 9v18Z" fill="#f2a900" opacity=".35" />
-      <path d="M18 18 33 13.5v9Z" fill="#f2a900" />
-      <circle cx="14" cy="18" r="5" fill="#fcfdfd" />
+    <svg className="brand-mark" width="28" height="28" viewBox="0 0 40 40" aria-hidden="true">
+      <rect className="brand-mark-tile" width="40" height="40" rx="10" />
+      <path className="brand-mark-beam" d="M16 25 36 9v16Z" />
+      <circle className="brand-mark-lamp" cx="14" cy="25" r="5.5" />
     </svg>
   );
 }

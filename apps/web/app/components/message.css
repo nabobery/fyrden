@@ -5,7 +5,7 @@
     padding: 0.625rem 0.875rem 0.625rem 2.25rem;
     border: 1px solid var(--border);
     border-left-width: 3px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--ok-wash);
     border-left-color: var(--ok);
     color: var(--fg);

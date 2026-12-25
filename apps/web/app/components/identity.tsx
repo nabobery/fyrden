@@ -2,7 +2,12 @@ import type { ActorSummary } from "@fyrden/api-contract";
 import { type ActorRef, UNAVAILABLE_ACTOR } from "../lib/pulls.js";
 import "./identity.css";
 
-export type PrincipalKind = "human" | "agent";
+export type PrincipalKind = "human" | "agent" | "organization";
+
+export interface AgentOwner {
+  handle: string;
+  kind: "human" | "organization";
+}
 
 export function initialsOf(handle: string, kind: PrincipalKind): string {
   const parts = handle.split(/[-_.]+/).filter(Boolean);
@@ -11,24 +16,34 @@ export function initialsOf(handle: string, kind: PrincipalKind): string {
   return kind === "agent" ? letters.toLowerCase() : letters.toUpperCase();
 }
 
+/** `actingFor` badges an agent's mark with whom it acts for; it is ignored for other kinds. */
 export function Identity({
   kind,
   handle,
   size = "small",
+  actingFor,
 }: {
   kind: PrincipalKind;
   handle: string;
   size?: "small" | "large";
+  actingFor?: AgentOwner | undefined;
 }) {
+  const owner = kind === "agent" ? actingFor : undefined;
   return (
     <span className="identity" data-kind={kind} data-size={size}>
       <span className="identity-mark" aria-hidden="true">
         {initialsOf(handle, kind)}
+        {owner && (
+          <span className="identity-owner" data-kind={owner.kind}>
+            {owner.handle.slice(0, 1).toUpperCase()}
+          </span>
+        )}
       </span>
       <span className="identity-handle" title={handle}>
         {handle}
       </span>
       {kind === "agent" && <span className="identity-tag">agent</span>}
+      {owner && <span className="visually-hidden">{` for ${owner.handle}`}</span>}
     </span>
   );
 }

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Form, Link, useNavigation } from "react-router";
 import { countOf } from "../lib/counts.js";
 import { repoHomePage } from "../lib/ref-pages.js";
@@ -47,6 +47,16 @@ export function RepoHeader({
 }) {
   const base = `/${repo.owner}/${repo.name}`;
   const home = repoHomePage(repo.owner, repo.name);
+  const tabs = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const strip = tabs.current;
+    const current = strip?.children[TABS.findIndex(([tab]) => tab === active)];
+    if (!strip || !(current instanceof HTMLElement)) return;
+    const start = current.offsetLeft;
+    const end = start + current.offsetWidth;
+    if (start < strip.scrollLeft) strip.scrollLeft = start;
+    else if (end > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = end - strip.clientWidth;
+  }, [active]);
   return (
     <div className="repo-head">
       <div className="repo-title">
@@ -62,7 +72,7 @@ export function RepoHeader({
         {repo.visibility !== null && <VisibilityTag visibility={repo.visibility} />}
         {actions && <div className="repo-actions">{actions}</div>}
       </div>
-      <nav aria-label="Repository" className="tab-strip">
+      <nav ref={tabs} aria-label="Repository" className="tab-strip">
         {TABS.map(([tab, path, label]) => (
           <Link
             key={tab}

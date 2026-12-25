@@ -2,13 +2,13 @@
   .filter-tabs {
     display: inline-flex;
     flex-wrap: wrap;
-    gap: 1px;
+    gap: 2px;
     max-width: 100%;
     margin: 0 0.75rem 0.75rem 0;
-    overflow: hidden;
+    padding: 2px;
     border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    background: var(--border);
+    border-radius: var(--radius-md);
+    background: var(--raised);
     vertical-align: top;
   }
   .filter-tabs a {
@@ -16,12 +16,13 @@
     flex: 1 1 auto;
     align-items: center;
     justify-content: center;
-    min-height: var(--control);
+    min-height: calc(var(--control) - 6px);
     padding: 0 0.75rem;
+    border-radius: var(--radius-sm);
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
+    font-weight: 600;
     text-decoration: none;
-    background: var(--bg);
   }
   .filter-tabs a:hover {
     color: var(--fg);
@@ -29,11 +30,16 @@
   }
   .filter-tabs a[aria-current="page"] {
     color: var(--fg);
-    font-weight: 600;
-    background: var(--panel);
-    box-shadow: inset 0 -2px 0 var(--fg);
+    background: var(--accent-wash);
   }
   .filter-tabs a:focus-visible {
-    outline-offset: -2px;
+    outline-offset: 0;
+  }
+  @media (forced-colors: active) {
+    .filter-tabs a[aria-current="page"] {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+    }
   }
 }

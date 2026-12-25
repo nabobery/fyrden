@@ -540,11 +540,21 @@ describe("the web UI", () => {
         `${where}: nothing hidden past its edge`,
       ).toBe(true);
     };
+    const scrolled = async (nav: typeof site, count: number, where: string) => {
+      await see(nav.getByRole("link")).toHaveCount(count);
+      await see(nav.locator('[aria-current="page"]'), `the current one ${where}`).toBeInViewport({
+        ratio: 1,
+      });
+      for (const link of await nav.getByRole("link").all()) {
+        await link.evaluate((tab) => tab.scrollIntoView({ block: "nearest", inline: "nearest" }));
+        await see(link, `${await link.textContent()} ${where}`).toBeInViewport({ ratio: 1 });
+      }
+    };
     for (const width of [320, 390, 480]) {
       await page.setViewportSize({ width, height: 800 });
       await visit(page, `${origin}/ada/demo/pulls`);
       await whole(site, 3, `site at ${width}px`);
-      await whole(tabs, 9, `repository tabs at ${width}px`);
+      await scrolled(tabs, 9, `repository tabs at ${width}px`);
       await see(tabs.getByRole("link", { name: "Pull requests" })).toHaveAttribute(
         "aria-current",
         "page",
@@ -825,7 +835,7 @@ describe("the web UI", () => {
 
     await summary.click();
     await see(menu).toHaveAttribute("open", "");
-    await page.locator(".repo-visibility").click();
+    await page.locator("footer.site").click();
     await see(menu).not.toHaveAttribute("open");
 
     await pickScheme("Dark");

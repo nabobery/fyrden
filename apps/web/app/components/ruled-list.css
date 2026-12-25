@@ -9,8 +9,8 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    min-height: 2.75rem;
-    padding: 0.375rem 0.75rem;
+    min-height: 3rem;
+    padding: var(--space-3);
     border-bottom: 1px solid var(--border);
   }
   .ruled-row:hover {
@@ -29,9 +29,10 @@
   .ruled-row-meta {
     flex: none;
     color: var(--faint);
-    font-size: 0.75rem;
+    font-size: 0.875rem;
   }
   .ruled-row-title {
+    color: var(--fg);
     font-weight: 600;
   }
   .ruled-row-labels {
@@ -43,8 +44,8 @@
   }
   .ruled-row-detail {
     display: block;
-    margin-top: 0.125rem;
+    margin-top: var(--space-1);
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
   }
 }

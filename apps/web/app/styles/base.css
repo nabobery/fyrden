@@ -5,16 +5,20 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 400 0.875rem / 1.5 var(--font-sans);
+  font: 400 0.9375rem / 1.55 var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 a {
   color: var(--accent);
+  text-underline-offset: 0.2em;
 }
 main {
   max-width: var(--container);
   margin: 0 auto;
-  padding: 1.25rem var(--gutter) 3rem;
+  padding: var(--space-5) var(--gutter) 3rem;
+}
+main:has(> .repo-head) {
+  padding-top: 0;
 }
 h1 {
   font-size: clamp(1.375rem, 1rem + 1.2vw, 1.75rem);
@@ -42,11 +46,9 @@ td {
 }
 thead th {
   padding-block: 0.5rem;
-  border-bottom-color: var(--fg);
-  font-size: 0.75rem;
+  color: var(--muted);
+  font-size: 0.875rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 pre,
 code {
@@ -56,22 +58,40 @@ code {
 pre {
   background: var(--panel);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 0.75rem;
   overflow-x: auto;
 }
 .panel {
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--raised);
-  box-shadow: var(--shadow-card);
-  padding: 1rem;
-  margin: 1rem 0;
+  padding: var(--space-4);
+  margin: var(--space-4) 0;
+}
+dialog.panel {
+  box-shadow: var(--shadow-popover);
 }
 .pager {
   display: flex;
-  gap: 1rem;
-  margin: 0.75rem 0;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-4) 0;
+}
+.pager a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.pager a:hover {
+  background: var(--panel);
 }
 .muted {
   color: var(--muted);
@@ -92,12 +112,16 @@ select,
 textarea {
   font: inherit;
   color: var(--fg);
-  background: var(--bg);
+  background: var(--raised);
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 0.3125rem 0.625rem;
   min-height: var(--control);
   max-width: 100%;
+}
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
 }
 input[type="checkbox"],
 input[type="radio"] {
@@ -111,37 +135,51 @@ textarea {
 }
 button,
 .button {
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  padding: 0.3125rem 0.75rem;
-  background: var(--bg);
-  color: var(--fg);
-  cursor: pointer;
-  text-decoration: none;
   display: inline-block;
+  padding: 0.3125rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
 }
-button:hover,
+button:hover:not(:disabled),
 .button:hover {
-  background: var(--panel);
+  background: color-mix(in srgb, var(--fg) 6%, var(--raised));
   border-color: var(--fg);
+}
+button:active:not(:disabled),
+.button:active {
+  background: color-mix(in srgb, var(--fg) 12%, var(--raised));
 }
 button.primary,
 .button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
-  font-weight: 600;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
 }
 button.primary:hover:not(:disabled),
 .button.primary:hover {
-  background: var(--accent);
-  border-color: var(--fg);
+  background: color-mix(in srgb, var(--primary) 86%, var(--fg));
+  border-color: color-mix(in srgb, var(--primary) 86%, var(--fg));
 }
-button.danger {
+button.primary:active:not(:disabled),
+.button.primary:active {
+  background: color-mix(in srgb, var(--primary) 74%, var(--fg));
+}
+button.danger,
+.button.danger {
+  border-color: var(--danger);
   color: var(--danger);
+}
+button.danger:hover:not(:disabled),
+.button.danger:hover {
+  background: var(--danger-wash);
+  border-color: var(--danger);
 }
 button:disabled {
   cursor: not-allowed;
@@ -167,11 +205,13 @@ button:disabled {
   }
 }
 .badge {
+  display: inline-block;
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  padding: 0.0625rem 0.5rem;
-  font-size: 0.75rem;
+  border-radius: var(--radius-sm);
+  padding: 0 0.4375rem;
+  font-size: 0.8125rem;
   font-weight: 600;
+  line-height: 1.5;
 }
 .pre-wrap {
   white-space: pre-wrap;
@@ -181,9 +221,11 @@ button:disabled {
   display: inline;
 }
 .markdown thead th {
+  color: inherit;
   font-size: inherit;
-  letter-spacing: normal;
-  text-transform: none;
+}
+small {
+  font-size: 0.875rem;
 }
 .error {
   color: var(--danger);
@@ -191,6 +233,8 @@ button:disabled {
 }
 /* Not `anywhere`: that also lets a table's columns shrink until its words break. */
 .markdown {
+  font-size: 1rem;
+  line-height: 1.6;
   overflow-wrap: break-word;
 }
 .markdown img {
@@ -219,7 +263,7 @@ nav [aria-current="page"] {
   color: var(--fg);
 }
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 main.wide {
@@ -227,15 +271,21 @@ main.wide {
 }
 fieldset {
   border: 1px solid var(--border);
-  border-radius: 6px;
-  margin: 0.5rem 0;
+  border-radius: var(--radius-lg);
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+legend {
+  padding: 0 var(--space-1);
+  font-weight: 600;
 }
 fieldset p {
   margin: 0.25rem 0;
 }
 .notice {
-  border-left: 3px solid var(--border);
-  padding-left: 0.5rem;
+  border-left: 3px solid var(--border-strong);
+  padding-left: var(--space-3);
+  color: var(--muted);
 }
 .page-numbers {
   display: flex;
@@ -246,6 +296,7 @@ fieldset p {
   padding: 0;
 }
 dialog.panel {
+  color: var(--fg);
   margin: auto;
   max-width: min(32rem, calc(100vw - 2rem));
 }

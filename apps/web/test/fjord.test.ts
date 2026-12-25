@@ -162,6 +162,7 @@ describe("Fjord", () => {
       for (const surface of [bg, panel, chrome.raised])
         expect(contrast(chrome.primary, surface), surface).toBeGreaterThanOrEqual(3);
       expect(contrast(chrome.face, chrome.mast)).toBeGreaterThanOrEqual(3);
+      expect(contrast(chrome.agent, chrome.mast)).toBeGreaterThanOrEqual(3);
     });
 
     it("page text stays readable on a selected row", () => {
