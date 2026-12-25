@@ -1,4 +1,4 @@
-// Every test file runs the isolate's clock a day ahead, from before its
+// Each test file runs the isolate's clock a day ahead, from before its
 // `beforeAll` (so what it sets up there shares the clock), so no Durable
 // Object alarm (an outbox drain a second after a change, a job's next slice)
 // fires on its own while it runs: whatever a test reads stays as its own steps
