@@ -366,6 +366,7 @@ describe("the Markdown twins and llms.txt", () => {
     }
     for (const path of [
       "/docs/decisions/0024-license.data",
+      "/docs/decisions/_.data",
       "/docs/decisions/0024-license",
       "/docs/nope",
     ])
