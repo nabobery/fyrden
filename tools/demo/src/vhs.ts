@@ -17,3 +17,12 @@ export function redacted(text: string, secrets: readonly string[]): string {
     .filter(Boolean)
     .reduce((out, secret) => out.replaceAll(secret, "[redacted]"), text);
 }
+
+/** `work`, its failure rethrown with each of `secrets` taken out of the message. */
+export async function withoutSecrets<T>(work: Promise<T>, secrets: readonly string[]): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    throw new Error(redacted(error instanceof Error ? error.message : String(error), secrets));
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redacted, shellWord, vhsString } from "../src/vhs.js";
+import { redacted, shellWord, vhsString, withoutSecrets } from "../src/vhs.js";
 
 describe("vhsString", () => {
   it("uses double quotes when it can", () => {
@@ -30,5 +30,18 @@ describe("redacted", () => {
     expect(redacted(output, ["fyrden_pat_abc", ""])).toBe(
       "Env AGENT_TOKEN [redacted]\n> node session.ts\n[redacted] refused",
     );
+  });
+});
+
+describe("withoutSecrets", () => {
+  it("rethrows a failure with the secrets taken out of its message", async () => {
+    const failing = Promise.reject(new Error("vhs exited 1:\nEnv AGENT_TOKEN marker_123"));
+    await expect(withoutSecrets(failing, ["marker_123"])).rejects.toThrow(
+      "vhs exited 1:\nEnv AGENT_TOKEN [redacted]",
+    );
+  });
+
+  it("passes a success through", async () => {
+    await expect(withoutSecrets(Promise.resolve("ok"), ["marker_123"])).resolves.toBe("ok");
   });
 });

@@ -4,7 +4,7 @@ import { FJORD } from "../../../apps/web/app/lib/fjord.js";
 import { OWNER, REPO } from "../../ci/e2e/gallery-fixture.js";
 import type { WebStack } from "../../ci/e2e/web-stack.js";
 import { run } from "./media.js";
-import { redacted, shellWord, vhsString } from "./vhs.js";
+import { shellWord, vhsString, withoutSecrets } from "./vhs.js";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const CLI = join(ROOT, "packages/cli/src/index.ts");
@@ -87,9 +87,7 @@ async function record(work: string, name: string, tape: Tape): Promise<void> {
   const file = join(work, `${name}.tape`);
   const failures = join(work, `${name}.failed`);
   await writeFile(file, tapeText(tape, failures));
-  await run("vhs", [file], { cwd: work }).catch((error: unknown) => {
-    throw new Error(redacted(error instanceof Error ? error.message : String(error), tape.secrets));
-  });
+  await withoutSecrets(run("vhs", [file], { cwd: work }), tape.secrets);
   const failed = await readFile(failures, "utf8").catch(() => "");
   if (failed.trim()) throw new Error(`${name}: these commands failed:\n${failed}`);
 }
