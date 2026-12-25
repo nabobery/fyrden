@@ -62,9 +62,9 @@ export function RepoHeader({
       else if (end > strip.scrollLeft + strip.clientWidth)
         strip.scrollLeft = end - strip.clientWidth;
     };
-    const resized = new ResizeObserver(reveal);
-    resized.observe(strip);
-    return () => resized.disconnect();
+    reveal();
+    window.addEventListener("resize", reveal);
+    return () => window.removeEventListener("resize", reveal);
   }, [active]);
   return (
     <div className="repo-head">

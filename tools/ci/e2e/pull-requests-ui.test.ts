@@ -1752,11 +1752,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
         );
         if (width === 1280) {
           const tree = main.getByRole("navigation", { name: "Changed files" });
-          const names = [
-            "averylongfilename".repeat(5),
-            `${"界".repeat(12)}.ts`,
-            `${"\t".repeat(7)}x`,
-          ];
+          const names = ["averylongfilename".repeat(5), "界".repeat(12), `${"\t".repeat(7)}x`];
           await tree
             .locator("ul.file-tree")
             .first()
@@ -1807,6 +1803,24 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
             }),
           );
           expect(crowded).toEqual([]);
+          const wide = await rows.nth(1).evaluate((item) => {
+            type Box = { left: number; right: number; width: number };
+            type Node = {
+              style: { width: string };
+              querySelector(selector: string): { getBoundingClientRect(): Box };
+            };
+            const row = item as unknown as Node;
+            row.style.width = "6rem";
+            const [ending, link] = [
+              row.querySelector(".file-tree-name-end"),
+              row.querySelector("a"),
+            ].map((node) => node.getBoundingClientRect()) as [Box, Box];
+            return { wider: ending.width > link.width, past: ending.right - link.right };
+          });
+          expect(wide.wider, "the wide name's ending is wider than its link").toBe(true);
+          expect(wide.past, "the wide name's ending ends where its link does").toBeLessThanOrEqual(
+            1,
+          );
           expect(await widest(), "files with a deep tree at 1280px").toBe(width);
           await tree
             .locator("ul.file-tree")
