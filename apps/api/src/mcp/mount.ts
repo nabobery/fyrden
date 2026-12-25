@@ -178,7 +178,7 @@ async function readFileResource(
     if (contents.encoding === "none")
       throw new ProtocolError(
         -32603,
-        `The file is too large for a resource; read it at ${contents.download_url}.`,
+        `The file is too large for a resource; read it at ${contents.download_url} (with a role on the repository) or with git.`,
       );
     const bytes = Uint8Array.from(atob(contents.content), (ch) => ch.charCodeAt(0));
     const text = asText(bytes);

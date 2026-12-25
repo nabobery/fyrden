@@ -780,6 +780,54 @@ export type ReposUpdateOutput = {
   };
 };
 
+/** Input of `repos.visibility.set`: Set a repository's visibility. */
+export type ReposVisibilitySetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name (or a name it had before a rename). */
+  repo: string;
+  /** The visibility to set. */
+  visibility: "public" | "private";
+};
+
+/** Output of `repos.visibility.set`. */
+export type ReposVisibilitySetOutput = {
+  /** Immutable repository id (rep_ prefix). */
+  id: string;
+  /** The owner's handle. */
+  owner: string;
+  /** Fyrden (GitHub's `owner.type`): whether a user or an organization owns it (only an organization's repository takes team reviewers). Absent from a repository just created or forked. */
+  owner_type?: "User" | "Organization";
+  name: string;
+  /** owner/name */
+  full_name: string;
+  visibility: "public" | "internal" | "private";
+  description: string | null;
+  default_branch: string;
+  /** Whether the repository was forked from another. */
+  fork: boolean;
+  /** Whether new repositories can be generated from it (`/generate`). */
+  is_template: boolean;
+  /** How many users starred it. */
+  stargazers_count: number;
+  /** When it is deleted (Unix time in milliseconds); null to keep it. */
+  expires_at: number | null;
+  /** The id of the repository it was forked from. */
+  parent_id: string | null;
+  /** Only from `GET /repos/{owner}/{repo}`: for a fork, the id of the repository its fork network grew from (GitHub's `source`), when you can see it; null otherwise. */
+  source_id?: string | null;
+  /** Unix time in milliseconds. */
+  created_at: number;
+  /** Only from `GET /repos/{owner}/{repo}`: what the caller's role there allows, as GitHub's (an agent's never above its owner's); what its token may do is decided by each operation. */
+  permissions?: {
+    admin: boolean;
+    maintain: boolean;
+    push: boolean;
+    triage: boolean;
+    pull: boolean;
+  };
+};
+
 /** Input of `repos.delete`: Delete a repository. */
 export type ReposDeleteInput = {
   /** The owner's handle. */
@@ -12673,6 +12721,7 @@ export const OPERATIONS = {
   "repos.list": { method: "GET", path: "/user/repos", pathParams: [], idempotent: false, items: "repos" },
   "repos.get": { method: "GET", path: "/repos/{owner}/{repo}", pathParams: ["owner","repo"], idempotent: false },
   "repos.update": { method: "PATCH", path: "/repos/{owner}/{repo}", pathParams: ["owner","repo"], idempotent: true },
+  "repos.visibility.set": { method: "PUT", path: "/repos/{owner}/{repo}/visibility", pathParams: ["owner","repo"], idempotent: true },
   "repos.delete": { method: "DELETE", path: "/repos/{owner}/{repo}", pathParams: ["owner","repo"], idempotent: true },
   "repos.delete_many": { method: "POST", path: "/user/repos/delete", pathParams: [], idempotent: true },
   "repos.transfer": { method: "POST", path: "/repos/{owner}/{repo}/transfer", pathParams: ["owner","repo"], idempotent: true },
@@ -13054,6 +13103,8 @@ export interface Operations {
   "repos.get": { input: ReposGetInput; output: ReposGetOutput };
   /** Update a repository. Renames a repository, changes its description or default branch, marks it as a template, or sets or clears its expiry; fields left out are kept. After a rename the old name keeps working for clone, fetch, push and this API, until a repository takes that name again. */
   "repos.update": { input: ReposUpdateInput; output: ReposUpdateOutput };
+  /** Set a repository's visibility. Makes a repository public or private. Any signed-in user may then read its summary, branches, tags, commits, contents (files up to 1 MiB), README and releases, and fetch it with git, within their token's limits; everything else, raw file downloads, release asset downloads and writing included, still needs a role. A private repository is read only by those with a role on it, from the moment this answers. Making it private turns off its plain http:// webhooks. A fork stays private. Refused while the repository is being transferred or exported. */
+  "repos.visibility.set": { input: ReposVisibilitySetInput; output: ReposVisibilitySetOutput };
   /** Delete a repository. Deletes a repository: from now on it cannot be pushed or changed, and within about 30 seconds it can no longer be found or read under any name; its data, events and storage are then removed, and its audit records kept. Forks keep their own data. The name is free again once `state` is `deleted`. */
   "repos.delete": { input: ReposDeleteInput; output: ReposDeleteOutput };
   /** Delete several of your repositories. Deletes up to 100 repositories you own, by name, as `DELETE /repos/{owner}/{repo}` does for one. Each name answers `deleting`, `deleted` or `not_found` (no such repository, or the token cannot administer it). Deletions this request does not finish continue in the background. */
@@ -13392,7 +13443,7 @@ export interface Operations {
   "orgs.default_labels.get": { input: OrgsDefaultLabelsGetInput; output: OrgsDefaultLabelsGetOutput };
   /** Set an organization's default labels. Fyrden: replaces the labels the organization's new repositories get (at most 100, names unique ignoring case); repositories made before keep theirs. For its owners. */
   "orgs.default_labels.set": { input: OrgsDefaultLabelsSetInput; output: OrgsDefaultLabelsSetOutput };
-  /** List releases. Drafts first, newest first, for a caller who can see them; then published releases by publication, newest first. Takes the `contents:read` permission; a draft shows only with `contents:write`. */
+  /** List releases. Drafts first, newest first, for a caller who can see them; then published releases by publication, newest first. Takes the `contents:read` permission; a draft shows only with `contents:write`. Downloading an asset needs a role on the repository. */
   "releases.list": { input: ReleasesListInput; output: ReleasesListOutput };
   /** Get the latest release. The newest published release by publication that isn't a prerelease. Takes the `contents:read` permission. */
   "releases.latest": { input: ReleasesLatestInput; output: ReleasesLatestOutput };
@@ -13400,13 +13451,13 @@ export interface Operations {
   "releases.retained.get": { input: ReleasesRetainedGetInput; output: ReleasesRetainedGetOutput };
   /** Purge retained release assets. Removes every object retained before now, past the restore fence: a restore can't bring them back afterwards, and one to a state naming such an asset finds it missing. Started, not finished: the bytes leave the quota as the objects go; `releases.retained.get` shows them fall. Takes the `administration:write` permission; users only. */
   "releases.retained.purge": { input: ReleasesRetainedPurgeInput; output: ReleasesRetainedPurgeOutput };
-  /** Get a release by its tag. The release of a tag name, draft or published. Takes the `contents:read` permission; a draft shows only with `contents:write`. */
+  /** Get a release by its tag. The release of a tag name, draft or published. Takes the `contents:read` permission; a draft shows only with `contents:write`. Downloading an asset needs a role on the repository. */
   "releases.get_by_tag": { input: ReleasesGetByTagInput; output: ReleasesGetByTagOutput };
-  /** Get a release asset. One asset of a release. Takes the `contents:read` permission; a draft shows only with `contents:write`. */
+  /** Get a release asset. One asset of a release. Takes the `contents:read` permission; a draft shows only with `contents:write`. Downloading an asset needs a role on the repository. */
   "releases.assets.get": { input: ReleasesAssetsGetInput; output: ReleasesAssetsGetOutput };
   /** Delete a release asset. Deletes an asset. Its object is kept for 30 days, on the account's storage quota, unless purged sooner. Answers what was deleted (GitHub answers 204). Takes the `contents:write` permission. */
   "releases.assets.delete": { input: ReleasesAssetsDeleteInput; output: ReleasesAssetsDeleteOutput };
-  /** Get a release. One release, with what became of its tag. Takes the `contents:read` permission; a draft shows only with `contents:write`. */
+  /** Get a release. One release, with what became of its tag. Takes the `contents:read` permission; a draft shows only with `contents:write`. Downloading an asset needs a role on the repository. */
   "releases.get": { input: ReleasesGetInput; output: ReleasesGetOutput };
   /** Create a release. Creates a draft, which needs no tag, or publishes at once, which needs the tag to exist (422 `tag_not_found`; push it first) and to be or peel to a commit (422 `tag_not_a_commit`). Publishing records the tag object and its commit for good. Answers 409 `tag_moving`, with nothing changed, when the tag moved meanwhile; send it again. Takes the `contents:write` permission. */
   "releases.create": { input: ReleasesCreateInput; output: ReleasesCreateOutput };
@@ -13598,7 +13649,7 @@ export interface Operations {
   "repos.blame.get": { input: ReposBlameGetInput; output: ReposBlameGetOutput };
   /** List the repository's root directory. The root directory's entries at a branch, tag or commit, a page at a time. */
   "repos.contents.root": { input: ReposContentsRootInput; output: ReposContentsRootOutput };
-  /** Get repository content. What a path names at a branch, tag or commit: a directory's entries (in git's order, a page at a time), a file and its content (base64, up to 1 MiB; larger files have `encoding: none` and are read through `download_url`), a symlink and its target, or a submodule and its commit. With `start_line` or `max_lines`, a file's lines instead: from `start_line` (1 without it), `max_lines` at most, in `content` (base64 of the file's bytes as stored: they need not be UTF-8), with `start_line`, `end_line`, `total_lines` and `truncated`. Lines end at a line feed, and a last line without one counts. A window holds at most 64 KiB of the file's bytes, counted before base64: it ends at the last whole line that fits (`truncated`), or, when its first line alone is larger, within that line at the start of a UTF-8 character. A `start_line` past the end answers no lines. A window is read from a regular file of at most 4 MiB (422 `too_large` above that, `binary_file` for one with a NUL in its first 8,000 bytes, `not_a_file` for a directory, a symlink or a submodule). */
+  /** Get repository content. What a path names at a branch, tag or commit: a directory's entries (in git's order, a page at a time), a file and its content (base64, up to 1 MiB; larger files have `encoding: none` and are read through `download_url`, which needs a role on the repository, or with git), a symlink and its target, or a submodule and its commit. With `start_line` or `max_lines`, a file's lines instead: from `start_line` (1 without it), `max_lines` at most, in `content` (base64 of the file's bytes as stored: they need not be UTF-8), with `start_line`, `end_line`, `total_lines` and `truncated`. Lines end at a line feed, and a last line without one counts. A window holds at most 64 KiB of the file's bytes, counted before base64: it ends at the last whole line that fits (`truncated`), or, when its first line alone is larger, within that line at the start of a UTF-8 character. A `start_line` past the end answers no lines. A window is read from a regular file of at most 4 MiB (422 `too_large` above that, `binary_file` for one with a NUL in its first 8,000 bytes, `not_a_file` for a directory, a symlink or a submodule). */
   "repos.contents.get": { input: ReposContentsGetInput; output: ReposContentsGetOutput };
   /** Get the README. The README file in the root directory at a branch, tag or commit (`README.md` first, then other README files). */
   "repos.readme.get": { input: ReposReadmeGetInput; output: ReposReadmeGetOutput };

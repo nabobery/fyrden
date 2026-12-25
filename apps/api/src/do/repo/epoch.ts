@@ -35,7 +35,7 @@ export async function readDirectoryEpoch(
   metrics.count("d1.query", { db: "directory", op: "epoch_owner" });
   const row = await primary
     .prepare(
-      `SELECT r.owner_id, r.name, r.name_gen, r.org_shard, r.state,
+      `SELECT r.owner_id, r.name, r.name_gen, r.org_shard, r.state, r.visibility, r.visibility_gen,
          t.transfer_id, t.from_owner, t.to_owner, s.transfer_id AS settled_id,
          s.step = 'done' AS settled_landed
        FROM repos r LEFT JOIN repo_transfers t
@@ -50,6 +50,8 @@ export async function readDirectoryEpoch(
       name_gen: number;
       org_shard: string;
       state: string;
+      visibility: "public" | "internal" | "private";
+      visibility_gen: number;
       transfer_id: string | null;
       from_owner: string | null;
       to_owner: string | null;
@@ -88,6 +90,7 @@ export async function readDirectoryEpoch(
           : null,
       settledTransfer:
         row.settled_id === null ? null : { id: row.settled_id, landed: row.settled_landed === 1 },
+      visibility: { visibility: row.visibility, gen: row.visibility_gen },
     },
   };
 }

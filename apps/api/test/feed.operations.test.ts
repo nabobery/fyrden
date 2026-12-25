@@ -42,6 +42,8 @@ const viewCalls = new Map<string, string[][]>();
 const directoryOnly = new Set<string>();
 /** Their owners, whose account the double answers it judged under. */
 const directoryOwner = new Map<string, string>();
+/** Those the double answers are public, as their object would. */
+const directoryPublic = new Set<string>();
 const unreadable = new Set<string>();
 /** Repositories whose checks of issue threads alone (no members) cannot say. */
 const unsureThreads = new Set<string>();
@@ -98,6 +100,7 @@ function withFeedView(base: Env): Env {
               excerpts: {},
               gone: [],
               epoch: 0,
+              public: directoryPublic.has(repoId),
               // As a fresh snapshot of an account's ACL would say it.
               denial: {
                 kind: "lost" as const,
@@ -111,6 +114,8 @@ function withFeedView(base: Env): Env {
               gone: [],
               epoch: 0,
               denial: null,
+              public: directoryPublic.has(repoId),
+              ...(directoryPublic.has(repoId) && { publicGen: 1 }),
               account: { accountId: directoryOwner.get(repoId) ?? "", ownerGen: 1 },
             };
       const real = await stub.feedView(principal, grantId, members, threads);
@@ -148,8 +153,14 @@ function withFeedView(base: Env): Env {
           return new Proxy(stub, {
             get(inner, name) {
               if (name === "feedView") return view(repoId, stub);
+              if (name === "visibilityState" && directoryOnly.has(repoId))
+                return async () =>
+                  directoryPublic.has(repoId) ? { visibility: "public", gen: 1 } : "not_ready";
+              // Called through the stub: an RPC method's `bind` would be a call of its own.
               const value = Reflect.get(inner, name);
-              return typeof value === "function" ? value.bind(inner) : value;
+              return typeof value === "function"
+                ? (...args: unknown[]) => Reflect.apply(value, inner, args)
+                : value;
             },
           });
         };
@@ -275,6 +286,7 @@ async function directoryRepos(
   for (const id of repoIds) {
     directoryOnly.add(id);
     directoryOwner.set(id, owner.principalId);
+    if (visibility === "public") directoryPublic.add(id);
   }
   await env.DIRECTORY.batch(
     repoIds.map((id) =>

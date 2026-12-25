@@ -417,6 +417,7 @@ async function viewOf(
   try {
     await visibility.decide([item]);
     await visibility.read([item]);
+    await visibility.confirmPublic();
   } catch {
     return "unknown";
   }

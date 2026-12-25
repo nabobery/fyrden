@@ -39,6 +39,7 @@ import { DEFAULT_ORG_SHARD, readModelFor } from "../events/read-model.js";
 import { decodeBytesCursor, encodeBytesCursor, invalidCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError, reverified } from "../ops/execute.js";
 import { allowedWithRole, findReposById, type RepoEntry } from "../repos/directory.js";
+import { PublicReads } from "../repos/public-reads.js";
 import { recovering } from "../repos/watching.js";
 import { FreshAccess, type FreshDecision } from "./access.js";
 
@@ -86,7 +87,8 @@ import { FreshAccess, type FreshDecision } from "./access.js";
  * A check that finds the feed's owner itself cannot read a repository (it
  * is gone, or the owner's own access says so by an ACL snapshot the
  * repository decided with; not a token's limits, nor a check that could
- * not be sure) makes the feed forget that repository's items, as losing
+ * not be sure, nor one of a repository that has been public) makes the
+ * feed forget that repository's items, as losing
  * access does, up to when that snapshot was pulled and never past a newer
  * one (see `Feed.purge`): so however many such items come first, the next
  * answer gets past them, and no cursor ever names one. An answer that
@@ -247,15 +249,27 @@ export type Displayed = Pick<FeedItem, "repoId" | "threadKey" | "member" | "epoc
   readonly conversation?: string;
 };
 
+/** A repository the caller may read: with its role, or `publicGen` (see `Pinned`). */
+type Decided = { entry: RepoEntry; role: RepoRole | null; publicGen?: number | undefined };
+
+/**
+ * What a repository shown was decided under: its account and ownership
+ * generation, and, for one read only because it is public, the count of
+ * its visibility changes then. Every later answer of the repository
+ * (excerpts, threads, a digest) is judged under them too.
+ */
+export type Pinned = {
+  readonly accountId: string;
+  readonly ownerGen: number;
+  readonly publicGen?: number;
+};
+
 /**
  * What the caller may see of a feed's items, decided once per repository
  * within one answer, and what the members they display say.
  */
 export class Visibility {
-  readonly #decided = new Map<
-    string,
-    { entry: RepoEntry; role: RepoRole | null } | "denied" | "unknown"
-  >();
+  readonly #decided = new Map<string, Decided | "denied" | "unknown">();
   /** Issue threads checked (`<repository>\n<thread>`), and those found gone for good. */
   readonly #checkedThreads = new Set<string>();
   /** Threads found gone for good, with the repository's restore generation they were found in. */
@@ -267,11 +281,7 @@ export class Visibility {
   #threadChecks = 0;
   /** The authoritative check, beside the repositories' own (see `decide`). */
   readonly #fresh: FreshAccess;
-  /**
-   * The ownership each repository shown was decided under: every later
-   * answer of its (excerpts, threads) must be judged under it too.
-   */
-  readonly #pinned = new Map<string, { readonly accountId: string; readonly ownerGen: number }>();
+  readonly #judgedUnder = new Map<string, Pinned>();
   /** Repositories whose threads are asked about by conversation (an inbox's). */
   readonly #identify = new Set<string>();
   /**
@@ -360,10 +370,15 @@ export class Visibility {
           view === undefined || view.denial?.kind === "unknown"
             ? "unknown"
             : view.readable
-              ? both(entry, view.account?.accountId, fresh)
+              ? both(entry, view.account?.accountId, view.publicGen, fresh)
               : "denied";
         this.#decided.set(entry.id, decided);
-        if (typeof decided === "object" && view?.account) this.#pinned.set(entry.id, view.account);
+        if (typeof decided === "object" && view?.account)
+          this.#judgedUnder.set(entry.id, {
+            accountId: view.account.accountId,
+            ownerGen: view.account.ownerGen,
+            ...(decided.publicGen !== undefined && { publicGen: decided.publicGen }),
+          });
         // Lost to the owner itself; under a grant, its acting agents' owners' rights capped the
         // answer too, so it says nothing of the owner's own.
         if (view?.denial?.kind === "lost" && auth.grantId === null)
@@ -485,14 +500,17 @@ export class Visibility {
       threads,
       this.#identify.has(repoId),
     );
-    const pinned = this.#pinned.get(repoId);
+    const pinned = this.#judgedUnder.get(repoId);
     if (
       pinned &&
       view.readable &&
-      (view.account?.accountId !== pinned.accountId || view.account.ownerGen !== pinned.ownerGen)
+      (view.account?.accountId !== pinned.accountId ||
+        view.account.ownerGen !== pinned.ownerGen ||
+        (pinned.publicGen !== undefined && view.publicGen !== pinned.publicGen))
     ) {
-      // Read under another ownership than the one decided (a transfer since): nothing of it is
-      // used, and the repository is not known any more (an answer stops at its items).
+      // Read under another ownership than the one decided (a transfer since), or, read only
+      // because it is public, no longer public at the count decided: nothing of it is used,
+      // and the repository is not known any more (an answer stops at its items).
       this.#decided.set(repoId, "unknown");
       view = { ...view, readable: false, excerpts: {}, gone: [], denial: { kind: "unknown" } };
     }
@@ -541,8 +559,8 @@ export class Visibility {
    * under (a later call of its must be judged under them); undefined when
    * not decided readable.
    */
-  ownership(repoId: string): { readonly accountId: string; readonly ownerGen: number } | undefined {
-    return this.#pinned.get(repoId);
+  ownership(repoId: string): Pinned | undefined {
+    return this.#judgedUnder.get(repoId);
   }
 
   /**
@@ -592,8 +610,26 @@ export class Visibility {
   }
 
   /**
+   * Before an answer: each repository decided readable only because it is
+   * public, no longer public at the count it was decided at (or whose
+   * object cannot say), is not known any more, so an answer stops at its
+   * first item.
+   */
+  async confirmPublic(): Promise<void> {
+    const publicReads = new PublicReads();
+    for (const [repoId, under] of this.#judgedUnder)
+      if (under.publicGen !== undefined) publicReads.admit(repoId, under.publicGen);
+    if (publicReads.empty) return;
+    const standing = await publicReads.standing(this.ctx.env, this.ctx.metrics);
+    for (const [repoId, under] of this.#judgedUnder)
+      if (under.publicGen !== undefined && !standing.has(repoId))
+        this.#decided.set(repoId, "unknown");
+  }
+
+  /**
    * `shown` up to its first item whose repository is no longer known to be
-   * readable (reading its members found its ownership changed).
+   * readable (reading its members found its ownership changed, or it is no
+   * longer public at the count decided: see `confirmPublic`).
    */
   stillShown(shown: Scanned): Scanned {
     const end = shown.findIndex(({ item }) => typeof this.#decided.get(item.repoId) !== "object");
@@ -622,17 +658,21 @@ const key = (repoId: string, member: string) => `${repoId}\n${member}`;
  * them, or an earlier object naming none); denied when that account let it
  * go (a transfer), public or not; else read with the fresh role (a public
  * repository without one, as `read`: the token's limits still apply), or
- * denied (never forgotten for it: see `forgetLost`).
+ * denied (never forgotten for it: see `forgetLost`). Public is as the
+ * repository's object answered, at its count of visibility changes then
+ * (`publicGen`; an earlier object's answer has none, and is denied),
+ * never a directory entry's copy.
  */
 function both(
   entry: RepoEntry,
   judgedUnder: string | undefined,
+  publicGen: number | undefined,
   fresh: FreshDecision,
-): { entry: RepoEntry; role: RepoRole } | "denied" | "unknown" {
+): Decided | "denied" | "unknown" {
   if (fresh === "unknown" || judgedUnder !== fresh.accountId) return "unknown";
   if (!fresh.held) return "denied";
   if (fresh.role !== null) return { entry, role: fresh.role };
-  return entry.visibility === "public" ? { entry, role: "read" } : "denied";
+  return Number.isSafeInteger(publicGen) ? { entry, role: "read", publicGen } : "denied";
 }
 
 /** Items shown, in order, up to and past `limit` (one more tells that more follow). */
@@ -853,7 +893,9 @@ export async function getFeedOperation(
     },
   );
   const page = shown.slice(0, input.limit);
+  const delivery = await deliveryOf(ctx);
   await Promise.all([visibility.read(page.map(({ item }) => item)), visibility.forgetLost()]);
+  await visibility.confirmPublic();
   // Up to an item whose repository reading its members made unknown (its ownership changed).
   const given = visibility.stillShown(page);
   // Positions move by what the answer gives only: never by what it read and did not give.
@@ -880,7 +922,7 @@ export async function getFeedOperation(
     next_cursor: next,
     head_cursor: next,
     coverage: partial || state.positions.length >= FEED_POLICY.coverage ? "partial" : "full",
-    delivery: await deliveryOf(ctx),
+    delivery,
     // Read on at once only after a full page: what the caller sees says so, never what it
     // does not (see the top).
     poll_after_ms: given.length === input.limit ? 0 : pollAfter(quiet),
@@ -913,7 +955,9 @@ export async function syncFeedOperation(ctx: OpContext): Promise<Output<typeof s
     (item) => item.seq,
   );
   const read = shown.slice(0, FEED_POLICY.syncItems);
+  const delivery = await deliveryOf(ctx);
   await Promise.all([visibility.read(read.map(({ item }) => item)), visibility.forgetLost()]);
+  await visibility.confirmPublic();
   // Up to an item whose repository reading its members made unknown (its ownership changed): an
   // incomplete sync, as one its scan stopped.
   const items = visibility.stillShown(read);
@@ -937,7 +981,7 @@ export async function syncFeedOperation(ctx: OpContext): Promise<Output<typeof s
     complete: !more,
     head_cursor: encodeFeedCursor(epoch, id),
     coverage: "full",
-    delivery: await deliveryOf(ctx),
+    delivery,
     poll_after_ms: FEED_POLL.baseMs,
   };
 }
@@ -1035,6 +1079,12 @@ export async function getFeedDigestOperation(
   if (answer.status === "gone") throw notFound;
   if (answer.status === "recovering") throw recovering();
   const logins = await loginsOf(ctx, [...new Set(answer.threads.flatMap((t) => t.actors))]);
+  // Read only because it is public: shown only while it is public still at the count decided.
+  if (owner.publicGen !== undefined) {
+    const publicReads = new PublicReads();
+    publicReads.admit(repo.id, owner.publicGen);
+    if (!(await publicReads.stand(ctx.env, ctx.metrics))) throw notFound;
+  }
   return {
     repo: { id: repo.id, full_name: `${repo.ownerHandle}/${repo.name}` },
     subject: input.subject,

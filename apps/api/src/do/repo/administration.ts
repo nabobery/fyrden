@@ -16,6 +16,8 @@ import type { WriteRefusal } from "./write-context.js";
 export interface RepoDetails {
   readonly headTarget: string | null;
   readonly description: string | null;
+  /** Null before the identity is recorded (and from an earlier object's answer). */
+  readonly visibility?: "public" | "internal" | "private" | null;
 }
 
 export type RulesetChange =

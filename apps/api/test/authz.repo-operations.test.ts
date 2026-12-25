@@ -33,6 +33,11 @@ const CASES: Record<
 > = {
   "repos.get": { input: {}, expected: { status: 200 } },
   "repos.update": { input: { description: "checked" }, expected: { status: 200 } },
+  // These test repositories predate identities: refused after authorization.
+  "repos.visibility.set": {
+    input: { visibility: "private" },
+    expected: { status: 409, code: "repo_not_ready" },
+  },
   "repos.audit.list": { input: {}, expected: { status: 200 } },
   // {username} is the owner itself: a collaborator role it already exceeds.
   "repos.collaborators.set": { input: { permission: "pull" }, expected: { status: 200 } },

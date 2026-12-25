@@ -51,11 +51,18 @@ export interface FetchPlanDeps {
   readonly memoryBlocks: BlockCache;
   /** Whether the repository is still owned as `grant` says (`FetchPlanRequest.grant`). */
   readonly ownedAsGranted: (grant: NonNullable<FetchPlanRequest["grant"]>) => boolean;
+  /**
+   * How many times the repository's visibility changed, while it is public
+   * now; null while it is not (`FetchPlanRequest.publicGen`). Without it, never public.
+   */
+  readonly publicGeneration?: () => number | null;
 }
 
 export const fetchPlanHooks: {
   /** After the plan's memory is granted, before it reads the refs and packs. */
   beforeSnapshot?: () => Promise<void> | void;
+  /** After the refs and packs are read, before negotiation reads the commit graph. */
+  afterSnapshot?: () => Promise<void> | void;
 } = {};
 
 interface Counters {
@@ -101,10 +108,15 @@ async function plan(
 ): Promise<FetchPlanReply> {
   const { git } = deps;
   const calls: Counters = { r2: 0, cacheApi: 0 };
+  const notFound = { ok: false, message: "Repository not found.", calls, notFound: true } as const;
+  const admitted = request.publicGen;
+  // Negotiation reads the live commit graph: whatever it answers is returned only while the
+  // repository stayed public throughout since it was let in, never across a change and back.
+  const stayedPublic = () =>
+    admitted === undefined || (deps.publicGeneration?.() ?? null) === admitted;
   // Security: checked with no await before the refs and packs are read, so a transfer that lands
   // while the plan waits (and a push of the new owner after it) is never served under a grant.
-  if (request.grant && !deps.ownedAsGranted(request.grant))
-    return { ok: false, message: "Repository not found.", calls, notFound: true };
+  if ((request.grant && !deps.ownedAsGranted(request.grant)) || !stayedPublic()) return notFound;
   // The live packs and the refs, read together before any await, so the
   // refs never name objects outside the view.
   const live = git.registry.liveForFetch();
@@ -125,6 +137,12 @@ async function plan(
   // Pack blocks are cached per network: this repository's network only,
   // reached only after the Worker authorized the request on it.
   const scope = git.networkId();
+  try {
+    await fetchPlanHooks.afterSnapshot?.();
+  } catch (error) {
+    if (planning?.ok) git.leases.release(planning.leaseId);
+    throw error;
+  }
   const blocks = await openRequestBlockCache(deps.memoryBlocks, {
     scope,
     maxCalls: CACHE_API_CALLS[request.plan],
@@ -165,6 +183,7 @@ async function plan(
         },
       );
     } catch (error) {
+      if (!stayedPublic()) return { ...notFound, blocks: blockStats };
       if (error instanceof RegenerationTooLargeError) {
         const { neededBytes, limitBytes } = error;
         const tooLarge = { neededBytes, limitBytes };
@@ -175,6 +194,7 @@ async function plan(
       }
       throw error;
     }
+    if (!stayedPublic()) return { ...notFound, blocks: blockStats };
 
     let lease: { leaseId: string; expiresAt: number } | undefined;
     if (plan.leasePacks.length > 0) {

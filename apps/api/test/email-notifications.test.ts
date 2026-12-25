@@ -481,6 +481,78 @@ describe("a notification email", () => {
     expect(await delivery(owner, told.eventKey)).toBeNull();
   });
 
+  it.each([
+    { made: "private", back: false },
+    { made: "private and public again", back: true },
+  ])(
+    "is not sent to a reader with no role once the repository is made $made during its checks",
+    async ({ back }) => {
+      const reader = await user();
+      await verified(reader);
+      const visibility = (to: "public" | "private") =>
+        api("PUT", `/repos/${repo.fullName}/visibility`, owner.token, { visibility: to });
+      expect((await visibility("public")).status).toBe(200);
+      const told = marked(reader);
+      const candidate = {
+        event_key: told.eventKey,
+        repo_id: repo.id,
+        thread_key: "issue/1",
+        conversation,
+        epoch: 1,
+        member: null,
+        actor: writer.principalId,
+        action: "mention",
+        category: "direct",
+        reason: "mention",
+        occurred_at: Date.now(),
+        arrival: 1,
+        due_at: Date.now(),
+        tries: 0,
+      } satisfies Candidate;
+      // The flip runs after the repository's first answer (the decision), outside its request.
+      let flip: Promise<number[]> | undefined;
+      const REPO = new Proxy(env.REPO, {
+        get(repos, prop) {
+          if (prop === "getByName")
+            return (id: string) => {
+              const stub = repos.getByName(id);
+              return new Proxy(stub, {
+                get(target, key) {
+                  if (key === "then") return undefined;
+                  const method = (...args: unknown[]) =>
+                    (target as unknown as Record<string | symbol, (...a: unknown[]) => unknown>)[
+                      key
+                    ]?.(...args);
+                  if (key !== "feedView" || flip) return method;
+                  return async (...args: unknown[]) => {
+                    const answer = await method(...args);
+                    flip = (async () => [
+                      (await visibility("private")).status,
+                      ...(back ? [(await visibility("public")).status] : []),
+                    ])();
+                    await flip.catch(() => {});
+                    return answer;
+                  };
+                },
+              });
+            };
+          const value = Reflect.get(repos, prop);
+          return typeof value === "function" ? value.bind(repos) : value;
+        },
+      });
+      const turn = await sendCandidate(
+        { ...env, REPO } as Env,
+        reader.principalId,
+        candidate,
+        createMetrics(env.METRICS),
+      );
+      expect(await flip).toEqual(back ? [200, 200] : [200]);
+      expect(sent).toEqual([]);
+      // Tried again later, decided anew.
+      expect(turn).toMatchObject({ done: false, tried: true });
+    },
+  );
+
   it("stays queued when an older purge is refused", async () => {
     await env.DIRECTORY.prepare("INSERT INTO email_attempts (day, used) VALUES (?, 200)")
       .bind(Math.floor(Date.now() / 86_400_000))

@@ -12,6 +12,7 @@ import {
 import { checkOperation, isPermission, permissionDef } from "@fyrden/domain";
 import type { AuthState } from "../middleware/auth.js";
 import { MAINTENANCE_RETRY_MS, readModelMaintenance } from "../read-model/maintenance.js";
+import { PublicReads } from "../repos/public-reads.js";
 import {
   type Claim,
   finishIdempotent,
@@ -41,6 +42,12 @@ export interface OpContext {
    * within the key's window, new once it passed. Absent without a key.
    */
   idempotencyClaim?: string;
+  /**
+   * Where the operation declares `publicRead`: `repoFor` lets a public
+   * repository be read without a role, and the executor answers only once
+   * those reads stand (`PublicReads.stand`).
+   */
+  publicReads?: PublicReads;
   waitUntil(promise: Promise<unknown>): void;
 }
 
@@ -365,14 +372,32 @@ export async function executeOperation(
         : { ok: true, output: start.body, status: start.status, replayed: true };
     claim = start.claim;
   }
+  const publicReads = op.publicRead === true ? new PublicReads() : undefined;
+  // Security: a public read answers, a failure included, only once the repository is still
+  // public as it was when the caller was let in; else as for a missing repository.
+  const unstood = async () =>
+    publicReads !== undefined &&
+    !publicReads.empty &&
+    !(await publicReads.stand(ctx.env, ctx.metrics));
+  const missing = () => {
+    const { owner, repo } = input.data as { owner: string; repo: string };
+    return fail(ctx, 404, "repo_not_found", `No repository ${owner}/${repo} was found.`);
+  };
   let result: OpResult;
   try {
     const output = await handler(
-      { ...ctx, auth, authState, ...(claim && { idempotencyClaim: claim.claimId }) },
+      {
+        ...ctx,
+        auth,
+        authState,
+        ...(publicReads && { publicReads }),
+        ...(claim && { idempotencyClaim: claim.claimId }),
+      },
       input.data,
     );
-    result = success(op, output);
+    result = (await unstood()) ? missing() : success(op, output);
   } catch (error) {
+    if (await unstood()) return missing();
     if (!(error instanceof OperationError)) {
       // It may have taken effect: retries with its key are refused, not run.
       if (claim)

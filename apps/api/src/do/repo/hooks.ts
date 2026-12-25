@@ -389,6 +389,27 @@ export class RepoHooks {
     );
   }
 
+  urlOf(id: number): string | undefined {
+    return this.#sql
+      .exec<{ url: string }>("SELECT url FROM webhooks WHERE hook_id = ?", id)
+      .toArray()[0]?.url;
+  }
+
+  disableInsecure(reason: string): number[] {
+    return this.#sql
+      .exec<{ hook_id: number }>(
+        `UPDATE webhooks SET active = 0, disabled_reason = ?, config_version = config_version + 1,
+           updated_at = ?
+         WHERE active = 1 AND lower(substr(url, 1, 7)) = 'http://'
+         RETURNING hook_id`,
+        reason,
+        this.deps.git.context.now(),
+      )
+      .toArray()
+      .map((row) => row.hook_id)
+      .sort((a, b) => a - b);
+  }
+
   /**
    * Seals again, with the current key, up to `limit` secrets sealed with a
    * retired one; answers how many were, and how many are left that cannot

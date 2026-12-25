@@ -238,6 +238,7 @@ async function list(
     after = { updatedAt: last.updatedAt, id: last.id };
   }
   await forget(ctx, visibility, replaced);
+  await visibility.confirmPublic();
   // Up to the first thread whose repository a later check of the answer no longer finds readable
   // (its ownership changed meanwhile, or its decision did): nothing past it is used.
   const cut = passedThreads.findIndex(
@@ -322,6 +323,7 @@ async function visibleThread(
   const visibility = new Visibility(ctx);
   const replaced = new Map<string, number>();
   await visibility.decide([displayed(thread)]);
+  await visibility.confirmPublic();
   const decided = judge(visibility, thread, replaced);
   await forget(ctx, visibility, replaced);
   if (decided === undefined)

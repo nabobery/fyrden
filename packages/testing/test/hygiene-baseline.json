@@ -2330,10 +2330,6 @@
     },
     {
       "path": "apps/api/src/feed/operations.ts",
-      "snippet": "readonly #pinned = new Map<string, { readonly accountId: string; readonly ownerGen: number }>();"
-    },
-    {
-      "path": "apps/api/src/feed/operations.ts",
       "snippet": "readonly #identify = new Set<string>();"
     },
     {

@@ -12,6 +12,7 @@ import {
   type RepoEntry,
   resolveRepo,
 } from "../repos/directory.js";
+import { PublicReads } from "../repos/public-reads.js";
 import { jobTokenTask } from "../runner/job-tokens.js";
 import { type GitContext, gitText } from "./http.js";
 
@@ -34,6 +35,13 @@ export type GitAccess =
       runCommit?: string;
       /** For a path the job token reads by its action grant: what the repository object must still hold. */
       grant?: { readonly ownerId: string; readonly lastTransfer: string | null };
+      /**
+       * Read only because the repository is public, with no role: the count
+       * of its visibility changes when it was let in. Upload-pack asks the
+       * object again as it reads, which reads nothing unless the repository
+       * is public at that count still (`publicGen`).
+       */
+      publicGen?: number;
     }
   | { ok: false; response: Response };
 
@@ -117,6 +125,7 @@ export async function authorizeGit(
   const path = `${asciiFold(owner)}/${asciiFold(name)}`;
   const granted = Object.hasOwn(actionGrant, path) ? actionGrant[path] : undefined;
   let repo: RepoEntry | undefined;
+  let publicGen: number | undefined;
   if (granted) {
     // Security: a granted path never falls through to the actor's own access, so an action
     // repository that changed is not read under another authority (an own repository's too).
@@ -128,8 +137,18 @@ export async function authorizeGit(
       consistency: access === "write" ? "primary" : "cached",
       metrics: c.get("metrics"),
     });
-    if (!repo || !(await authorize(c.env, auth, repo, GIT_PERMISSION[access], c.get("metrics"))))
+    const publicRead = access === "read" ? new PublicReads() : undefined;
+    if (
+      !repo ||
+      !(await authorize(c.env, auth, repo, GIT_PERMISSION[access], c.get("metrics"), {
+        publicRead,
+      }))
+    )
       return fail(gitText(c, 404, REPO_NOT_FOUND));
+    if (publicRead?.has(repo.id)) {
+      publicGen = publicRead.generationOf(repo.id);
+      if (publicGen === undefined) return fail(gitText(c, 404, REPO_NOT_FOUND));
+    }
   }
 
   c.set("auth", auth);
@@ -142,5 +161,6 @@ export async function authorizeGit(
     repo,
     ...(runCommit !== undefined && runRepoId === repo.id && { runCommit }),
     ...(granted && { grant: { ownerId: granted.ownerId, lastTransfer: granted.lastTransfer } }),
+    ...(publicGen !== undefined && { publicGen }),
   };
 }

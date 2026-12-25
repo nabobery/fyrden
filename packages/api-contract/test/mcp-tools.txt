@@ -26,6 +26,7 @@ create_repo  repos.create  repos  !read  !idempotent  !destructive
 list_repos  repos.list  repos  read  idempotent  -
 get_repo  repos.get  repos  read  idempotent  -
 update_repo  repos.update  repos  !read  !idempotent  destructive
+set_repo_visibility  repos.visibility.set  repos  !read  idempotent  destructive
 delete_repo  repos.delete  repos  !read  idempotent  destructive
 delete_repos  repos.delete_many  repos  !read  !idempotent  destructive
 transfer_repo  repos.transfer  repos  !read  !idempotent  destructive

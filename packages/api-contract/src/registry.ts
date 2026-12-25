@@ -300,6 +300,7 @@ import {
   listForks,
   listOrgRepos,
   listRepos,
+  setRepoVisibility,
   transferRepo,
   updateRepo,
 } from "../ops/repos.js";
@@ -420,6 +421,7 @@ export const registry = defineRegistry([
   listRepos,
   getRepo,
   updateRepo,
+  setRepoVisibility,
   deleteRepo,
   deleteRepos,
   transferRepo,

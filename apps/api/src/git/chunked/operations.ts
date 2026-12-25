@@ -34,7 +34,12 @@ export async function repoFor(
     consistency: PERMISSIONS[permission].writes ? "primary" : "cached",
     metrics: ctx.metrics,
   });
-  if (!entry || !(await authorize(ctx.env, ctx.auth, entry, permission, ctx.metrics)))
+  if (
+    !entry ||
+    !(await authorize(ctx.env, ctx.auth, entry, permission, ctx.metrics, {
+      publicRead: ctx.publicReads,
+    }))
+  )
     throw new OperationError(404, "repo_not_found", `No repository ${owner}/${repo} was found.`);
   return entry;
 }

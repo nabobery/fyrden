@@ -387,6 +387,7 @@ import {
 } from "../repos/thread-subscriptions.js";
 import { transferRepoOperation } from "../repos/transfer.js";
 import { updateRepoOperation } from "../repos/update.js";
+import { setRepoVisibilityOperation } from "../repos/visibility.js";
 import {
   deleteRepoSubscriptionOperation,
   getRepoSubscriptionOperation,
@@ -578,10 +579,13 @@ export const handlers: Handlers = {
       await ownListable(env, auth, metrics),
     ),
 
-  "repos.get": async ({ env, auth, metrics }, { owner, repo }) => {
+  "repos.get": async ({ env, auth, metrics, publicReads }, { owner, repo }) => {
     const entry = await resolveRepo(env, owner, repo, { metrics });
     // Missing and not visible look the same, so private names do not leak.
-    if (!entry || !(await authorize(env, auth, entry, "metadata:read", metrics)))
+    if (
+      !entry ||
+      !(await authorize(env, auth, entry, "metadata:read", metrics, { publicRead: publicReads }))
+    )
       throw new OperationError(404, "repo_not_found", `No repository ${owner}/${repo} was found.`);
     // HEAD is the repository object's (an import or a fork sets it from its source).
     metrics.count("do.request", { class: "RepoDO", method: "details" });
@@ -594,25 +598,31 @@ export const handlers: Handlers = {
     ]);
     const atLeast = (r: RepoRole) =>
       role !== null && REPO_ROLES.indexOf(role) >= REPO_ROLES.indexOf(r);
+    // The object's visibility: a cached entry's may be older.
+    const visibility = details.visibility ?? entry.visibility;
     return {
-      ...repoOutput(entry, {
-        defaultBranch: defaultBranchOf(details.headTarget),
-        description: details.description,
-        parentVisible: parents.has(entry.parentId ?? ""),
-        stars: stars.get(entry.id) ?? 0,
-      }),
+      ...repoOutput(
+        { ...entry, visibility },
+        {
+          defaultBranch: defaultBranchOf(details.headTarget),
+          description: details.description,
+          parentVisible: parents.has(entry.parentId ?? ""),
+          stars: stars.get(entry.id) ?? 0,
+        },
+      ),
       source_id: source,
       permissions: {
         admin: atLeast("admin"),
         maintain: atLeast("maintain"),
         push: atLeast("write"),
         triage: atLeast("triage"),
-        pull: atLeast("read") || entry.visibility === "public",
+        pull: atLeast("read") || visibility === "public",
       },
     };
   },
 
   "repos.update": updateRepoOperation,
+  "repos.visibility.set": setRepoVisibilityOperation,
   "repos.audit.list": listRepoAuditOperation,
   "repos.delete": deleteRepoOperation,
   "repos.delete_many": deleteReposOperation,

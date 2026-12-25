@@ -16,6 +16,7 @@ import { AUTHORITY_HOLDS, authorityParams, type CallerAuthority } from "../auth/
 import { chargeRepositoryOwner } from "../costs/payer.js";
 import { OperationError } from "../ops/execute.js";
 import { clock } from "../services.js";
+import type { PublicReads } from "./public-reads.js";
 
 /** A name `repos.create` would accept; anything else cannot exist. */
 export function isValidRepoName(name: string): boolean {
@@ -429,13 +430,8 @@ export function newRepoStatements(
                 ${AUTHORITY_HOLDS(4, "?9")} AS authority`,
       )
       .bind(row.ownerId, row.name, agent?.agentId ?? null, ...authorityParams(authority), row.now),
-    // `repos.visibility` is written only when a row is inserted (here, and a held-back fork's
-    // row, already being deleted, in network/fork.ts): no operation changes it yet. Runner
-    // claims and re-offers read it to refuse a public repository's jobs. A future change that
-    // makes a repository private or internal widens which of its queued jobs runners may claim
-    // without publishing one, and idle runners skip the claim while their version is current,
-    // so that change's batch must include `bumpTasksVersion` (runner/registry.ts) for the owner
-    // account. Making one public needs nothing more: the next claim or re-offer refuses its jobs.
+    // `repos.visibility` is a copy of the repository object's, kept by
+    // `syncDirectoryVisibility` and `holdBackAsPublic`. Runner claims and re-offers read it.
     db
       .prepare(
         `INSERT INTO repos (id, owner_id, name, network_id, org_shard, visibility, parent_id,
@@ -992,6 +988,107 @@ export async function updateDirectorySettings(
   return row && { isTemplate: row.is_template === 1, expiresAt: row.expires_at };
 }
 
+export const visibilityHooks: {
+  queued?: (repoId: string) => void;
+  beforeObjectCommit?: (repoId: string) => Promise<void>;
+  /** In the object's commit transaction. */
+  duringObjectCommit?: (repoId: string) => void;
+  afterObjectCommit?: (repoId: string) => Promise<void>;
+  /** Before the directory is put back to what the object has, after a change did not commit. */
+  beforeRollback?: (repoId: string) => Promise<void>;
+} = {};
+
+export interface VisibilityState {
+  readonly visibility: RepoEntry["visibility"];
+  readonly gen: number;
+}
+
+/** A visibility as a repository object copies it: with its restore generation (`epochGen`). */
+export interface VisibilityCopy extends VisibilityState {
+  readonly epoch: number;
+}
+
+/** True while no restore of the object has outdated `?epoch`, the copy's generation. */
+const OF_CURRENT_EPOCH = (repo: string, epoch: string) =>
+  `coalesce((SELECT epoch_gen FROM source_epochs WHERE source_id = ${repo}), 0) <= ${epoch}`;
+
+/**
+ * Copies the repository object's visibility to the directory, unless the
+ * directory has a newer one (a higher count) or a restore of the object
+ * has since outdated the copy's generation (one landing late from the
+ * history it replaced, whose counts the restored object may reuse); at
+ * the same count the
+ * object's wins, which repairs a copy left by a change that failed between
+ * the two writes. When the copy leaves the repository not public, every
+ * runner of its owner (as the directory has it now) searches again: its
+ * queued jobs may have become claimable. Answers whether the directory
+ * holds it now: it took it, or already had this visibility at the copy's
+ * count or a later one. Cached entries keep the visibility they were read
+ * with for their bound: no access is decided from an entry's visibility.
+ */
+export async function syncDirectoryVisibility(
+  env: Env,
+  repoId: string,
+  state: VisibilityCopy,
+  metrics?: Metrics,
+): Promise<boolean> {
+  const db = env.DIRECTORY;
+  metrics?.count("d1.query", { db: "directory", op: "repo_visibility" }, 2);
+  const [updated] = await db.batch([
+    db
+      .prepare(
+        `UPDATE repos SET visibility = ?2, visibility_gen = ?3, updated_at = ?4
+         WHERE id = ?1 AND (visibility_gen < ?3 OR (visibility_gen = ?3 AND visibility <> ?2))
+           AND ${OF_CURRENT_EPOCH("?1", "?5")}`,
+      )
+      .bind(repoId, state.visibility, state.gen, clock(), state.epoch),
+    db
+      .prepare(
+        `INSERT INTO ci_dispatch (account_id, tasks_version)
+         SELECT owner_id, 1 FROM repos
+         WHERE id = ?1 AND visibility <> 'public' AND visibility_gen = ?2 AND changes() > 0
+         ON CONFLICT (account_id) DO UPDATE SET tasks_version = tasks_version + 1`,
+      )
+      .bind(repoId, state.gen),
+  ]);
+  if ((updated?.meta.changes ?? 0) > 0) return true;
+  metrics?.count("d1.query", { db: "directory", op: "repo_visibility" });
+  const held = await db
+    .prepare("SELECT visibility, visibility_gen FROM repos WHERE id = ?1")
+    .bind(repoId)
+    .first<{ visibility: string; visibility_gen: number }>();
+  return held?.visibility === state.visibility && held.visibility_gen >= state.gen;
+}
+
+/**
+ * Before the repository object makes a repository public: the directory
+ * says public first, at `gen`, the count the object reserved for the
+ * change (`reserveVisibilityChange`), so what holds back for a public
+ * repository (runner claims, CI secrets scoped to private repositories)
+ * does so before anyone else may read it, and no late copy of an earlier
+ * change (a lower count, or a restore generation outdated) takes it back
+ * meanwhile. Answers whether it took: a directory at `gen` or newer, or a
+ * restore since `epoch`, changes nothing, and the object does not make it
+ * public. Should the object not take the change, `syncDirectoryVisibility`
+ * with what it has (at `gen`) puts it back.
+ */
+export async function holdBackAsPublic(
+  env: Env,
+  repoId: string,
+  gen: number,
+  epoch: number,
+  metrics?: Metrics,
+): Promise<boolean> {
+  metrics?.count("d1.query", { db: "directory", op: "repo_visibility" });
+  const held = await env.DIRECTORY.prepare(
+    `UPDATE repos SET visibility = 'public', visibility_gen = ?2, updated_at = ?3
+     WHERE id = ?1 AND visibility_gen < ?2 AND ${OF_CURRENT_EPOCH("?1", "?4")}`,
+  )
+    .bind(repoId, gen, clock(), epoch)
+    .run();
+  return held.meta.changes > 0;
+}
+
 /** Access git asks for: fetch and clone read the contents, push writes them. */
 export type RepoAccess = "read" | "write";
 
@@ -1095,8 +1192,12 @@ export async function ownListable(
  * object's ACL snapshot (a write from one pulled within its window; fail
  * closed). The owner is taken from `repo` only when it was read from the
  * directory's primary just now (a transfer may have replaced a cached
- * one); else the repository object, which knows its owner, decides. Every
- * repository is private for now: there is no anonymous or public read.
+ * one); else the repository object, which knows its owner, decides.
+ * `publicRead` (a public read: an operation that declares it, or a git
+ * fetch): a public repository gives a principal without a role `read`, as
+ * its object has the visibility now (never a cached entry's), and the
+ * repository joins `publicRead` at its object's count of visibility changes
+ * (see `PublicReads`). There is no anonymous read.
  */
 export async function authorize(
   env: Env,
@@ -1104,27 +1205,33 @@ export async function authorize(
   repo: Pick<RepoEntry, "id" | "ownerId">,
   permission: RepoPermission,
   metrics?: Metrics,
+  options: { readonly publicRead?: PublicReads | undefined } = {},
 ): Promise<boolean> {
   // The token's limits need no call: no role widens them.
   if (!allowedWithRole(auth, repo, permission, "admin")) return false;
   const purpose = PERMISSIONS[permission].writes ? "write" : "read";
-  if (
-    !allowedWithRole(
-      auth,
-      repo,
-      permission,
-      await roleOf(env, repo, auth.principalId, purpose, metrics),
-    )
-  )
-    return false;
+  const asPublic = purpose === "read" ? options.publicRead : undefined;
+  const publicGens: number[] = [];
+  const roleFor = async (principalId: string) => {
+    if (!asPublic) return roleOf(env, repo, principalId, purpose, metrics);
+    const reader = await readerOf(env, repo, principalId, metrics);
+    if (reader === null) return null;
+    if ("role" in reader) return reader.role;
+    publicGens.push(reader.publicGen);
+    return "read";
+  };
+  if (!allowedWithRole(auth, repo, permission, await roleFor(auth.principalId))) return false;
   for (const owner of new Set(auth.ceilingIds ?? []))
-    if (!allowedWithRole(auth, repo, permission, await roleOf(env, repo, owner, purpose, metrics)))
-      return false;
+    if (!allowedWithRole(auth, repo, permission, await roleFor(owner))) return false;
+  for (const gen of publicGens) asPublic?.admit(repo.id, gen);
   chargeRepositoryOwner(repo.ownerId);
   return true;
 }
 
-/** `principalId`'s role on `repo` for `purpose`, as `authorize` reads it (null: none, or no answer). */
+/**
+ * `principalId`'s role on `repo` for `purpose`, as `authorize` reads it
+ * (null: none, or no answer).
+ */
 async function roleOf(
   env: Env,
   repo: Pick<RepoEntry, "id" | "ownerId">,
@@ -1140,6 +1247,24 @@ async function roleOf(
   } catch {
     // The repository object could not answer: deny (fail closed).
     return null;
+  }
+}
+
+/** How `principalId` may read `repo` (`RepoDO.readerOf`), as `authorize` reads it. */
+async function readerOf(
+  env: Env,
+  repo: Pick<RepoEntry, "id" | "ownerId">,
+  principalId: string,
+  metrics?: Metrics,
+): Promise<{ readonly role: RepoRole } | { readonly publicGen: number } | null> {
+  if (currentOwner.has(repo) && principalId === repo.ownerId) return { role: "admin" };
+  metrics?.count("do.request", { class: "RepoDO", method: "readerOf" });
+  try {
+    return await env.REPO.getByName(repo.id).readerOf(principalId, repo.ownerId);
+  } catch {
+    // An earlier object (while a deploy rolls out) has no readerOf: its role alone, no public read.
+    const role = await roleOf(env, repo, principalId, "read", metrics);
+    return role === null ? null : { role };
   }
 }
 
