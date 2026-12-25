@@ -893,6 +893,12 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
           await page.emulateMedia({ colorScheme, forcedColors });
           const box = await banner.boundingBox();
           expect(box && box.x >= 0 && box.x + box.width <= width, `${width}px`).toBe(true);
+          if (forcedColors === "none") {
+            const danger = rgbOf(FJORD[colorScheme].page.danger);
+            await see(banner).toHaveCSS("border-left-color", danger);
+            await see(banner).toHaveCSS("border-left-width", "4px");
+            await see(banner.locator('h2 > [aria-hidden="true"]')).toHaveCSS("color", danger);
+          }
           await see(banner.getByRole("link", { name: "Resolve conflicts" })).toBeVisible();
         }
     }
