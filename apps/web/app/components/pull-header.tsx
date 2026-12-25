@@ -29,7 +29,6 @@ export function BranchName({ name, fork }: { name: string; fork?: boolean }) {
   );
 }
 
-/** The column names over a list of pull requests or issues, for sighted readers only. */
 export function SubjectColumns({ kind }: { kind: string }) {
   return (
     <div className="subject-columns" aria-hidden="true">

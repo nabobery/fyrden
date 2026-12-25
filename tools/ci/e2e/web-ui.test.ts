@@ -559,6 +559,18 @@ describe("the web UI", () => {
         "aria-current",
         "page",
       );
+      const [mark, chevron] = await Promise.all(
+        [".identity-mark", ".account-menu-chevron"].map((part) =>
+          accountMenu().locator("summary").locator(part).boundingBox(),
+        ),
+      );
+      if (!mark) throw new Error("The account menu shows no one.");
+      expect(mark.x + mark.width, `the account's mark at ${width}px`).toBeLessThanOrEqual(width);
+      if (chevron)
+        expect(
+          chevron.x,
+          `the account menu's chevron clear of its mark at ${width}px`,
+        ).toBeGreaterThanOrEqual(mark.x + mark.width);
       await see(
         page.getByRole("searchbox", { name: "Search issues, pull requests and repositories" }),
       ).toBeInViewport({ ratio: 1 });
@@ -582,6 +594,13 @@ describe("the web UI", () => {
         "aria-current",
       );
     }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await visit(page, `${origin}/ada/demo/settings`);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await see(
+      tabs.getByRole("link", { name: "Settings", exact: true }),
+      "the current tab once the page narrows",
+    ).toBeInViewport({ ratio: 1 });
     if (before) await page.setViewportSize(before);
   });
 
@@ -1028,10 +1047,11 @@ describe("the web UI", () => {
       await visitor.goto(`${origin}/`);
       await visitor.getByRole("button", { name: "Dark", exact: true }).click();
       await see(visitor.locator("html")).toHaveAttribute("data-theme", "dark");
-      await see(visitor.getByRole("button", { name: "Dark", exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      const pressed = visitor.getByRole("button", { name: "Dark", exact: true });
+      await see(pressed).toHaveAttribute("aria-pressed", "true");
+      await pressed.hover();
+      await see(pressed).toHaveCSS("background-color", rgbOf(FJORD.dark.chrome.face));
+      await see(pressed).toHaveCSS("color", rgbOf(FJORD.dark.chrome.faceFg));
       await see(visitor).toHaveURL(`${origin}/`);
     } finally {
       await context.close();

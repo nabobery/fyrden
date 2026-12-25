@@ -63,17 +63,24 @@ function nodeOf<F>(entry: TreeFile<F> | Folder<F>): TreeNode<F> {
 }
 
 const NAME_END = 8;
+const characters = new Intl.Segmenter("en", { granularity: "grapheme" });
 
-/** A name drawn as two parts, so a long one is cut in its middle and keeps its ending. */
+/** A name's start and its last characters, cut between whole characters. */
+export function nameParts(name: string): readonly [start: string, end: string] {
+  const parts = Array.from(characters.segment(name), (part) => part.segment);
+  const cut = Math.max(0, parts.length - NAME_END);
+  return [parts.slice(0, cut).join(""), parts.slice(cut).join("")];
+}
+
 function TreeName({ name }: { name: string }) {
   const shown = shownName(name);
-  const cut = Math.max(0, shown.length - NAME_END);
+  const [start, end] = nameParts(shown);
   return (
     <>
       <span className="visually-hidden">{shown}</span>
       <span className="file-tree-name" aria-hidden="true">
-        <span className="file-tree-name-start">{shown.slice(0, cut)}</span>
-        <span className="file-tree-name-end">{shown.slice(cut)}</span>
+        <span className="file-tree-name-start">{start}</span>
+        <span className="file-tree-name-end">{end}</span>
       </span>
     </>
   );
@@ -115,7 +122,7 @@ function Nodes({
               <TreeName name={node.name} />
             </a>
             <span className="file-tree-facts">
-              <FileStatus status={node.file.status} />
+              <FileStatus status={node.file.status} brief />
               <DiffStat additions={node.file.additions} deletions={node.file.deletions} />
               <ViewedCheckbox file={node.file.filename} viewed={viewed} />
             </span>

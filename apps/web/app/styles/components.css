@@ -177,7 +177,8 @@ header.site > .site-inner > .theme-control button:hover:not(:disabled) {
 header.site > .site-inner > .theme-control {
   margin-left: auto;
 }
-header.site > .site-inner > .theme-control button[aria-pressed="true"] {
+header.site > .site-inner > .theme-control button[aria-pressed="true"],
+header.site > .site-inner > .theme-control button[aria-pressed="true"]:hover:not(:disabled) {
   border-color: var(--face);
   background: var(--face);
   color: var(--face-fg);
@@ -344,6 +345,11 @@ header.site > .site-inner > .theme-control button[aria-pressed="true"] {
   }
   .account-menu > summary {
     padding: 0 var(--space-1);
+  }
+}
+@media (max-width: 22.49rem) {
+  .account-menu-chevron {
+    display: none;
   }
 }
 

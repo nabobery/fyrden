@@ -135,7 +135,8 @@
     [data-by="agent"]:is(.thread-entry, .subject-description) {
       border-inline-start: 3px solid CanvasText;
     }
-    .timeline-event::before {
+    .timeline-event::before,
+    .timeline-event[data-kind="closed"]::before {
       forced-color-adjust: none;
       background: CanvasText;
     }

@@ -52,10 +52,16 @@ export function RepoHeader({
     const strip = tabs.current;
     const current = strip?.children[TABS.findIndex(([tab]) => tab === active)];
     if (!strip || !(current instanceof HTMLElement)) return;
-    const start = current.offsetLeft;
-    const end = start + current.offsetWidth;
-    if (start < strip.scrollLeft) strip.scrollLeft = start;
-    else if (end > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = end - strip.clientWidth;
+    const reveal = () => {
+      const start = current.offsetLeft;
+      const end = start + current.offsetWidth;
+      if (start < strip.scrollLeft) strip.scrollLeft = start;
+      else if (end > strip.scrollLeft + strip.clientWidth)
+        strip.scrollLeft = end - strip.clientWidth;
+    };
+    const resized = new ResizeObserver(reveal);
+    resized.observe(strip);
+    return () => resized.disconnect();
   }, [active]);
   return (
     <div className="repo-head">
@@ -78,7 +84,6 @@ export function RepoHeader({
             key={tab}
             to={path === "" ? home : `${base}${path}`}
             aria-current={active === tab ? "page" : undefined}
-            className={tab === "settings" ? "tab-end" : undefined}
           >
             {label}
           </Link>

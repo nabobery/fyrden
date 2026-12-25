@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { fileTree, type TreeNode } from "../app/components/file-tree.js";
+import { fileTree, nameParts, type TreeNode } from "../app/components/file-tree.js";
 
 type File = { filename: string };
 const treeOf = (...names: string[]) => fileTree(names.map((filename) => ({ filename })));
@@ -49,6 +49,20 @@ describe("the changed files' tree", () => {
         };
         walk(treeOf(...names), "", 0);
         expect(seen.sort((a, b) => a[1] - b[1])).toEqual(names.map((n, i) => [n, i]));
+      }),
+    );
+  });
+
+  it("cuts a name between whole characters, keeping its last eight", () => {
+    expect(nameParts("a.ts")).toEqual(["", "a.ts"]);
+    expect(nameParts(".gitignore")).toEqual([".g", "itignore"]);
+    expect(nameParts("a\u{1f600}1234.ts")).toEqual(["a", "\u{1f600}1234.ts"]);
+    expect(nameParts("abe\u0301menu.md")).toEqual(["ab", "e\u0301menu.md"]);
+    fc.assert(
+      fc.property(fc.string({ unit: "grapheme" }), (name) => {
+        const [start, end] = nameParts(name);
+        expect(start + end).toBe(name);
+        expect(start.isWellFormed() && end.isWellFormed()).toBe(name.isWellFormed());
       }),
     );
   });

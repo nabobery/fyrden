@@ -24,6 +24,7 @@
   }
   .file-tree-file {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
     min-height: 2rem;
@@ -36,8 +37,9 @@
   }
   .file-tree-file > a {
     display: block;
-    flex: 1 1 auto;
-    min-width: 0;
+    flex: 1 1 5.5rem;
+    min-width: min(100%, 5.5rem);
+    overflow: hidden;
     padding-block: var(--space-1);
     color: var(--fg);
     font: 400 0.8125rem / 1.5 var(--font-mono);
@@ -70,11 +72,8 @@
     flex: none;
     align-items: center;
     gap: var(--space-2);
+    margin-inline-start: auto;
     color: var(--muted);
-  }
-  .file-tree-facts > .file-status {
-    width: 0.5rem;
-    overflow: hidden;
   }
   .file-tree-facts > .diffstat {
     font-size: 0.75rem;

@@ -593,7 +593,7 @@ describe("the files page as served", () => {
     expect(html).not.toMatch(/usr_a\b|agt_atlas/);
   });
 
-  it("nests the files by folder, each with its status in words and an unread Viewed mark", () => {
+  it("nests the files by folder, each with its status as a letter read in words and an unread Viewed mark", () => {
     const nav = /<nav aria-label="Changed files"[\s\S]*?<\/nav>/.exec(served())?.[0] ?? "";
     expect([...nav.matchAll(/<summary>([^<]*)<\/summary>/g)].map((m) => m[1])).toEqual([
       "Files",
@@ -606,7 +606,9 @@ describe("the files page as served", () => {
       ["#file-2", "c.ts"],
     ]);
     expect(nav.match(/<details[^>]* open=""/g)).toHaveLength(3);
-    expect(nav).toContain('data-status="added">added<');
+    expect(nav).toContain(
+      'data-status="added" data-brief="true" title="added"><span aria-hidden="true">A</span><span class="visually-hidden">added</span>',
+    );
     expect(nav).toMatch(/<input type="checkbox" aria-label="Viewed src\/a\.ts" disabled=""\/>/);
   });
 

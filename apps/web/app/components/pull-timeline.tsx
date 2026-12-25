@@ -56,7 +56,6 @@ export interface ViewerNames {
   viewerHandle?: string | null | undefined;
 }
 
-/** Whom an agent acts for directly, where the page knows that one's handle. */
 function ownerOf(actor: ActorRef, viewer: string | null, viewerHandle: string | null | undefined) {
   const handle = typeof actor === "string" ? (actor === viewer ? viewerHandle : null) : actor.login;
   if (!handle || (typeof actor !== "string" && actor.type === "agent")) return undefined;
@@ -97,7 +96,6 @@ export function Stamp({ at }: { at: number }) {
   return <time dateTime={new Date(at).toISOString()}>{when(at)}</time>;
 }
 
-/** `byAgent` paints the entry as an agent's work. */
 export function ThreadEntry({
   anchor,
   label,

@@ -23,7 +23,6 @@ export interface Scheme {
    * Rules, quiet text, the fills behind states, controls, principals' marks and the site header;
    * `beacon` marks live work and is never text, and `shadow` is only mixed into shadows and scrims.
    * `agent` marks an agent, and the beam of the brand mark; it is never text, a link, a state or a focus ring.
-   * `mast` is the header fill in both schemes.
    */
   readonly chrome: {
     readonly borderStrong: string;
@@ -349,7 +348,7 @@ export const FJORD_RENDERER_CSS = `
 }
 [data-selected-line] {
   --diffs-computed-selected-line-bg: var(--diff-selected);
-  --diffs-selection-number-fg: var(--fg);
+  --diffs-selection-number-fg: var(--accent);
 }
 [data-line-annotation],
 [data-gutter-buffer="annotation"] {

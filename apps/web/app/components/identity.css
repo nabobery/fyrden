@@ -126,7 +126,9 @@
   }
   @media (forced-colors: active) {
     .identity-mark,
-    .identity-owner {
+    .identity[data-kind="organization"] .identity-mark,
+    .identity-owner,
+    .identity-owner[data-kind="organization"] {
       forced-color-adjust: none;
       background: CanvasText;
       color: Canvas;

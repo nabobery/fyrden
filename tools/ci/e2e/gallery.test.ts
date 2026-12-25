@@ -132,7 +132,8 @@ const SCREENS: readonly Screen[] = [
     title: () => `Files · ${OPEN_PULL_TITLE} · ${IN_REPO}`,
     signedIn: true,
     drawn: async (page) => {
-      // Each file is drawn as it nears the viewport: brought into view in turn, then the top.
+      // Each file is drawn as it nears the viewport and let go far from it: brought into view in
+      // turn, then the top, where only the first is sure to stay drawn.
       const files = page.locator("section.file");
       await see(files).toHaveCount(2);
       for (const file of await files.all()) {
@@ -142,7 +143,9 @@ const SCREENS: readonly Screen[] = [
       await page.evaluate(() =>
         (globalThis as unknown as { scrollTo(x: number, y: number): void }).scrollTo(0, 0),
       );
-      await see(highlightedDiffs(page)).toHaveCount(2);
+      await see(highlightedDiffs(page, files.first())).toHaveCount(1, {
+        timeout: FILE_VIEW_SETTLED_MS,
+      });
     },
   },
   {
