@@ -36,7 +36,7 @@ const THEME = {
   brightWhite: bright[7],
 };
 
-interface Tape {
+export interface Tape {
   readonly output: string;
   readonly env: Record<string, string>;
   /** Values in `env` kept out of any error: VHS prints the tape's `Env` lines as it runs. */
@@ -83,7 +83,7 @@ const typed = (command: string, after = "1.6s") => [
 const clear = () => ["Hide", `Type "clear"`, "Enter", "Sleep 200ms", "Show"];
 
 /** Records `tape`, refusing the recording if any command in it failed. */
-async function record(work: string, name: string, tape: Tape): Promise<void> {
+export async function record(work: string, name: string, tape: Tape): Promise<void> {
   const file = join(work, `${name}.tape`);
   const failures = join(work, `${name}.failed`);
   await writeFile(file, tapeText(tape, failures));
