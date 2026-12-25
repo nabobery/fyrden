@@ -4,6 +4,7 @@ import { uniqueId } from "@fyrden/testing";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { LOG_READER_POLICY, type ReadLogLine, readLogLines } from "../src/do/run/log-reader.js";
+import { referenceLines } from "./helpers/log-reader-reference.js";
 
 const utf8 = new TextEncoder();
 const encoded = (lines: readonly StoredLogLine[]) =>
@@ -212,6 +213,67 @@ describe("stored log streaming reader", () => {
         },
       ),
       { numRuns: 100 },
+    );
+  });
+
+  it("reads and rejects exactly as the byte-at-a-time parser did, across arbitrary reads", async () => {
+    const hex = fc.constantFrom(..."0123456789abcdefABCDEF".split(""));
+    const piece = fc.oneof(
+      fc.string({ unit: fc.integer({ min: 32, max: 126 }).map((u) => String.fromCharCode(u)) }),
+      fc.tuple(hex, hex, hex, hex).map((digits) => `\\u${digits.join("")}`),
+      fc.constantFrom('\\"', "\\\\", "\\/", "\\b", "\\f", "\\n", "\\r", "\\t", "é", "中", "🙂"),
+    );
+    const record = fc.oneof(
+      fc
+        .tuple(fc.nat(99), fc.array(piece, { maxLength: 12 }))
+        .map(([i, pieces]) => `{"i":${i},"t":null,"c":"${pieces.join("")}"}`),
+      fc.nat(99).map((i) => `{"i":${i},"omitted":"row_too_large","bytes":${i + 1}}`),
+    );
+    // Bytes that start, end, split or spoil an escape, a string or a UTF-8 sequence.
+    const spoiler = fc.constantFrom(
+      ...'\\u"}\n0aFgz'.split("").map((char) => char.charCodeAt(0)),
+      0,
+      0x1f,
+      0x7f,
+      0x80,
+      0xc3,
+      0xe4,
+      0xf0,
+      0xff,
+    );
+    const edit = fc.tuple(fc.nat(), fc.constantFrom("set", "insert", "delete"), spoiler);
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(record, { minLength: 1, maxLength: 4 }),
+        fc.array(edit, { maxLength: 3 }),
+        fc.array(fc.integer({ min: 1, max: 13 }), { minLength: 1, maxLength: 8 }),
+        async (records, edits, cuts) => {
+          const bytes = [...utf8.encode(`${records.join("\n")}\n`)];
+          for (const [at, kind, byte] of edits) {
+            const index = at % (bytes.length + 1);
+            if (kind === "insert") bytes.splice(index, 0, byte);
+            else if (kind === "delete") bytes.splice(index, 1);
+            else bytes[Math.min(index, bytes.length - 1)] = byte;
+          }
+          const input = Uint8Array.from(bytes);
+          const expected = referenceLines(input);
+          const lines: ReadLogLine[] = [];
+          let rejected = false;
+          try {
+            for await (const line of readLogLines(source(input, cuts).body)) lines.push(line);
+          } catch (error) {
+            expect(error).toEqual(new Error("invalid stored log"));
+            rejected = true;
+          }
+          expect(
+            lines.map((line) =>
+              "omitted" in line ? line : { ...materialize(line), encodedBytes: line.encodedBytes },
+            ),
+          ).toEqual(expected.lines);
+          expect(rejected).toBe(expected.invalid);
+        },
+      ),
+      { numRuns: 1000 },
     );
   });
 

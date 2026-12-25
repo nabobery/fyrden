@@ -30,6 +30,21 @@ function invalid(): never {
   throw new Error("invalid stored log");
 }
 
+/** Each byte's value as an ASCII hex digit, or -1. */
+const HEX_DIGITS = Int8Array.from({ length: 256 }, (_, byte) =>
+  byte >= 48 && byte <= 57
+    ? byte - 48
+    : byte >= 65 && byte <= 70
+      ? byte - 55
+      : byte >= 97 && byte <= 102
+        ? byte - 87
+        : -1,
+);
+
+function hexDigit(byte: number | undefined): number {
+  return byte === undefined ? -1 : (HEX_DIGITS[byte] ?? -1);
+}
+
 class TextSegments implements DecodedLogText {
   readonly #segments: string[] = [];
   #leaf: Uint16Array | undefined;
@@ -109,6 +124,37 @@ class LogParser {
   #codePoint = 0;
   #minimum = 0;
 
+  /**
+   * Inside a row's text, consumes from `from` the plain ASCII bytes and whole
+   * `\uXXXX` escapes, as `byte` would one at a time. Returns the index of the
+   * first byte left for `byte`.
+   */
+  text(bytes: Uint8Array, from: number): number {
+    const text = this.#text;
+    const pending = this.#escape || this.#hexDigits > 0 || this.#utf8Left > 0;
+    if (this.#phase !== "text" || !text || pending) return from;
+    let at = from;
+    for (;;) {
+      const byte = bytes[at];
+      if (byte === undefined) break;
+      if (byte >= 32 && byte < 128 && byte !== 34 && byte !== 92) {
+        text.append(byte);
+        at++;
+        continue;
+      }
+      if (byte !== 92 || bytes[at + 1] !== 117) break;
+      const a = hexDigit(bytes[at + 2]);
+      const b = hexDigit(bytes[at + 3]);
+      const c = hexDigit(bytes[at + 4]);
+      const d = hexDigit(bytes[at + 5]);
+      if (a < 0 || b < 0 || c < 0 || d < 0) break;
+      text.append(((a * 16 + b) * 16 + c) * 16 + d);
+      at += 6;
+    }
+    this.#encodedBytes += at - from;
+    return at;
+  }
+
   byte(byte: number): ReadLogLine | undefined {
     if (this.#phase === "newline") {
       if (byte !== 10) invalid();
@@ -172,14 +218,7 @@ class LogParser {
 
   #contentByte(byte: number): void {
     if (this.#hexDigits > 0) {
-      const digit =
-        byte >= 48 && byte <= 57
-          ? byte - 48
-          : byte >= 65 && byte <= 70
-            ? byte - 55
-            : byte >= 97 && byte <= 102
-              ? byte - 87
-              : -1;
+      const digit = hexDigit(byte);
       if (digit < 0) invalid();
       this.#hex = this.#hex * 16 + digit;
       if (--this.#hexDigits === 0) this.#append(this.#hex);
@@ -280,7 +319,11 @@ export async function* readLogLines(
       if (value) counted?.(value.byteLength);
       signal?.throwIfAborted();
       if (value) {
-        for (const byte of value) {
+        let at = 0;
+        for (;;) {
+          at = parser.text(value, at);
+          const byte = value[at++];
+          if (byte === undefined) break;
           const line = parser.byte(byte);
           if (line) {
             yield line;
