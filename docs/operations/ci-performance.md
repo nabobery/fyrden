@@ -134,8 +134,9 @@ skips. A job may be skipped only after successful detection explicitly
 outputs `false` for it. Each passing `e2e` and `shuffle-run` matrix shard
 uploads a completion marker artifact, and `check` and `shuffle` verify every
 expected shard marker is present so a shard cancelled before runner assignment
-cannot pass the gate silently. The shuffle gate requires both suite outputs to be
-`false`; adapters-only changes allocate one shard per seed. The contract
+cannot pass the gate silently. The shuffle gate accepts a skipped `shuffle-run`
+only when both suite outputs are `false`, and a skipped `shuffle-whole` only
+when its output is `false`; adapters-only changes allocate one shard per seed. The contract
 suites run in `contract-run`, with their result gathered by the required
 `API contracts (MCP conformance, Schemathesis)` check.
 
@@ -232,6 +233,39 @@ saving is one stack's start, not measured.
   the 20 that run at once, the median wait for a runner was 0.4 minutes but
   one API coverage shard waited 6.3, and that wait set the run's length.
   More parallel jobs now cost waiting as much as they save.
+
+### Whole-suite shuffle passes in pull requests
+
+Changes to alarms, the outbox, jobs, concurrency or workerd test setup needed
+a local `pnpm turbo run test:shuffle` (three whole passes) before merge,
+because the sharded shuffle jobs never run files of different shards
+together. The job `shuffle-whole` now runs three whole, shuffled passes of the
+API's suite in parallel for those pull requests, and the required `shuffle`
+check accepts its skip only when `detect` output `shuffle-whole=false`. Each
+passing seed uploads a marker that the gate checks. The adapters' suite
+already runs whole in `shuffle-run`.
+
+The selector picks these pull requests by path (`ORDER_SENSITIVE` in
+`tools/ci/src/select-ci.ts`) and by changed lines under `apps/api/src/do/`
+that mention an alarm or the outbox. Paths it cannot place select the job too.
+Global configuration (workflows, dependencies, migrations, Worker config)
+still selects every other job but leaves whole passes to the nightly
+workflow. Replayed over the 215 commits on `main` from 2026-11-23 to
+2026-12-24, the rules select 66 (31%): 58 by order-sensitive paths or lines and
+8 by unplaced paths (measured with a script that applies the same patterns to
+each commit's diff; it assumes the API is affected for those paths). Selecting
+every pull request that runs every job would have selected 105 (49%).
+
+On a selected pull request the shuffle check waits for the longest whole pass.
+Nightly passes of both suites took 25.7 to 48.6 minutes, p50 36.1 (80 passing
+passes, 2026-12-17 to 24), so the required checks on those pull requests take
+about that long instead of the 20-minute p50 of the week before. The job's
+60-minute limit is the nightly one.
+
+The selector misses an edit inside an alarm handler or outbox caller whose
+changed lines name neither. It also leaves out dependency bumps, Vitest and
+the Workers pool included, and changes to the workflow itself. The nightly
+workflow covers those within a day.
 
 ## Candidate next steps
 

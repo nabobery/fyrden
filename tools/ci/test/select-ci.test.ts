@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   type CiSelection,
+  changedLines,
   outputLines,
   type PackageReads,
   type SelectionInput,
@@ -23,7 +24,14 @@ const source = {
   testing: ["packages/testing/src/index.ts"],
   adapters: ["packages/adapters-cloudflare/src/r2.ts"],
   web: ["apps/web/app/routes/home.tsx"],
-  api: ["apps/api/src/app.ts", "apps/api/src/http/body.ts"],
+  api: [
+    "apps/api/src/app.ts",
+    "apps/api/src/http/body.ts",
+    "apps/api/src/queues/consumer.ts",
+    "apps/api/src/do/RepoDO.ts",
+    "apps/api/src/do/base/outbox.ts",
+    "apps/api/vitest.config.ts",
+  ],
   ciTools: ["tools/ci/e2e/wrangler-dev.ts", "tools/ci/src/select-ci.ts"],
 };
 const workspace: PackageReads[] = [
@@ -41,6 +49,7 @@ const workspace: PackageReads[] = [
     reads: [
       ...source.api,
       "apps/api/test/app.test.ts",
+      "apps/api/test/setup/global.ts",
       "apps/api/test/fixtures/ci-sealed-box/sealed-box.json",
       ...source.adapters,
       ...source.domain,
@@ -100,10 +109,11 @@ const NO_JOBS = {
   interop: false,
   shuffleApi: false,
   shuffleAdapters: false,
+  shuffleWhole: false,
 };
 
-function expectEverything(selection: CiSelection): void {
-  expect(selection).toMatchObject(ALL_JOBS);
+function expectEverything(selection: CiSelection, shuffleWhole = true): void {
+  expect(selection).toMatchObject({ ...ALL_JOBS, shuffleWhole });
   expect(selection.coveragePackages).toEqual(names.filter((name) => name !== "@fyrden/api"));
 }
 
@@ -320,32 +330,33 @@ describe("selectCi", () => {
     expect(selection.coveragePackages).toEqual(["@fyrden/ci-tools"]);
   });
 
+  // Whole shuffle passes: shared test code, and what the selector cannot place.
   it.each([
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "package.json",
-    "apps/web/package.json",
-    "turbo.json",
-    "tsconfig.base.json",
-    "biome.json",
-    ".nvmrc",
-    ".github/workflows/ci.yml",
-    ".github/actions/setup/action.yml",
-    "packages/testing/src/unique-id.ts",
-    "packages/testing/bin/shuffle-guard.mjs",
-    "apps/api/migrations/org/0009_x.sql",
-    "apps/api/wrangler.jsonc",
-    "LICENSE",
-    ".editorconfig",
-    "new-root-file.txt",
-    "tools/bench/path-finder/wide-30k.ts",
-    "docs/diagram.png",
-  ])("runs every job when %s changed", (path) => {
-    expectEverything(select({ paths: ["docs/testing.md", path] }));
+    ["pnpm-lock.yaml", false],
+    ["pnpm-workspace.yaml", false],
+    ["package.json", false],
+    ["apps/web/package.json", false],
+    ["turbo.json", false],
+    ["tsconfig.base.json", false],
+    ["biome.json", false],
+    [".nvmrc", false],
+    [".github/workflows/ci.yml", false],
+    [".github/actions/setup/action.yml", false],
+    ["packages/testing/src/unique-id.ts", true],
+    ["packages/testing/bin/shuffle-guard.mjs", true],
+    ["apps/api/migrations/org/0009_x.sql", false],
+    ["apps/api/wrangler.jsonc", false],
+    ["LICENSE", true],
+    [".editorconfig", true],
+    ["new-root-file.txt", true],
+    ["tools/bench/path-finder/wide-30k.ts", true],
+    ["docs/diagram.png", true],
+  ])("runs every job when %s changed (whole shuffle passes: %s)", (path, shuffleWhole) => {
+    expectEverything(select({ paths: ["docs/testing.md", path] }), shuffleWhole);
   });
 
   it("keeps root Turbo config global but places a package's own", () => {
-    expectEverything(select({ paths: ["turbo.json"] }));
+    expectEverything(select({ paths: ["turbo.json"] }), false);
     expect(select({ paths: ["packages/domain/turbo.json"] }).reason).toMatch(/^affected:/);
   });
 
@@ -356,10 +367,100 @@ describe("selectCi", () => {
   });
 
   it("runs every job outside pull requests and when nothing changed", () => {
-    expectEverything(select({ event: "push", paths: ["docs/testing.md"] }));
-    expectEverything(select({ event: "workflow_dispatch" }));
-    expectEverything(select({ event: "schedule" }));
+    // Whole-suite shuffle passes run nightly outside pull requests.
+    expectEverything(select({ event: "push", paths: ["docs/testing.md"] }), false);
+    expectEverything(select({ event: "workflow_dispatch" }), false);
+    expectEverything(select({ event: "schedule" }), false);
     expectEverything(select({ paths: [] }));
+  });
+});
+
+describe("whole-suite shuffle", () => {
+  it.each([
+    "apps/api/src/queues/consumer.ts",
+    "apps/api/src/do/base/outbox.ts",
+    "apps/api/test/setup/global.ts",
+    "apps/api/vitest.config.ts",
+  ])("runs unsplit passes for an order-sensitive API path: %s", (path) => {
+    expect(select({ paths: [path] })).toMatchObject({ shuffleApi: true, shuffleWhole: true });
+  });
+
+  it("runs unsplit passes for a Durable Object diff that touches an alarm or the outbox", () => {
+    const paths = ["apps/api/src/do/RepoDO.ts"];
+    expect(
+      select({ paths, durableObjectLines: ["+    await this.ctx.storage.setAlarm(at);"] }),
+    ).toMatchObject({ shuffleWhole: true });
+    expect(select({ paths, durableObjectLines: ["-    this.outbox.flush();"] })).toMatchObject({
+      shuffleWhole: true,
+    });
+    expect(
+      select({ paths, durableObjectLines: ["+    return Response.json(body);"] }),
+    ).toMatchObject({ shuffleApi: true, shuffleWhole: false });
+  });
+
+  it("runs unsplit passes for order-sensitive paths among global ones, and not for the rest", () => {
+    expect(select({ paths: [".github/workflows/ci.yml"] }).shuffleWhole).toBe(false);
+    expect(select({ paths: ["pnpm-lock.yaml", "apps/api/src/queues/consumer.ts"] })).toMatchObject({
+      ...ALL_JOBS,
+      shuffleWhole: true,
+    });
+    expect(select({ paths: ["packages/testing/bin/shuffle-guard.mjs"] }).shuffleWhole).toBe(true);
+  });
+
+  it("runs unsplit passes when the selector cannot place a path", () => {
+    expect(select({ paths: ["new-root-file.txt"] }).shuffleWhole).toBe(true);
+    expect(select({ paths: ["pnpm-lock.yaml", "new-root-file.txt"] }).shuffleWhole).toBe(true);
+    expect(
+      select({ paths: [".github/workflows/ci.yml", "apps/web/app/routes/old.tsx"] }).shuffleWhole,
+    ).toBe(true);
+    expect(select({ paths: ["apps/web/app/routes/old.tsx"] }).shuffleWhole).toBe(true);
+  });
+
+  it("leaves out unsplit passes for other API changes and when the API is unaffected", () => {
+    expect(select({ paths: ["apps/api/src/app.ts"] })).toMatchObject({
+      shuffleApi: true,
+      shuffleWhole: false,
+    });
+    expect(select({ paths: ["packages/adapters-cloudflare/test/r2.test.ts"] }).shuffleWhole).toBe(
+      false,
+    );
+    expect(select({ paths: ["docs/testing.md"] }).shuffleWhole).toBe(false);
+  });
+
+  it("reads the lines a real diff adds and removes under the Durable Objects", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fyrden-select-ci-lines-"));
+    const git = (args: string[]) =>
+      run("git", args, {
+        cwd: dir,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+      });
+    try {
+      await git(["init", "-q"]);
+      await mkdir(join(dir, "apps/api/src/do"), { recursive: true });
+      await writeFile(join(dir, "apps/api/src/do/RepoDO.ts"), "keep\n--drop\n-- outbox row\n");
+      await writeFile(join(dir, "apps/api/src/app.ts"), "setAlarm\n");
+      await git(["add", "."]);
+      await git(["commit", "-q", "-m", "base"]);
+      await writeFile(join(dir, "apps/api/src/do/RepoDO.ts"), "keep\n++setAlarm(at)\n");
+      await writeFile(join(dir, "apps/api/src/do/SqlDO.ts"), "-- outbox row\n");
+      await writeFile(join(dir, "apps/api/src/app.ts"), "outbox\n");
+      await git(["add", "."]);
+      await git(["commit", "-q", "-m", "head"]);
+
+      const lines = changedLines("HEAD^", "HEAD", "apps/api/src/do", dir);
+      expect(lines).toEqual(["---drop", "--- outbox row", "+++setAlarm(at)", "+-- outbox row"]);
+      expect(
+        select({ paths: ["apps/api/src/do/RepoDO.ts"], durableObjectLines: lines }).shuffleWhole,
+      ).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -374,6 +475,7 @@ describe("outputLines", () => {
       "shuffle-api=false",
       "shuffle-adapters=false",
       "shuffle-shards=[1]",
+      "shuffle-whole=false",
       "has-packages=true",
       'coverage-packages=["@fyrden/web"]',
     ]);

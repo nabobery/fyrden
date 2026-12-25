@@ -17,6 +17,8 @@ export interface CiSelection {
   readonly interop: boolean;
   readonly shuffleApi: boolean;
   readonly shuffleAdapters: boolean;
+  /** Unsplit shuffled passes of the API's suite, so files of different shards meet. */
+  readonly shuffleWhole: boolean;
   readonly reason: string;
 }
 
@@ -35,6 +37,8 @@ export interface SelectionInput {
   readonly event: string;
   readonly paths: readonly string[];
   readonly deletedPaths?: readonly string[];
+  /** The added and removed lines of the diff under `apps/api/src/do/`. */
+  readonly durableObjectLines?: readonly string[];
   readonly workspace: readonly PackageReads[];
 }
 
@@ -81,7 +85,33 @@ const RUN_EVERYTHING: readonly RegExp[] = [
   /^apps\/api\/wrangler\.jsonc$/,
 ];
 
-function everything(workspace: readonly PackageReads[], reason: string): CiSelection {
+/**
+ * Code whose effects outlive one test (alarms, the outbox, queues, cron and
+ * maintenance jobs, concurrency slots) and the workerd test setup and shared
+ * helpers: a change here can make one file's tests depend on another file
+ * running first. Other paths that select every job leave whole passes to the
+ * nightly workflow, unless the selector cannot place them.
+ */
+const ORDER_SENSITIVE: readonly RegExp[] = [
+  /^apps\/api\/src\/(effects|queues|cron)\//,
+  /^apps\/api\/src\/git\/(maintenance|import)\//,
+  /^packages\/adapters-cloudflare\/src\/git\//,
+  /^apps\/api\/src\/do\/base\/outbox\.ts$/,
+  /^apps\/api\/src\/do\/user\/alarm-budget\.ts$/,
+  /^apps\/api\/src\/do\/(ConcurrencyDO|repo\/concurrency|schema\/concurrency)\.ts$/,
+  /^packages\/domain\/src\/ci\/concurrency\.ts$/,
+  /^apps\/api\/test\/setup\//,
+  /^apps\/api\/vitest[^/]*\.config\.ts$/,
+  /^packages\/testing\/(src|bin)\//,
+];
+/** A Durable Object change that touches its alarm or outbox, wherever the class lives. */
+const ORDER_SENSITIVE_LINE = /alarm|outbox/i;
+
+function everything(
+  workspace: readonly PackageReads[],
+  reason: string,
+  shuffleWhole = true,
+): CiSelection {
   return {
     api: true,
     coveragePackages: workspace.map(({ name }) => name).filter((name) => name !== API),
@@ -90,6 +120,7 @@ function everything(workspace: readonly PackageReads[], reason: string): CiSelec
     interop: true,
     shuffleApi: true,
     shuffleAdapters: true,
+    shuffleWhole,
     reason,
   };
 }
@@ -109,18 +140,31 @@ function readersIndex(workspace: readonly PackageReads[]): Map<string, Set<strin
   return index;
 }
 
-export function selectCi({ event, paths, deletedPaths, workspace }: SelectionInput): CiSelection {
-  if (event !== "pull_request") return everything(workspace, `${event}: every job`);
+export function selectCi({
+  event,
+  paths,
+  deletedPaths,
+  durableObjectLines,
+  workspace,
+}: SelectionInput): CiSelection {
+  // The nightly workflow runs whole passes against main.
+  if (event !== "pull_request") return everything(workspace, `${event}: every job`, false);
   const deleted = new Set(deletedPaths ?? []);
   const allPaths = [...new Set([...paths, ...deleted])];
   if (allPaths.length === 0) return everything(workspace, "no changed paths: every job");
-  const global = allPaths.find((path) => RUN_EVERYTHING.some((pattern) => pattern.test(path)));
-  if (global) return everything(workspace, `${global} changed: every job`);
+  const orderSensitive =
+    allPaths.some((path) => ORDER_SENSITIVE.some((pattern) => pattern.test(path))) ||
+    (durableObjectLines ?? []).some((line) => ORDER_SENSITIVE_LINE.test(line));
+  const isGlobal = (path: string) => RUN_EVERYTHING.some((pattern) => pattern.test(path));
+  const global = allPaths.find(isGlobal);
 
   const names = new Set(workspace.map(({ name }) => name));
   const index = readersIndex(workspace);
   const affected = new Set<string>();
+  // Every path is placed even when a global one selects every job, so an
+  // unplaceable path still selects the whole shuffle passes.
   for (const path of allPaths) {
+    if (isGlobal(path)) continue;
     const page = REVIEW_POLICY.test(path) ? "@fyrden/testing" : GENERATED_PAGES.get(path);
     if (page) {
       if (!names.has(page))
@@ -146,6 +190,8 @@ export function selectCi({ event, paths, deletedPaths, workspace }: SelectionInp
     for (const name of readers) affected.add(name);
   }
 
+  if (global) return everything(workspace, `${global} changed: every job`, orderSensitive);
+
   const api = affected.has(API);
   // The end-to-end, contract and interop suites live in ci-tools and run the
   // API (and the web Worker) under wrangler dev.
@@ -159,6 +205,7 @@ export function selectCi({ event, paths, deletedPaths, workspace }: SelectionInp
     interop: integration,
     shuffleApi: api,
     shuffleAdapters: affected.has(ADAPTERS),
+    shuffleWhole: api && orderSensitive,
     reason:
       sorted.length === 0
         ? "documentation only: static checks alone"
@@ -255,6 +302,30 @@ function turboDryRun(): unknown {
   return JSON.parse(out) as unknown;
 }
 
+/** The added and removed lines between two revisions under one directory. */
+export function changedLines(
+  base: string,
+  head: string,
+  directory: string,
+  cwd = process.cwd(),
+): string[] {
+  const diff = execFileSync(
+    "git",
+    ["diff", "-U0", "--no-color", "--no-ext-diff", "--end-of-options", base, head, "--", directory],
+    { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  // File headers (`--- a/…`, `+++ b/…`) come before each file's first hunk;
+  // inside a hunk every `+` or `-` line is content, `-- outbox` included.
+  const lines: string[] = [];
+  let inHunk = false;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) inHunk = false;
+    else if (line.startsWith("@@")) inHunk = true;
+    else if (inHunk && /^[+-]/.test(line)) lines.push(line);
+  }
+  return lines;
+}
+
 const API_SHUFFLE_SHARDS = [1, 2, 3, 4];
 
 /**
@@ -273,6 +344,7 @@ export function outputLines(selection: CiSelection): string[] {
     `shuffle-api=${selection.shuffleApi}`,
     `shuffle-adapters=${selection.shuffleAdapters}`,
     `shuffle-shards=${JSON.stringify(shards)}`,
+    `shuffle-whole=${selection.shuffleWhole}`,
     `has-packages=${packages.length > 0}`,
     `coverage-packages=${JSON.stringify(packages)}`,
   ];
@@ -291,7 +363,9 @@ if (import.meta.main) {
   const entries = event === "pull_request" && base && head ? changedEntries(base, head) : [];
   const paths = entries.map(({ path }) => path);
   const deletedPaths = entries.filter(({ deleted }) => deleted).map(({ path }) => path);
-  const selection = selectCi({ event, paths, deletedPaths, workspace });
+  const durableObjectLines =
+    event === "pull_request" && base && head ? changedLines(base, head, "apps/api/src/do") : [];
+  const selection = selectCi({ event, paths, deletedPaths, durableObjectLines, workspace });
   const report = JSON.stringify(selection, null, 2);
   console.log(report);
   const lines = outputLines(selection);
