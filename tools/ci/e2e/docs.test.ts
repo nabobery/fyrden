@@ -1,8 +1,4 @@
 // Needs `pnpm --filter @fyrden/web build` first (turbo does it).
-//
-// The public documentation at the web origin as the built Worker serves it: docs/site's pages
-// drawn on the server for a browser without scripts, their Markdown twins and the root
-// llms.txt, and nothing else under /docs.
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -87,6 +83,8 @@ describe("the documentation at the web origin", () => {
       "/docs/testing.md",
       "/docs/operations/limits",
       "/docs/decisions/ci-log-omissions.md",
+      "/docs/ada/issues",
+      "/docs/ada/info/refs?service=git-upload-pack",
     ])
       expect([path, (await at(path)).status]).toEqual([path, 404]);
   });

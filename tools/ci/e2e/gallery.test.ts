@@ -1,4 +1,4 @@
-// A screenshot gallery of fourteen key pages for people to look over, not a pixel diff: a
+// A screenshot gallery of key pages for people to look over, not a pixel diff: a
 // seeded `ada/atlas` and the documentation drawn at 1440, 390 and 320 pixels in light and dark, and some pages under
 // forced colours. Every capture is settled first, then checked for horizontal overflow,
 // refusals under the Content Security Policy, uncaught page errors and the WCAG 2.2 A and AA

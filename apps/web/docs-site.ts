@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import { join, posix, resolve } from "node:path";
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { dirname, join, posix, relative, resolve } from "node:path";
 import type { Plugin } from "vite";
 import {
   type DocPage,
@@ -11,9 +11,9 @@ import {
 } from "./app/lib/docs.js";
 import { markdownHtml } from "./app/lib/markdown-html.js";
 
-export const DOCS_ROOT = resolve(import.meta.dirname, "../../docs/site");
+const REPOSITORY_ROOT = resolve(import.meta.dirname, "../..");
+export const DOCS_ROOT = join(REPOSITORY_ROOT, "docs/site");
 
-/** Where a link to a file of the repository outside `docs/site` goes. */
 export const DOCS_SOURCE_URL = "https://github.com/nabobery/fyrden";
 
 const VIRTUAL_ID = "virtual:fyrden-docs";
@@ -24,17 +24,32 @@ export interface DocSource {
   readonly text: string;
 }
 
+const PUBLISHABLE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+async function refuseLinkedPath(root: string, within: string): Promise<void> {
+  const below = relative(within, root);
+  if (below.startsWith("..")) throw new Error(`${root} is not inside ${within}`);
+  for (let at = root; at !== within && at !== dirname(at); at = dirname(at))
+    if ((await lstat(at)).isSymbolicLink())
+      throw new Error(`${at} is a symbolic link: only docs/site's own files publish`);
+}
+
 /**
- * Every Markdown file under `root`, by its path inside it. A symbolic link
- * is refused, so nothing outside `root` is read through one.
+ * Every Markdown file under `root`, by its path inside it. A symbolic link,
+ * `root` itself or any directory between it and `within` included, is
+ * refused, so nothing outside `root` is read through one; so is a name
+ * other than letters, digits, `.`, `_` and `-`, which a URL carries as is.
  */
-export async function readDocs(root: string): Promise<DocSource[]> {
+export async function readDocs(root: string, within = dirname(root)): Promise<DocSource[]> {
+  await refuseLinkedPath(root, within);
   const sources: DocSource[] = [];
   async function walk(dir: string): Promise<void> {
     for (const entry of await readdir(join(root, dir), { withFileTypes: true })) {
       const path = dir === "" ? entry.name : `${dir}/${entry.name}`;
       if (entry.isSymbolicLink())
         throw new Error(`docs/site/${path} is a symbolic link: only docs/site's own files publish`);
+      if (!PUBLISHABLE_NAME.test(entry.name))
+        throw new Error(`docs/site/${path}: a published name is letters, digits, ".", "_" and "-"`);
       if (entry.isDirectory()) await walk(path);
       else if (entry.isFile() && entry.name.endsWith(".md"))
         sources.push({ path, text: await readFile(join(root, path), "utf8") });
@@ -82,9 +97,19 @@ function siteHref(href: string, from: string, sources: ReadonlySet<string>): str
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"' };
 
+function textOf(html: string): string {
+  let text = "";
+  let inTag = false;
+  for (const ch of html) {
+    if (ch === "<") inTag = true;
+    else if (ch === ">") inTag = false;
+    else if (!inTag) text += ch;
+  }
+  return text;
+}
+
 function slugOf(inner: string): string {
-  const text = inner
-    .replace(/<[^>]*>/g, "")
+  const text = textOf(inner)
     .replace(/&(?:amp|lt|gt|quot);/g, (e) => ENTITIES[e] ?? e)
     .replace(/&#x?[0-9a-f]+;/gi, "");
   return text
@@ -102,6 +127,7 @@ function slugOf(inner: string): string {
  */
 export function renderDoc(source: string, from: string, sources: ReadonlySet<string>): string {
   const used = new Map<string, number>();
+  const emitted = new Set<string>();
   let blocks = 0;
   let tables = 0;
   // Raw HTML is escaped, so every tag and `href="` here is micromark's own.
@@ -109,9 +135,11 @@ export function renderDoc(source: string, from: string, sources: ReadonlySet<str
     .replace(/ href="([^"]*)"/g, (_, href: string) => ` href="${siteHref(href, from, sources)}"`)
     .replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, (_, level: string, inner: string) => {
       const base = slugOf(inner);
-      const seen = used.get(base) ?? 0;
+      let seen = used.get(base) ?? 0;
+      let id = seen === 0 ? base : `${base}-${seen}`;
+      while (emitted.has(id)) id = `${base}-${++seen}`;
       used.set(base, seen + 1);
-      const id = seen === 0 ? base : `${base}-${seen}`;
+      emitted.add(id);
       return `<h${level} id="${id}">${inner}</h${level}>`;
     })
     .replace(/<pre>/g, () => `<pre tabindex="0" role="region" aria-label="Code block ${++blocks}">`)
@@ -121,11 +149,8 @@ export function renderDoc(source: string, from: string, sources: ReadonlySet<str
     );
 }
 
-const etagOf = (...texts: string[]) => {
-  const hash = createHash("sha256");
-  for (const text of texts) hash.update(text).update("\0");
-  return `"${hash.digest("hex").slice(0, 16)}"`;
-};
+const etagOf = (text: string) =>
+  `"${createHash("sha256").update(text).digest("hex").slice(0, 16)}"`;
 
 const LISTED = /^\d+\. \[([^\]]+)\]\(([^)\s]+)\): (.+)$/gm;
 
@@ -138,7 +163,6 @@ function navOf(readme: string, sources: ReadonlySet<string>): DocsNavEntry[] {
   });
 }
 
-/** The pages of `sources` (`docs/site`'s files), with the README's list as their navigation. */
 export function buildSite(sources: readonly DocSource[]): DocsSite {
   const paths = new Set(sources.map((s) => s.path));
   const readme = sources.find((s) => s.path === "README.md");
@@ -153,6 +177,8 @@ export function buildSite(sources: readonly DocSource[]): DocsSite {
     const title = /^# (.+)$/m.exec(text)?.[1]?.trim();
     if (!title) throw new Error(`docs/site/${path} has no level-one heading`);
     const page = pageOfSource(path);
+    if (/(^|\/)_$|\.data$/.test(page))
+      throw new Error(`docs/site/${path}: React Router reads /docs/${page} as a data request`);
     if (byPage.has(page)) throw new Error(`docs/site/${path} is a second page at /docs/${page}`);
     byPage.add(page);
     pages.push({
@@ -165,7 +191,7 @@ export function buildSite(sources: readonly DocSource[]): DocsSite {
     });
   }
   const summary = /^# .+\n+([^\n#][^\n]*)/m.exec(readme.text)?.[1]?.trim() ?? "";
-  return { pages, nav, summary, etag: etagOf(...sources.flatMap((s) => [s.path, s.text])) };
+  return { pages, nav, summary };
 }
 
 /** `virtual:fyrden-docs`: the site built from `root` (only its files), bundled with the Worker. */
@@ -175,7 +201,7 @@ export function docsSite(root = DOCS_ROOT): Plugin {
     resolveId: (id) => (id === VIRTUAL_ID ? RESOLVED_ID : undefined),
     async load(id) {
       if (id !== RESOLVED_ID) return undefined;
-      const sources = await readDocs(root);
+      const sources = await readDocs(root, REPOSITORY_ROOT);
       for (const { path } of sources) this.addWatchFile(join(root, path));
       return `export default ${JSON.stringify(buildSite(sources))};`;
     },

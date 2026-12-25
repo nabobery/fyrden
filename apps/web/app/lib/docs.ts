@@ -22,7 +22,6 @@ export interface DocsSite {
   readonly nav: readonly DocsNavEntry[];
   /** The README's first paragraph. */
   readonly summary: string;
-  readonly etag: string;
 }
 
 export const DOCS_PREFIX = "/docs";

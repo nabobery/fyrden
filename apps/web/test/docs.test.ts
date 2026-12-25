@@ -104,6 +104,30 @@ describe("the published documentation", () => {
     await expect(readDocs(linkedDir)).rejects.toThrow(/plans is a symbolic link/);
   });
 
+  it("refuses a docs root that is itself a link, or sits under a linked directory", async () => {
+    const elsewhere = await scratch(SITE);
+    const holder = await scratch({});
+    await symlink(elsewhere, join(holder, "site"));
+    await expect(readDocs(join(holder, "site"))).rejects.toThrow(/site is a symbolic link/);
+    const repo = await scratch({});
+    await mkdir(join(elsewhere, "docs-real"));
+    await writeFile(join(elsewhere, "docs-real", "README.md"), SITE["README.md"]);
+    await symlink(join(elsewhere), join(repo, "docs"));
+    await expect(readDocs(join(repo, "docs", "docs-real"), repo)).rejects.toThrow(
+      /docs is a symbolic link/,
+    );
+  });
+
+  it("refuses a file name a URL or an attribute would not carry as is", async () => {
+    for (const name of ['a"b.md', "a#b.md", "a?b.md", "a b.md", ".hidden.md"]) {
+      const dir = await scratch({ ...SITE, [`decisions/${name}`]: "# Odd\n" });
+      await expect(readDocs(dir), name).rejects.toThrow(/a published name is/);
+    }
+    expect(() => buildSite(files({ ...SITE, "decisions/x.data.md": "# X\n" }))).toThrow(
+      /reads \/docs\/decisions\/x\.data as a data request/,
+    );
+  });
+
   it("reads only Markdown files, by their paths inside the directory", async () => {
     const dir = await scratch({ ...SITE, "notes.txt": "not a page", "img/logo.svg": "<svg/>" });
     expect((await readDocs(dir)).map((s) => s.path).sort()).toEqual([
@@ -203,6 +227,12 @@ describe("a page's links", () => {
     expect(html).toContain('<h2 id="what-toolslist-shows">');
     expect(html).toContain('<h2 id="repeat">Repeat</h2>\n<h2 id="repeat-1">Repeat</h2>');
     expect(html).toContain('<h3 id="a--b-cd">');
+    const ids = [
+      ...renderDoc("# A\n\n# A\n\n# A-1\n\n# A\n", "quickstart.md", sources).matchAll(
+        / id="([^"]+)"/g,
+      ),
+    ].map((m) => m[1]);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("make code blocks and tables regions the keyboard can scroll", () => {
@@ -278,6 +308,8 @@ describe("the Markdown twins and llms.txt", () => {
       ["/docs/quickstart/", { Accept: "text/markdown, text/html;q=0.9" }],
       ["/docs?format=markdown", {}],
       ["/DOCS/quickstart?format=markdown", {}],
+      ["/d%6fcs/quickstart?format=markdown", {}],
+      ["/d%6Fcs/quickstart.md", {}],
     ] as const) {
       const res = docsAnswer(ask(path, headers));
       expect([path, res?.status, res?.headers.get("Content-Type")]).toEqual([
@@ -303,7 +335,8 @@ describe("the Markdown twins and llms.txt", () => {
       "text/markdown; charset=utf-8",
       null,
     ]);
-    expect(docsAnswer(ask("/docs/quickstart.md", {}, "POST"))).toBeUndefined();
+    const missing = docsAnswer(ask("/docs/nope.md", {}, "HEAD"));
+    expect([missing?.status, missing?.body]).toEqual([404, null]);
     expect(docsAnswer(ask("/llms.txt", {}, "POST"))).toBeUndefined();
   });
 
@@ -312,6 +345,38 @@ describe("the Markdown twins and llms.txt", () => {
       expect(docsAnswer(ask(path))?.status, path).toBe(404);
     for (const path of ["/", "/docsx/a.md", "/alice/docs/quickstart.md", "/alice/demo/llms.txt"])
       expect(docsAnswer(ask(path)), path).toBeUndefined();
+  });
+
+  it("answer 404 for any deeper path under /docs that is no page, before a repository's routes or git", async () => {
+    for (const [path, method] of [
+      ["/docs/foo/issues", "GET"],
+      ["/docs/foo/paths", "GET"],
+      ["/docs/foo/pull/1", "GET"],
+      ["/docs/foo/info/refs?service=git-upload-pack", "GET"],
+      ["/docs/foo.git/git-receive-pack", "POST"],
+      ["/docs/foo/issues", "POST"],
+      ["/Docs/foo/issues", "GET"],
+      ["/d%6fcs/foo/issues", "GET"],
+      ["/docs/decisions%2F0024-license", "GET"],
+      ["/docs/decisions%2F0024-license.md", "GET"],
+    ] as const) {
+      const res = await fetchWeb(ask(path, {}, method));
+      expect([path, method, res.status]).toEqual([path, method, 404]);
+    }
+    for (const path of [
+      "/docs/decisions/0024-license.data",
+      "/docs/decisions/0024-license",
+      "/docs/nope",
+    ])
+      expect(docsAnswer(ask(path)), path).toBeUndefined();
+  });
+
+  it("give llms.txt a validator of what it says, which differs with the origin it names", () => {
+    const one = docsAnswer(ask("/llms.txt"))?.headers.get("ETag");
+    const other = docsAnswer(new Request("https://other.test/llms.txt"))?.headers.get("ETag");
+    expect(one).toMatch(/^"[0-9a-f]{16}"$/);
+    expect(other).not.toBe(one);
+    expect(docsAnswer(ask("/llms.txt"))?.headers.get("ETag")).toBe(one);
   });
 
   it("list every page's twin in the root llms.txt, with absolute URLs", async () => {
@@ -359,6 +424,7 @@ describe("the documentation's pages", () => {
       ["/docs/quickstart/", "/docs/quickstart.md"],
       ["/docs", "/docs/README.md"],
       ["/docs/decisions", "/docs/decisions/README.md"],
+      ["/d%6fcs/quickstart", "/docs/quickstart.md"],
     ] as const) {
       const res = withMarkdownAlternate(ask(path), html());
       expect([path, res.headers.get("Link")]).toEqual([

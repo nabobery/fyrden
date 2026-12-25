@@ -1,42 +1,48 @@
 import site from "virtual:fyrden-docs";
 import { prefersMarkdown } from "@fyrden/api-contract/markdown-twins";
-import { DOCS_PREFIX, type DocPage, pageUrl, twinUrl } from "./docs.js";
+import { type DocPage, pageUrl, twinUrl } from "./docs.js";
+import { withoutTrailingSlashes } from "./types.js";
 
 export { site as docs };
 
 const bySource = new Map(site.pages.map((p) => [p.source, p]));
 const byPage = new Map(site.pages.map((p) => [p.page, p]));
 
-/** Twins and llms.txt change only with a deploy: kept a while by any cache, then checked. */
 export const DOCS_CACHE = "public, max-age=300";
 
 /** The page at `path` under `/docs/` (trailing slashes ignored), else undefined. */
 export function docPageAt(path: string): DocPage | undefined {
-  return byPage.get(path.replace(/\/+$/, ""));
+  return byPage.get(withoutTrailingSlashes(path));
 }
 
-function underDocs(pathname: string): string | undefined {
-  if (pathname.slice(0, DOCS_PREFIX.length).toLowerCase() !== DOCS_PREFIX) return undefined;
-  const rest = pathname.slice(DOCS_PREFIX.length);
-  if (rest === "") return "";
-  if (!rest.startsWith("/")) return undefined;
+const decoded = (segment: string) => {
   try {
-    return decodeURIComponent(rest.slice(1));
+    return decodeURIComponent(segment);
   } catch {
-    return rest.slice(1);
+    return segment;
   }
+};
+
+/**
+ * The path under `/docs/` of `pathname`, its segments decoded and its first
+ * `docs` in any case, as React Router matches it; "" for `/docs`. A segment
+ * that decodes to a slash names no page, as React Router keeps it one segment.
+ */
+function underDocs(pathname: string): string | undefined {
+  const [first = "", ...rest] = pathname.slice(1).split("/").map(decoded);
+  if (first.toLowerCase() !== "docs") return undefined;
+  return rest.some((segment) => segment.includes("/")) ? "\0/\0" : rest.join("/");
 }
 
-/** The twin of the page `pathname` is, for its HTML answer's `Link`. */
 export function docsTwinOf(pathname: string): string | undefined {
   const path = underDocs(pathname);
   const page = path === undefined ? undefined : docPageAt(path);
   return page && twinUrl(page.source);
 }
 
-function plain(status: number, text: string): Response {
-  return new Response(text, {
-    status,
+function notFound(request: Request): Response {
+  return new Response(request.method === "HEAD" ? null : "Not found.\n", {
+    status: 404,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Cache-Control": "no-store",
@@ -82,6 +88,20 @@ function twin(request: Request, page: DocPage): Response {
 
 const sectionOf = (source: string) => source.slice(0, source.lastIndexOf("/") + 1);
 
+function hashOf(text: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const hex = (n: number) => (n >>> 0).toString(16).padStart(8, "0");
+  return `"${hex(h2)}${hex(h1)}"`;
+}
+
 /** The root `llms.txt`: every page's twin, the README's list first (llmstxt.org's layout). */
 export function llmsText(origin: string): string {
   const link = (title: string, source: string, summary?: string) =>
@@ -116,29 +136,32 @@ export function llmsText(origin: string): string {
 }
 
 /**
- * The answer, before React Router, to a GET or HEAD for the root `llms.txt`,
- * a page's `.md` twin (404 for any path under `/docs/` ending `.md` that is
- * no published file), or a page asked for as Markdown (`?format=markdown`,
- * or an `Accept` preferring it). Undefined for anything else: the pages.
+ * The answer, before React Router and the API's paths, under `/docs` and to
+ * the root `llms.txt`: a GET or HEAD for a page's `.md` twin, the list or a
+ * page asked for as Markdown (`?format=markdown`, or an `Accept` preferring
+ * it); 404 for a `.md` that is no published file and for any deeper path
+ * that is no page, which a repository's routes or git would otherwise take
+ * (`docs` is a reserved handle). Undefined for the pages and the rest of the site.
  */
 export function docsAnswer(request: Request): Response | undefined {
-  if (request.method !== "GET" && request.method !== "HEAD") return undefined;
+  const read = request.method === "GET" || request.method === "HEAD";
   const url = new URL(request.url);
-  if (url.pathname === "/llms.txt")
-    return answer(
-      request,
-      llmsText(url.origin),
-      { "Content-Type": "text/plain; charset=utf-8" },
-      site.etag,
-    );
-  const path = underDocs(url.pathname);
-  if (path === undefined) return undefined;
-  if (path.endsWith(".md")) {
-    const page = bySource.get(path);
-    return page ? twin(request, page) : plain(404, "Not found.\n");
+  if (url.pathname === "/llms.txt") {
+    if (!read) return undefined;
+    const text = llmsText(url.origin);
+    return answer(request, text, { "Content-Type": "text/plain; charset=utf-8" }, hashOf(text));
   }
+  const raw = underDocs(url.pathname);
+  if (raw === undefined) return undefined;
+  if (raw.endsWith(".md")) {
+    const page = read ? bySource.get(raw) : undefined;
+    return page ? twin(request, page) : notFound(request);
+  }
+  const path = withoutTrailingSlashes(raw);
   const page = docPageAt(path);
+  const dataPage = path.endsWith(".data") ? docPageAt(path.slice(0, -".data".length)) : undefined;
+  if (!page && !dataPage && path.includes("/")) return notFound(request);
   const asked =
     url.searchParams.get("format") === "markdown" || prefersMarkdown(request.headers.get("Accept"));
-  return page && asked ? twin(request, page) : undefined;
+  return page && read && asked ? twin(request, page) : undefined;
 }
