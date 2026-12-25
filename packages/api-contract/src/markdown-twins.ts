@@ -55,7 +55,7 @@ function weight(accept: string, type: string): number {
 }
 
 /** Whether `Accept` asks for Markdown before HTML: a tie, or wildcards alone, is HTML. */
-const prefersMarkdown = (accept: string | null) => {
+export const prefersMarkdown = (accept: string | null) => {
   if (accept === null) return false;
   const markdown = weight(accept, "text/markdown");
   return markdown > 0 && markdown > weight(accept, "text/html");

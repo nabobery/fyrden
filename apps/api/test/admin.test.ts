@@ -64,7 +64,7 @@ describe("admin.users.create", () => {
     },
   );
 
-  it.each(["api", "MCP", "settings"])(
+  it.each(["api", "MCP", "settings", "docs", "Docs", "DOCS"])(
     "refuses %j, a handle the web origin's paths take",
     async (handle) => {
       const res = await call("/admin/users", adminToken, { handle });

@@ -5,7 +5,11 @@
   // it, so the tests and the compiler both read it; sealed-box.test.ts reads the
   // API's sealed-box fixture, Go's known answer; routes.search.test.tsx compares
   // the search page's rendered hits with the end-to-end suite's copy of them.
+  // The build and docs.test.ts read docs/site, the published pages (docs-site.ts).
   "tasks": {
+    "build": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/site/**"]
+    },
     "typecheck": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/api/src/http/body.ts"]
     },
@@ -14,7 +18,8 @@
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/apps/api/src/http/body.ts",
         "$TURBO_ROOT$/apps/api/test/fixtures/ci-sealed-box/sealed-box.json",
-        "$TURBO_ROOT$/tools/ci/e2e/fixtures/search-results.txt"
+        "$TURBO_ROOT$/tools/ci/e2e/fixtures/search-results.txt",
+        "$TURBO_ROOT$/docs/site/**"
       ]
     },
     "test:coverage": {
@@ -22,7 +27,8 @@
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/apps/api/src/http/body.ts",
         "$TURBO_ROOT$/apps/api/test/fixtures/ci-sealed-box/sealed-box.json",
-        "$TURBO_ROOT$/tools/ci/e2e/fixtures/search-results.txt"
+        "$TURBO_ROOT$/tools/ci/e2e/fixtures/search-results.txt",
+        "$TURBO_ROOT$/docs/site/**"
       ]
     }
   }

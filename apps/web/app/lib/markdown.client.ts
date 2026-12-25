@@ -1,27 +1,17 @@
-import { micromark } from "micromark";
-import { gfm, gfmHtml } from "micromark-extension-gfm";
+import { markdownHtml } from "./markdown-html.js";
 import type { MarkdownPlace } from "./markdown-place.js";
 import { encodePath, withoutTrailingSlashes } from "./types.js";
 
 /**
  * GitHub-flavored Markdown (a README, a comment) as HTML that is safe to
- * put in a page, in the browser only (see `components/markdown.tsx`): raw
- * HTML in the source is escaped, not passed through, and link and image
- * URLs keep only safe protocols (micromark's defaults; a
- * `javascript:` link loses its URL). Mermaid diagrams stay as
+ * put in a page (`markdownHtml`), in the browser only (see
+ * `components/markdown.tsx`). Mermaid diagrams stay as
  * `language-mermaid` code blocks, which the page renders on the client.
  * With `at`, links into the repository go to its files at the same ref
  * (as on GitHub: relative to the file, `/` its top) and images to their bytes.
  */
 export function renderMarkdown(source: string, at?: MarkdownPlace): string {
-  const html = micromark(source, {
-    extensions: [gfm()],
-    htmlExtensions: [gfmHtml()],
-    allowDangerousHtml: false,
-    allowDangerousProtocol: false,
-  })
-    .replaceAll("<table>", '<div class="table-scroll"><table>')
-    .replaceAll("</table>", "</table></div>");
+  const html = markdownHtml(source);
   if (!at) return html;
   // Raw HTML is escaped, so every `href="` and `src="` here is micromark's own.
   return html.replace(

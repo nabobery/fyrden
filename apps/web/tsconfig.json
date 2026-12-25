@@ -11,6 +11,7 @@
     "app",
     "workers",
     "vite.config.ts",
+    "docs-site.ts",
     "vitest.config.ts",
     "test",
     "react-router.config.ts",

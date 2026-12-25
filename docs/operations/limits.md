@@ -1982,6 +1982,24 @@ within the cap.
 | Root entries in a repository twin and `llms.txt` | The first 1,000 (one page) | Proposed |
 | Comments in an issue's or pull request's twin | The oldest 100 (one page) | Proposed |
 
+### The documentation
+
+fyrden-web also serves `docs/site` (and nothing else of `docs/`) as pages:
+`/docs` is `docs/site/README.md`, `/docs/{path}` the file `{path}.md`, and
+a directory's `README.md` the directory's page (`/docs/decisions`). The
+pages are rendered when the Worker is built, as user Markdown is (raw HTML
+escaped, unsafe URLs dropped), and read without scripts. A link to another
+file of `docs/site` goes to its page; a link to any other file of the
+repository goes to it on GitHub (`nabobery/fyrden`, branch `main`). Each
+page's twin is its source at `/docs/{its path in docs/site}`
+(`/docs/quickstart.md`, `/docs/README.md`, `/docs/decisions/README.md`),
+also answered at the page's URL with `?format=markdown` or an `Accept`
+preferring Markdown, as above. The root `/llms.txt` lists every page's twin.
+Twins and `/llms.txt` are public: `Cache-Control: public, max-age=300` with
+an `ETag` (a 304 for a matching `If-None-Match`); the HTML pages stay
+`private, no-store`, since their header shows who is signed in. A path
+under `/docs` that is no page answers 404, and `docs` is a reserved handle.
+
 Not yet: `llms-full.txt`, other discovery documents, edge caching.
 
 ## Idempotent requests

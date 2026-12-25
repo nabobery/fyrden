@@ -1,5 +1,5 @@
-// A screenshot gallery of twelve key pages for people to look over, not a pixel diff: a
-// seeded `ada/atlas` drawn at 1440, 390 and 320 pixels in light and dark, and some pages under
+// A screenshot gallery of fourteen key pages for people to look over, not a pixel diff: a
+// seeded `ada/atlas` and the documentation drawn at 1440, 390 and 320 pixels in light and dark, and some pages under
 // forced colours. Every capture is settled first, then checked for horizontal overflow,
 // refusals under the Content Security Policy, uncaught page errors and the WCAG 2.2 A and AA
 // violations axe finds (`target-size` but on web-stack's `UNDERSIZED_TARGETS`); the run fails
@@ -169,6 +169,21 @@ const SCREENS: readonly Screen[] = [
     path: () => "/settings/agents",
     title: () => "Agents · Fyrden",
     signedIn: true,
+  },
+  {
+    name: "docs-index",
+    path: () => "/docs",
+    title: () => "Docs · Fyrden",
+    heading: "Fyrden documentation",
+    signedIn: false,
+  },
+  {
+    name: "docs-page",
+    path: () => "/docs/cli-and-sdk",
+    title: () => "CLI and SDK · Docs · Fyrden",
+    heading: "CLI and SDK",
+    signedIn: false,
+    forcedColors: true,
   },
 ];
 
