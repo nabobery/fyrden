@@ -2870,7 +2870,7 @@ export class OrgDO extends MigratingDO {
     }
     for (const id of page.gone) this.#retired.add(id);
     return this.ctx.storage.transactionSync(() => {
-      // Moved on meanwhile (another alarm): leave it to that one.
+      // Moved on in the meantime (another alarm): leave it to that one.
       const now = this.ctx.storage.sql
         .exec<{ c: string | null }>("SELECT reconcile_cursor AS c FROM org_meta WHERE id = 1")
         .one().c;
