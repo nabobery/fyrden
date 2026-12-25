@@ -333,7 +333,10 @@ export const FJORD_RENDERER_CSS = `
   --diffs-header-font-family: var(--font-sans);
   --diffs-bg-addition-emphasis-override: var(--diff-added-word);
   --diffs-bg-deletion-emphasis-override: var(--diff-removed-word);
+  --diffs-bg-separator-override: var(--panel);
   --diffs-fg-number-override: var(--muted);
+  --diffs-fg-number-addition-override: var(--muted);
+  --diffs-fg-number-deletion-override: var(--muted);
   --diffs-addition-color-override: var(--ok);
   --diffs-deletion-color-override: var(--danger);
   --diffs-modified-color-override: var(--accent);
@@ -346,14 +349,19 @@ export const FJORD_RENDERER_CSS = `
 }
 [data-selected-line] {
   --diffs-computed-selected-line-bg: var(--diff-selected);
-  --diffs-selection-number-fg: var(--accent);
+  --diffs-selection-number-fg: var(--fg);
+}
+[data-line-annotation],
+[data-gutter-buffer="annotation"] {
+  --diffs-annotation-bg: var(--panel);
+  box-shadow: inset 0 1px var(--border), inset 0 -1px var(--border);
 }
 [data-no-newline] span {
   color: var(--muted);
   opacity: 1;
 }
 [data-code]:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
 `;

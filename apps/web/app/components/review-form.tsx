@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useId, useState } from "react";
 import { useFetcher } from "react-router";
 import { ActionPanel } from "./action-panel.js";
 import { Message } from "./message.js";
+import "./review-form.css";
 
 type Answer = { ok?: string; error?: string } | undefined;
 
@@ -48,7 +49,7 @@ export function ReviewForm({
     }
   }, [fetcher.state, fetcher.data]);
   const choice = (value: Verdict, label: string) => (
-    <p>
+    <p className="review-choice">
       <input
         id={`${id}-${value}`}
         type="radio"

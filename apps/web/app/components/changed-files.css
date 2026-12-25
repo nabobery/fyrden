@@ -27,8 +27,7 @@
     margin: 0 0 var(--space-5);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    background: var(--raised);
-    box-shadow: var(--shadow-card);
+    background: var(--bg);
   }
   .changed-index ol {
     margin: 0;
@@ -41,7 +40,7 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 0.125rem var(--space-4);
-    padding: 0.4375rem var(--space-4);
+    padding: var(--space-2) var(--space-4);
     border-top: 1px solid var(--border);
   }
   .changed-index li:first-child {
@@ -49,7 +48,7 @@
   }
   .changed-index a {
     min-width: 0;
-    font: 400 0.8125rem / 1.5 var(--font-mono);
+    font: 400 0.875rem / 1.5 var(--font-mono);
     text-decoration: none;
     overflow-wrap: anywhere;
   }
@@ -64,20 +63,20 @@
     gap: var(--space-1) var(--space-3);
     margin: 0;
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
   }
   .changed-status,
   .changed-stat {
     font: 400 0.75rem / 1.45 var(--font-mono);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .changed-file {
     min-width: 0;
-    margin: 0 0 var(--space-5);
+    margin: 0 0 var(--space-6);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--bg);
-    box-shadow: var(--shadow-card);
   }
   .changed-file-head {
     display: flex;
@@ -85,15 +84,15 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-1) var(--space-4);
-    padding: 0.625rem var(--space-4);
+    padding: var(--space-2) var(--space-4);
     border-bottom: 1px solid var(--border);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    background: var(--raised);
+    background: var(--panel);
   }
   .changed-file-name {
     min-width: 0;
     margin: 0;
-    font: 400 0.8125rem / 1.5 var(--font-mono);
+    font: 400 0.875rem / 1.5 var(--font-mono);
     overflow-wrap: anywhere;
   }
   .changed-none {
@@ -112,7 +111,7 @@
     width: 100%;
     margin: 0;
     border-collapse: collapse;
-    font: 400 0.75rem / 1.6 var(--font-mono);
+    font: 400 0.8125rem / 1.25rem var(--font-mono);
   }
   .changed-diff td {
     padding: 0 var(--space-2);
@@ -122,12 +121,11 @@
   .changed-diff tr[data-kind="hunk"] td,
   .changed-diff tr[data-kind="note"] td {
     padding: var(--space-1) var(--space-4);
-    background: var(--accent-wash);
+    background: var(--panel);
     color: var(--muted);
     white-space: pre;
   }
   .changed-diff tr[data-kind="note"] td {
-    background: var(--panel);
     font-style: italic;
   }
   .changed-diff tr[data-kind="add"] td {
@@ -135,6 +133,12 @@
   }
   .changed-diff tr[data-kind="del"] td {
     background: var(--diff-removed);
+  }
+  @media (forced-colors: active) {
+    .changed-file-head,
+    .changed-diff tr[data-kind] td {
+      background: Canvas;
+    }
   }
   .changed-num {
     width: 1%;
@@ -158,7 +162,7 @@
   .changed-plain {
     margin: 0;
     padding: var(--space-2) var(--space-4);
-    font: 400 0.75rem / 1.6 var(--font-mono);
+    font: 400 0.8125rem / 1.25rem var(--font-mono);
     white-space: pre;
   }
 }

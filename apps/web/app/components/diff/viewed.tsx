@@ -73,7 +73,7 @@ export function ViewedCheckbox({ file, viewed }: { file: string; viewed: Viewed 
         disabled={viewed.files === null}
         onChange={(e) => viewed.mark(file, e.currentTarget.checked)}
       />
-      Viewed
+      <span className="viewed-mark-text">Viewed</span>
     </label>
   );
 }

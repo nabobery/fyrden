@@ -4,8 +4,8 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem 1.25rem;
-    margin: 0 0 1rem;
+    gap: var(--space-3) var(--space-5);
+    margin: 0 0 var(--space-3);
   }
   .files-toolbar .filter-tabs {
     margin: 0;
@@ -14,10 +14,17 @@
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0.25rem 0.875rem;
+    gap: var(--space-1) var(--space-4);
     min-width: 0;
     margin: 0;
     overflow-wrap: anywhere;
+  }
+  .files-stat {
+    font: 500 0.8125rem / 1.5 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .files-summary .muted {
+    font-size: 0.875rem;
   }
   /* What the browser scrolls to or focuses stops below the bar, never under it (WCAG 2.4.11). */
   :root:has(.review-bar) {
@@ -30,50 +37,59 @@
     z-index: 5;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
+    gap: var(--space-3) var(--space-4);
     min-height: var(--review-bar);
-    margin: 0 0 var(--space-4);
-    padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg);
+    margin: 0 0 var(--space-5);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
   }
   .review-bar p {
     margin: 0;
-    color: var(--muted);
-    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .review-progress {
+    flex: 0 1 8rem;
+    min-width: 2rem;
+    height: 4px;
+    margin-inline-end: auto;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--border);
+  }
+  .review-progress > span {
+    display: block;
+    height: 100%;
+    background: var(--ok);
+  }
+  @media (max-width: 30rem) {
+    .review-progress {
+      display: none;
+    }
+    .review-bar p {
+      margin-inline-end: auto;
+    }
   }
   .review-bar .button {
     display: inline-flex;
+    flex: none;
     align-items: center;
     min-height: var(--control);
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-fg);
-    font-weight: 600;
     white-space: nowrap;
-  }
-  .review-bar .button:hover {
-    border-color: var(--fg);
   }
   .files-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4) var(--space-5);
+    gap: var(--space-4) var(--space-6);
     align-items: start;
   }
   .files-sidebar {
     min-width: 0;
-    padding: var(--space-1) var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--raised);
-    box-shadow: var(--shadow-card);
-  }
-  .files-sidebar > details[open] {
-    padding-bottom: var(--space-2);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border);
   }
   .files-sidebar > details > summary {
+    font-size: 1rem;
     font-weight: 600;
   }
   .files-changes {
@@ -81,7 +97,7 @@
   }
   @media (min-width: 64rem) {
     .files-layout {
-      grid-template-columns: 17rem minmax(0, 1fr);
+      grid-template-columns: 16.75rem minmax(0, 1fr);
     }
     .files-layout:has(> .files-sidebar > details:not([open])) {
       grid-template-columns: max-content minmax(0, 1fr);
@@ -90,53 +106,87 @@
       position: sticky;
       top: calc(var(--review-bar, 0px) + var(--space-3));
       max-height: calc(100vh - var(--review-bar, 0px) - 2 * var(--space-3));
+      padding-bottom: 0;
       overflow-y: auto;
       overscroll-behavior: contain;
+      border-bottom: 0;
     }
   }
-  .file-facts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem 0.75rem;
-    color: var(--muted);
-    font-size: 0.8125rem;
-  }
   section.file {
-    margin: 0 0 1.25rem;
+    margin: 0 0 var(--space-6);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--bg);
-    box-shadow: var(--shadow-card);
   }
   .file-header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.25rem 1rem;
-    padding: 0.625rem 1rem;
+    gap: var(--space-1) var(--space-4);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
     border-bottom: 1px solid var(--border);
-    border-radius: 8px 8px 0 0;
-    background: var(--raised);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    background: var(--panel);
   }
   .file-header .file-name {
     min-width: 0;
-    font: 400 0.8125rem / 1.5 var(--font-mono);
+    margin: 0;
+    font: 400 0.875rem / 1.5 var(--font-mono);
+    overflow-wrap: anywhere;
   }
   .file-facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-4);
     margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+  .file-facts .viewed-mark {
+    color: var(--fg);
+    font-size: 0.875rem;
+    font-weight: 600;
   }
   .file-nav {
     display: flex;
-    gap: 0.75rem;
+    gap: var(--space-1);
+  }
+  .file-nav a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: var(--radius-sm);
+    color: var(--muted);
+  }
+  .file-nav a:hover {
+    background: color-mix(in srgb, var(--fg) 8%, var(--panel));
+    color: var(--fg);
+  }
+  .file-nav a::before {
+    content: "";
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+  }
+  .file-nav-previous::before {
+    margin-top: 0.25rem;
+    transform: rotate(-135deg);
+  }
+  .file-nav-next::before {
+    margin-top: -0.25rem;
+    transform: rotate(45deg);
   }
   section.file > .line-comment,
   section.file > .patch-alternative,
   section.file > .threads,
   section.file > .diff-body > p {
     margin: 0;
-    padding: 0.625rem 1rem;
+    padding: var(--space-2) var(--space-4);
   }
   section.file > .diff-body {
     margin: 0;
@@ -144,5 +194,29 @@
   section.file > .patch-alternative,
   section.file > .threads {
     border-top: 1px solid var(--border);
+  }
+  section.file > .patch-alternative > summary {
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+  #submit-review {
+    max-width: 45rem;
+  }
+  @media (forced-colors: active) {
+    .review-bar,
+    .file-header {
+      background: Canvas;
+    }
+    .review-bar {
+      outline: 1px solid CanvasText;
+    }
+    .review-progress {
+      forced-color-adjust: none;
+      background: Canvas;
+      outline: 1px solid CanvasText;
+    }
+    .review-progress > span {
+      background: Highlight;
+    }
   }
 }

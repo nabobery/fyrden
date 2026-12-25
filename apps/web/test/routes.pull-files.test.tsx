@@ -441,10 +441,12 @@ describe("a file named only by whitespace", () => {
 
   it("is named escaped in the index and its heading, as its path does", () => {
     const html = draw([file(" "), file("src/ "), file("a/ /b", { previous_filename: " /b" })]);
-    expect(html).toContain('<a href="#file-0" title="%20">%20</a>');
-    expect(html).toContain('<a href="#file-1" title="src/%20">%20</a>');
+    const named = (index: number, title: string, name: string) =>
+      `<a href="#file-${index}" title="${title}"><span class="visually-hidden">${name}</span>`;
+    expect(html).toContain(named(0, "%20", "%20"));
+    expect(html).toContain(named(1, "src/%20", "%20"));
     expect(html).toContain("<summary>a/%20</summary>");
-    expect(html).toContain('<a href="#file-2" title="a/%20/b">b</a>');
+    expect(html).toContain(named(2, "a/%20/b", "b"));
     expect(html).toContain(
       '<h3 id="file-0-name" class="file-name"><span class="path-base">%20</span></h3>',
     );
