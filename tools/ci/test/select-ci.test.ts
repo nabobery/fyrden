@@ -409,6 +409,10 @@ describe("whole-suite shuffle", () => {
 
   it("runs unsplit passes when the selector cannot place a path", () => {
     expect(select({ paths: ["new-root-file.txt"] }).shuffleWhole).toBe(true);
+    expect(select({ paths: ["pnpm-lock.yaml", "new-root-file.txt"] }).shuffleWhole).toBe(true);
+    expect(
+      select({ paths: [".github/workflows/ci.yml", "apps/web/app/routes/old.tsx"] }).shuffleWhole,
+    ).toBe(true);
     expect(select({ paths: ["apps/web/app/routes/old.tsx"] }).shuffleWhole).toBe(true);
   });
 
@@ -439,16 +443,18 @@ describe("whole-suite shuffle", () => {
     try {
       await git(["init", "-q"]);
       await mkdir(join(dir, "apps/api/src/do"), { recursive: true });
-      await writeFile(join(dir, "apps/api/src/do/RepoDO.ts"), "keep\n--drop\n");
+      await writeFile(join(dir, "apps/api/src/do/RepoDO.ts"), "keep\n--drop\n-- outbox row\n");
       await writeFile(join(dir, "apps/api/src/app.ts"), "setAlarm\n");
       await git(["add", "."]);
       await git(["commit", "-q", "-m", "base"]);
       await writeFile(join(dir, "apps/api/src/do/RepoDO.ts"), "keep\n++setAlarm(at)\n");
+      await writeFile(join(dir, "apps/api/src/do/SqlDO.ts"), "-- outbox row\n");
       await writeFile(join(dir, "apps/api/src/app.ts"), "outbox\n");
-      await git(["commit", "-q", "-a", "-m", "head"]);
+      await git(["add", "."]);
+      await git(["commit", "-q", "-m", "head"]);
 
       const lines = changedLines("HEAD^", "HEAD", "apps/api/src/do", dir);
-      expect(lines).toEqual(["---drop", "+++setAlarm(at)"]);
+      expect(lines).toEqual(["---drop", "--- outbox row", "+++setAlarm(at)", "+-- outbox row"]);
       expect(
         select({ paths: ["apps/api/src/do/RepoDO.ts"], durableObjectLines: lines }).shuffleWhole,
       ).toBe(true);

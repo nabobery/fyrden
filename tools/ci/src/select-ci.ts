@@ -155,13 +155,16 @@ export function selectCi({
   const orderSensitive =
     allPaths.some((path) => ORDER_SENSITIVE.some((pattern) => pattern.test(path))) ||
     (durableObjectLines ?? []).some((line) => ORDER_SENSITIVE_LINE.test(line));
-  const global = allPaths.find((path) => RUN_EVERYTHING.some((pattern) => pattern.test(path)));
-  if (global) return everything(workspace, `${global} changed: every job`, orderSensitive);
+  const isGlobal = (path: string) => RUN_EVERYTHING.some((pattern) => pattern.test(path));
+  const global = allPaths.find(isGlobal);
 
   const names = new Set(workspace.map(({ name }) => name));
   const index = readersIndex(workspace);
   const affected = new Set<string>();
+  // Every path is placed even when a global one selects every job, so an
+  // unplaceable path still selects the whole shuffle passes.
   for (const path of allPaths) {
+    if (isGlobal(path)) continue;
     const page = REVIEW_POLICY.test(path) ? "@fyrden/testing" : GENERATED_PAGES.get(path);
     if (page) {
       if (!names.has(page))
@@ -186,6 +189,8 @@ export function selectCi({
     if (!readers) return everything(workspace, `${path} is read by no coverage task: every job`);
     for (const name of readers) affected.add(name);
   }
+
+  if (global) return everything(workspace, `${global} changed: every job`, orderSensitive);
 
   const api = affected.has(API);
   // The end-to-end, contract and interop suites live in ci-tools and run the
@@ -309,7 +314,16 @@ export function changedLines(
     ["diff", "-U0", "--no-color", "--no-ext-diff", "--end-of-options", base, head, "--", directory],
     { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
-  return diff.split("\n").filter((line) => /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line));
+  // File headers (`--- a/…`, `+++ b/…`) come before each file's first hunk;
+  // inside a hunk every `+` or `-` line is content, `-- outbox` included.
+  const lines: string[] = [];
+  let inHunk = false;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) inHunk = false;
+    else if (line.startsWith("@@")) inHunk = true;
+    else if (inHunk && /^[+-]/.test(line)) lines.push(line);
+  }
+  return lines;
 }
 
 const API_SHUFFLE_SHARDS = [1, 2, 3, 4];
