@@ -5,11 +5,15 @@ import { issueGroup } from "../commands/issue.ts";
 import { prGroup } from "../commands/pr.ts";
 import { nodeGit } from "../commands/push-node.ts";
 import { repoGroup } from "../commands/repo.ts";
+import { skillsGroup } from "../commands/skills.ts";
 import type { Group } from "./command.ts";
 import type { UserIo } from "./session.ts";
 
 export const USER_GROUPS: ReadonlyMap<string, Group> = new Map(
-  [authGroup, repoGroup, prGroup, issueGroup, ciGroup].map((group) => [group.name, group]),
+  [authGroup, repoGroup, prGroup, issueGroup, ciGroup, skillsGroup].map((group) => [
+    group.name,
+    group,
+  ]),
 );
 
 function writeAll(stream: NodeJS.WriteStream, text: string): Promise<void> {

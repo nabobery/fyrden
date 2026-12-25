@@ -478,10 +478,9 @@ describe("over MCP", () => {
 
     const reading = await agent("pull_requests:read");
     for (const [tool, args] of calls)
-      expect(await refusal(call(reading, tool, args)), tool).toMatchObject({
-        status: 403,
-        code: "missing_permission",
-      });
+      await expect(call(reading, tool, args), tool).rejects.toThrow(
+        /^MCP 403: .*"code":"insufficient_scope".*pull_requests:write/,
+      );
     expect(await listed()).toEqual(unchanged);
 
     const reader = await collaborator("pull");

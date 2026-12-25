@@ -23,6 +23,7 @@
     "@fyrden/domain": "workspace:*",
     "@fyrden/sdk": "workspace:*",
     "@fyrden/testing": "workspace:*",
+    "@modelcontextprotocol/client": "catalog:",
     "@noble/ciphers": "catalog:",
     "@noble/hashes": "catalog:",
     "@playwright/test": "catalog:",

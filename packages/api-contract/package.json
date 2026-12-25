@@ -7,6 +7,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./markdown-twins": "./src/markdown-twins.ts",
+    "./routable-path": "./src/routable-path.ts",
     "./session": "./src/session.ts"
   },
   "scripts": {

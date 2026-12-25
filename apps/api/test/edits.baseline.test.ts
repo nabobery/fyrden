@@ -66,6 +66,15 @@ describe("updates from a version", () => {
     expect((await api("PATCH", at, owner.token, { body: "plain" })).status).toBe(200);
   });
 
+  it("of an issue's assignees: a change from an old version is refused, the first stands", async () => {
+    const issue = await json<{ number: number }>(
+      api("POST", `${path}/issues`, owner.token, { title: "T" }),
+    );
+    const at = `${path}/issues/${issue.body.number}`;
+    const after = await raced(at, at, { assignees: [owner.handle] }, { assignees: [] });
+    expect(after).toMatchObject({ assignees: [{ login: owner.handle }] });
+  });
+
   it("of a comment and of a milestone", async () => {
     const issue = await json<{ number: number }>(
       api("POST", `${path}/issues`, owner.token, { title: "T" }),

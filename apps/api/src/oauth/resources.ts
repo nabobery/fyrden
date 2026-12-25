@@ -23,12 +23,28 @@ export const resourceMetadataUri = (origin: string, resource: Resource): string 
 export const audienceAllows = (audience: string | null, origin: string, resource: Resource) =>
   audience === null || audience === resourceUri(origin, resource);
 
-/** The `WWW-Authenticate` challenge of a 401 at `resource`, pointing clients at its metadata. */
-export function bearerChallenge(origin: string, resource: Resource, error?: string): string {
+/**
+ * The `WWW-Authenticate` challenge of a 401 at `resource`, pointing clients
+ * at its metadata; `scope`, the scopes the request needs (RFC 6750 §3).
+ */
+export function bearerChallenge(
+  origin: string,
+  resource: Resource,
+  error?: string,
+  scope?: string,
+): string {
   const parts = [
     'Bearer realm="fyrden"',
     `resource_metadata="${resourceMetadataUri(origin, resource)}"`,
   ];
   if (error) parts.push(`error="${error}"`);
+  if (scope) parts.push(`scope="${scope}"`);
   return parts.join(", ");
 }
+
+/**
+ * The challenge of a 403 whose token lacks only `scope` (RFC 6750 §3.1),
+ * at the same metadata as a 401's, for a client to authorize again with it.
+ */
+export const insufficientScopeChallenge = (origin: string, resource: Resource, scope: string) =>
+  `Bearer error="insufficient_scope", scope="${scope}", resource_metadata="${resourceMetadataUri(origin, resource)}"`;

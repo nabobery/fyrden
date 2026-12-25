@@ -5,7 +5,10 @@ import {
   mcpAnnotations,
   mcpInput,
   type OperationDef,
+  type Toolset,
+  toolsetOf,
 } from "@fyrden/api-contract";
+import { isScope, type Permission, SCOPE_NAMES } from "@fyrden/domain";
 import {
   type AuthInfo,
   type CallToolResult,
@@ -18,7 +21,9 @@ import {
   ResourceTemplate,
   type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
-import type { Context, Hono } from "hono";
+import type { Context, Hono, MiddlewareHandler } from "hono";
+import { admitAnonymous, anonymousReads, clientIpOf } from "../anonymous/access.js";
+import { ANONYMOUS_HANDLERS } from "../anonymous/operations.js";
 import { LIVE_POLICY } from "../do/user/live.js";
 import { MAX_JSON_BODY_BYTES, readBoundedBody } from "../http/body.js";
 import { NO_STORE } from "../http/cache.js";
@@ -31,15 +36,19 @@ import {
   openOwnedLiveSocket,
   rememberedRefusal,
 } from "../live/routes.js";
-import { type AuthVariables, requireAuth } from "../middleware/auth.js";
+import { type AuthVariables, requireAuth, SESSION_HEADER } from "../middleware/auth.js";
+import { bearerChallenge, insufficientScopeChallenge } from "../oauth/resources.js";
 import {
+  type AnonymousOpContext,
+  executeAnonymousOperation,
   executeOperation,
   type OpContext,
   type OpHandler,
+  type OpResult,
   RATE_LIMIT_RETRY_AFTER_S,
   rateLimitKey,
 } from "../ops/execute.js";
-import { API_VERSION, opContext, operationHandler } from "../rest/mount.js";
+import { API_VERSION, anonymousContext, opContext, operationHandler } from "../rest/mount.js";
 import { clock, newId } from "../services.js";
 import { registerPrompts, serverInstructions } from "./guide.js";
 import {
@@ -54,27 +63,35 @@ import { listsTool, MCP_OPERATIONS, type McpOperation, requestedToolsets } from 
 
 export const MCP_PATH = "/mcp";
 
+/** Told once whether a request's tool call needs a scope its token lacks alone. */
+export interface StepUp {
+  decide(insufficientScope: Permission | undefined): void;
+}
+
 /**
  * Runs a tool. The SDK turns an exception thrown by a tool into an error
  * result carrying the raw message, past Hono's onError, so unexpected errors
  * are caught here: logged through the redacting logger, answered generically.
  * A keyed tool's `idempotency_key` (checked by the SDK against `mcpInput`)
  * is the claim's, as REST's header: the operation's input is the rest.
+ * `stepUp` is told at the executor's permission check, or else (an earlier
+ * refusal, an error) that none is needed.
  */
 export async function runTool(
   op: OperationDef,
   handler: OpHandler<OperationDef>,
   ctx: OpContext,
   args: unknown,
+  stepUp?: StepUp,
 ): Promise<CallToolResult> {
   try {
     const { input, key } = splitKey(op, args);
-    return toolResult(
-      await executeOperation(op, handler, ctx, input, {
-        name: op.mcp ? op.mcp.tool : op.id,
-        ...(key !== undefined && { idempotencyKey: key }),
-      }),
-    );
+    const result = await executeOperation(op, handler, ctx, input, {
+      name: op.mcp ? op.mcp.tool : op.id,
+      ...(key !== undefined && { idempotencyKey: key }),
+      ...(stepUp && { onPermission: (scope) => stepUp.decide(scope) }),
+    });
+    return toolResult(result);
   } catch (error) {
     ctx.log.error("unhandled error", { error, operation: op.id });
     return toolResult({
@@ -86,6 +103,8 @@ export async function runTool(
         requestId: ctx.requestId,
       }),
     });
+  } finally {
+    stepUp?.decide(undefined);
   }
 }
 
@@ -95,7 +114,7 @@ function splitKey(op: OperationDef, args: unknown): { input: unknown; key?: stri
   return typeof key === "string" ? { input, key } : { input };
 }
 
-function toolResult(result: Awaited<ReturnType<typeof executeOperation>>): CallToolResult {
+function toolResult(result: OpResult): CallToolResult {
   if (!result.ok) {
     // Same problem document as REST, so agents see one error shape.
     return { isError: true, content: [{ type: "text", text: JSON.stringify(result.problem) }] };
@@ -322,6 +341,7 @@ function buildServer(
   ctx: OpContext,
   era: "modern" | "legacy",
   tools: readonly McpOperation[],
+  stepUp?: StepUp,
 ): McpServer {
   // The tools and resources are the registry's: they never change while a client is connected.
   const subscribe =
@@ -384,7 +404,7 @@ function buildServer(
         ...(!answersNothing(op) && { outputSchema: withConvertedJsonSchema(op.output) }),
         annotations: mcpAnnotations(op),
       },
-      (args: unknown) => runTool(op, operationHandler(op), ctx, args),
+      (args: unknown) => runTool(op, operationHandler(op), ctx, args, stepUp),
     );
   }
   return server;
@@ -566,6 +586,216 @@ async function serveListen(
   return eventStream(stream.readable);
 }
 
+const ANONYMOUS_TOOLS = MCP_OPERATIONS.filter((op) => ANONYMOUS_HANDLERS[op.id] !== undefined);
+
+const ANONYMOUS_METHODS: ReadonlySet<string> = new Set([
+  "initialize",
+  "notifications/initialized",
+  "ping",
+  "server/discover",
+  "tools/list",
+]);
+
+const toolNamed = (name: unknown) =>
+  typeof name === "string" ? MCP_OPERATIONS.find((op) => op.mcp.tool === name) : undefined;
+
+function calledTool(parsed: unknown): string | undefined {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+  const { method, params } = parsed as { method?: unknown; params?: unknown };
+  if (method !== "tools/call" || typeof params !== "object" || params === null) return undefined;
+  const { name } = params as { name?: unknown };
+  return typeof name === "string" ? name : undefined;
+}
+
+function anonymousMayAsk(parsed: unknown): boolean {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
+  const { method } = parsed as { method?: unknown };
+  if (typeof method === "string" && ANONYMOUS_METHODS.has(method)) return true;
+  const tool = calledTool(parsed);
+  return tool !== undefined && ANONYMOUS_TOOLS.some((op) => op.mcp.tool === tool);
+}
+
+/**
+ * The scopes a 401 names: the permission of the registry tool the request
+ * calls, when a token may carry it as a scope; otherwise every scope, the
+ * protected resource metadata's `scopes_supported`, which a client asks for
+ * when a challenge names none (verified:
+ * https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization,
+ * "Scope Selection Strategy").
+ */
+export function challengeScope(tool: string | undefined): string {
+  const op = toolNamed(tool);
+  return op !== undefined && isScope(op.permission) ? op.permission : SCOPE_NAMES.join(" ");
+}
+
+/**
+ * The tool a request with no credential names in its headers (`Mcp-Name`
+ * with `Mcp-Method: tools/call`, which 2026-07-28 clients send and the SDK
+ * checks against the body): the body of such a request is never read.
+ */
+const headerTool = (c: Context) =>
+  c.req.header("Mcp-Method") === "tools/call" ? c.req.header("Mcp-Name") : undefined;
+
+async function runAnonymousTool(
+  op: OperationDef,
+  ctx: AnonymousOpContext,
+  args: unknown,
+): Promise<CallToolResult> {
+  try {
+    return toolResult(await executeAnonymousOperation(op, ANONYMOUS_HANDLERS[op.id], ctx, args));
+  } catch (error) {
+    ctx.log.error("unhandled error", { error, operation: op.id });
+    return toolResult({
+      ok: false,
+      problem: makeProblem({
+        status: 500,
+        code: "internal_error",
+        detail: "An unexpected error occurred.",
+        requestId: ctx.requestId,
+      }),
+    });
+  }
+}
+
+function buildAnonymousServer(ctx: AnonymousOpContext, tools: readonly McpOperation[]): McpServer {
+  const server = new McpServer(SERVER_INFO, { capabilities: { tools: { listChanged: false } } });
+  for (const op of tools)
+    server.registerTool(
+      op.mcp.tool,
+      {
+        title: op.mcp.title,
+        description: op.mcp.description,
+        inputSchema: withConvertedJsonSchema(mcpInput(op)),
+        ...(!answersNothing(op) && { outputSchema: withConvertedJsonSchema(op.output) }),
+        annotations: mcpAnnotations(op),
+      },
+      (args: unknown) => runAnonymousTool(op, ctx, args),
+    );
+  return server;
+}
+
+const noStore = (answer: Response): Response => {
+  const response = new Response(answer.body, answer);
+  for (const [name, value] of Object.entries(NO_STORE)) response.headers.set(name, value);
+  return response;
+};
+
+/**
+ * MCP for a request with no credential at all (no `Authorization`, no
+ * session header) and a client address, where the deployment serves
+ * anonymous reads: one `admitAnonymous` before the body or any storage is
+ * read, then the handshake, `ping`, `tools/list` (the anonymous tools) and a
+ * call of an anonymous tool; anything else, a batch included, answers the
+ * 401 a request with no credential gets (`anonymousNoStore` makes every
+ * answer `no-store`). Any other request goes on to `requireAuth`.
+ */
+/** The address of a request `anonymousMcp` answers; undefined for any other. */
+function anonymousCaller(c: Context<{ Bindings: Env; Variables: AuthVariables }>) {
+  if (
+    !anonymousReads(c.env) ||
+    c.req.header("Authorization") !== undefined ||
+    c.req.header(SESSION_HEADER) !== undefined
+  )
+    return undefined;
+  return clientIpOf(c);
+}
+
+/** Every answer `anonymousMcp` gives, a failure too, is `no-store`. */
+const anonymousNoStore: MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> = async (
+  c,
+  next,
+) => {
+  if (anonymousCaller(c) === undefined) return next();
+  await next();
+  for (const [name, value] of Object.entries(NO_STORE)) c.res.headers.set(name, value);
+};
+
+const anonymousMcp: MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> = async (
+  c,
+  next,
+) => {
+  const clientIp = anonymousCaller(c);
+  if (clientIp === undefined) return next();
+  if (!(await admitAnonymous(c.env, clientIp)))
+    return problem(c, 429, "rate_limited", "Too many requests from this address.", {
+      "Retry-After": "60",
+    });
+  const asked = requestedToolsets(new URL(c.req.url));
+  if (!asked.ok) return problem(c, 400, "invalid_toolset", asked.detail);
+  const body = await readBoundedBody(c.req.raw, MAX_JSON_BODY_BYTES);
+  if (!body)
+    return problem(
+      c,
+      413,
+      "body_too_large",
+      `The request body is larger than ${MAX_JSON_BODY_BYTES} bytes.`,
+    );
+  const parsed = c.req.method === "POST" ? parseJson(body) : undefined;
+  if (!anonymousMayAsk(parsed))
+    return problem(c, 401, "unauthenticated", "A token is required.", {
+      "WWW-Authenticate": bearerChallenge(
+        new URL(c.req.url).origin,
+        "mcp",
+        undefined,
+        challengeScope(calledTool(parsed)),
+      ),
+    });
+  const ctx = anonymousContext(c, clientIp);
+  // As for a token: a toolset narrows the list, never what a call may reach.
+  const tools = listsTools(parsed)
+    ? ANONYMOUS_TOOLS.filter(
+        (op) => asked.toolsets === null || asked.toolsets.has(toolsetOf(op) as Toolset),
+      )
+    : ANONYMOUS_TOOLS;
+  return createMcpHandler(() => buildAnonymousServer(ctx, tools), {
+    maxRequestBodySize: MAX_JSON_BODY_BYTES,
+  }).fetch(new Request(c.req.raw, { body }), { parsedBody: parsed });
+};
+
+/**
+ * The HTTP 403 for a single `tools/call` the executor refused only for want
+ * of the tool's scope, naming that scope, for a client to authorize again
+ * with it (verified: "Runtime Insufficient Scope Errors",
+ * https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).
+ * Any other refusal stays the tool's result.
+ */
+function insufficientScope(
+  c: Context<{ Bindings: Env; Variables: AuthVariables }>,
+  tool: string,
+  scope: Permission,
+): Response {
+  return noStore(
+    problem(c, 403, "insufficient_scope", `${tool} needs the ${scope} scope.`, {
+      "WWW-Authenticate": insufficientScopeChallenge(new URL(c.req.url).origin, "mcp", scope),
+    }),
+  );
+}
+
+/**
+ * Whether a tool call's answer, which may stream as the tool runs, is to be
+ * the step-up's 403: the scope `decided` names, the answer cancelled; or
+ * the answer, untouched. A call the executor never sees (refused by the SDK)
+ * decides nothing: its answer's end settles it.
+ */
+async function stepUpOf(
+  body: ReadableStream<Uint8Array>,
+  decided: Promise<Permission | undefined>,
+): Promise<{ scope?: Permission; body: ReadableStream<Uint8Array> }> {
+  const [answer, probe] = body.tee();
+  const reader = probe.getReader();
+  const ended = (async () => {
+    try {
+      while (!(await reader.read()).done);
+    } catch {}
+    return undefined;
+  })();
+  const scope = await Promise.race([decided, ended]);
+  await reader.cancel();
+  if (scope === undefined) return { body: answer };
+  await answer.cancel();
+  return { scope, body: answer };
+}
+
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** A Fyrden Worker's workers.dev name; the group is the account's subdomain. */
@@ -621,42 +851,58 @@ export function mountMcp(app: Hono<{ Bindings: Env; Variables: AuthVariables }>)
       return problem(c, 403, "origin_not_allowed", "Requests from this origin are not accepted.");
     await next();
   });
-  app.all(MCP_PATH, requireAuth("read", "mcp"), async (c) => {
-    const ctx = opContext(c);
-    const auth = c.get("auth");
-    const asked = requestedToolsets(new URL(c.req.url));
-    if (!asked.ok) return problem(c, 400, "invalid_toolset", asked.detail);
-    // The SDK buffers and parses the whole body: bound it first, as REST does.
-    const body = await readBoundedBody(c.req.raw, MAX_JSON_BODY_BYTES);
-    if (!body)
-      return problem(
-        c,
-        413,
-        "body_too_large",
-        `The request body is larger than ${MAX_JSON_BODY_BYTES} bytes.`,
-      );
-    const request = new Request(c.req.raw, {
-      ...(c.req.method !== "GET" && c.req.method !== "HEAD" && { body }),
-    });
-    // The token id, not the token: the SDK never needs the secret.
-    const authInfo = {
-      token: auth.id,
-      clientId: auth.principalId,
-      scopes: auth.scopes,
-      expiresAt: Math.floor(auth.expiresAt / 1000),
-    };
-    const parsed = c.req.method === "POST" ? parseJson(body) : undefined;
-    const tools = listsTools(parsed)
-      ? MCP_OPERATIONS.filter((op) => listsTool(op, auth, asked.toolsets))
-      : MCP_OPERATIONS;
-    const answer = listenRequest(parsed)
-      ? await serveListen(c, ctx, request, parsed, authInfo)
-      : await createMcpHandler(({ era }) => buildServer(ctx, era, tools), {
-          maxRequestBodySize: MAX_JSON_BODY_BYTES,
-        }).fetch(request, { authInfo });
-    // Any answer may hold a secret (a git token) or private content: no cache keeps one.
-    const response = new Response(answer.body, answer);
-    for (const [name, value] of Object.entries(NO_STORE)) response.headers.set(name, value);
-    return response;
-  });
+  app.all(
+    MCP_PATH,
+    anonymousNoStore,
+    anonymousMcp,
+    requireAuth("read", "mcp", { challengeScope: (c) => challengeScope(headerTool(c)) }),
+    async (c) => {
+      const ctx = opContext(c);
+      const auth = c.get("auth");
+      const asked = requestedToolsets(new URL(c.req.url));
+      if (!asked.ok) return problem(c, 400, "invalid_toolset", asked.detail);
+      // The SDK buffers and parses the whole body: bound it first, as REST does.
+      const body = await readBoundedBody(c.req.raw, MAX_JSON_BODY_BYTES);
+      if (!body)
+        return problem(
+          c,
+          413,
+          "body_too_large",
+          `The request body is larger than ${MAX_JSON_BODY_BYTES} bytes.`,
+        );
+      const request = new Request(c.req.raw, {
+        ...(c.req.method !== "GET" && c.req.method !== "HEAD" && { body }),
+      });
+      // The token id, not the token: the SDK never needs the secret.
+      const authInfo = {
+        token: auth.id,
+        clientId: auth.principalId,
+        scopes: auth.scopes,
+        expiresAt: Math.floor(auth.expiresAt / 1000),
+      };
+      const parsed = c.req.method === "POST" ? parseJson(body) : undefined;
+      const tools = listsTools(parsed)
+        ? MCP_OPERATIONS.filter((op) => listsTool(op, auth, asked.toolsets))
+        : MCP_OPERATIONS;
+      const called = calledTool(parsed);
+      let decide: StepUp["decide"] = () => {};
+      const decided = new Promise<Permission | undefined>((resolve) => {
+        decide = resolve;
+      });
+      let answer = listenRequest(parsed)
+        ? await serveListen(c, ctx, request, parsed, authInfo)
+        : await createMcpHandler(
+            ({ era }) =>
+              buildServer(ctx, era, tools, called === undefined ? undefined : { decide }),
+            { maxRequestBodySize: MAX_JSON_BODY_BYTES },
+          ).fetch(request, { authInfo });
+      if (called !== undefined && answer.body !== null) {
+        const stepUp = await stepUpOf(answer.body, decided);
+        if (stepUp.scope !== undefined) return insufficientScope(c, called, stepUp.scope);
+        answer = new Response(stepUp.body, answer);
+      }
+      // Any answer may hold a secret (a git token) or private content: no cache keeps one.
+      return noStore(answer);
+    },
+  );
 }

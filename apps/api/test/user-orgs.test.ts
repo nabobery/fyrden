@@ -636,13 +636,10 @@ describe("the MCP tool", () => {
     const agent = await agentFor(owner, ["members:read"], undefined, `${ORIGIN}/mcp`);
     const delegated = await callTool(agent.delegated, "list_orgs", {});
     expect(delegated.structured).toEqual(all.structured);
-    const narrow = await callTool(
-      await scopedToken(owner.principalId, ["metadata:read"]),
-      "list_orgs",
-      {},
-    );
-    expect(narrow.isError).toBe(true);
-    expect(JSON.parse(narrow.text)).toMatchObject({ code: "missing_permission" });
+    // A missing scope alone is the HTTP 403 a client steps up from, naming the scope.
+    await expect(
+      callTool(await scopedToken(owner.principalId, ["metadata:read"]), "list_orgs", {}),
+    ).rejects.toThrow(/^MCP 403: .*"code":"insufficient_scope".*members:read/);
   });
 });
 

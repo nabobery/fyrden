@@ -116,6 +116,12 @@ const MOUNTS: readonly Mount[] = [
     test: "rest.test.ts",
   },
   {
+    routes: ["GET /*"],
+    handlers: 2,
+    auth: "only a request for a Markdown twin (markdownTwinOf), else the next route; a bearer token, DPoP-bound token or session, each read a registry operation run by the executor; with no credential, the repository's from anonymous repos.get where the deployment serves anonymous reads",
+    test: "markdown.twins.test.ts",
+  },
+  {
     routes: ["GET /api/repos/:owner/:repo/raw/:path{.+}"],
     handlers: 2,
     auth: "a bearer token, and the repository's contents permission",
@@ -167,9 +173,9 @@ const MOUNTS: readonly Mount[] = [
   },
   {
     routes: ["ALL /mcp"],
-    handlers: 3,
-    auth: "a bearer token; each tool is a registry operation run by the same executor as REST",
-    test: "mcp.test.ts",
+    handlers: 5,
+    auth: "a bearer token; each tool is a registry operation run by the same executor as REST; with no credential, the handshake, tools/list and the tools with an anonymous handler where the deployment serves anonymous reads",
+    test: ["mcp.test.ts", "mcp.anonymous.test.ts"],
   },
   {
     routes: ["GET /unsubscribe", "HEAD /unsubscribe", "POST /unsubscribe"],

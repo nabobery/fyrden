@@ -247,7 +247,7 @@ const noStoreWhenAsked =
     if (op.noStore) c.res.headers.set("Cache-Control", "private, no-store");
   };
 
-function anonymousContext(c: AppContext, clientIp: string): AnonymousOpContext {
+export function anonymousContext(c: AppContext, clientIp: string): AnonymousOpContext {
   return {
     env: c.env,
     log: c.get("log"),
@@ -295,7 +295,7 @@ const anonymousWhenAllowed =
  * reads: a malformed `Authorization` or session header is no anonymous
  * request, nor is a HEAD.
  */
-const anonymousRequest = (c: AppContext) =>
+export const anonymousRequest = (c: AppContext) =>
   c.req.method === "GET" &&
   c.req.header("Authorization") === undefined &&
   c.req.header(SESSION_HEADER) === undefined &&
