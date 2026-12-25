@@ -50,6 +50,7 @@
     padding: var(--space-6) 0;
     border: 0;
     border-top: 1px solid var(--border);
+    border-radius: 0;
   }
   .ruleset-form > legend + .ruleset-group {
     padding-top: 0;

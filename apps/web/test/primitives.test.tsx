@@ -84,15 +84,15 @@ describe("Identity", () => {
   it.each([
     ["human", "nabobery", "N"],
     ["organization", "acme", "A"],
-  ] as const)("badges an agent acting for a %s, named in words", (kind, owner, initial) => {
+  ] as const)("badges an agent acting for a %s, adding no words", (kind, owner, initial) => {
     const html = renderToString(
       <Identity kind="agent" handle="builder" actingFor={{ handle: owner, kind }} />,
     );
     expect(html).toContain(
       `<span class="identity-mark" aria-hidden="true">bu<span class="identity-owner" data-kind="${kind}">${initial}</span></span>`,
     );
-    expect(html).toContain(`<span class="visually-hidden"> for ${owner}</span>`);
-    expect(textOutsideHiddenWithLabels(html)).toBe(`builder agent for ${owner}`);
+    expect(html).not.toContain("visually-hidden");
+    expect(textOutsideHiddenWithLabels(html)).toBe("builder agent");
   });
 
   it("badges no one but an agent", () => {
@@ -327,11 +327,10 @@ describe("Author", () => {
   const atlas = { id: "agt_atlas", login: "atlas-bot", type: "agent" } as const;
   const scout = { id: "agt_scout", login: "scout-bot", type: "agent" } as const;
 
-  it("names the acting agent first, badged with whom it acted for, named once in words", () => {
+  it("names the acting agent first, badged with whom it acted for, then that one in words", () => {
     const html = renderToString(<Author actor={ada} agents={[atlas]} viewer={null} />);
     expect(html).toContain('<span class="identity-owner" data-kind="human">A</span>');
-    expect(textOutsideHiddenWithLabels(html)).toBe("atlas-bot agent for ada");
-    expect(html).toContain("acting for");
+    expect(textOutsideHiddenWithLabels(html)).toBe("atlas-bot agent acting for ada");
     expect(whoActed(ada, [atlas], null)).toBe("atlas-bot acting for ada");
   });
 
@@ -339,13 +338,14 @@ describe("Author", () => {
     const html = renderToString(
       <Author actor="usr_ada" agents={[atlas]} viewer="usr_ada" viewerHandle="ada" />,
     );
-    expect(textOutsideHiddenWithLabels(html)).toBe("atlas-bot agent for ada");
+    expect(html).toContain('<span class="identity-owner" data-kind="human">A</span>');
+    expect(textOutsideHiddenWithLabels(html)).toBe("atlas-bot agent acting for ada (you)");
   });
 
   it("follows a chain of agents down to the person", () => {
     const html = renderToString(<Author actor={ada} agents={[scout, atlas]} viewer="usr_ada" />);
     expect(textOutsideHiddenWithLabels(html)).toBe(
-      "scout-bot agent acting for atlas-bot agent for ada",
+      "scout-bot agent acting for atlas-bot agent acting for ada (you)",
     );
     expect(html.match(/identity-owner/g)).toHaveLength(1);
     expect(whoActed(ada, [scout, atlas], "usr_ada")).toBe(

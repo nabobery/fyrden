@@ -16,7 +16,10 @@ export function initialsOf(handle: string, kind: PrincipalKind): string {
   return kind === "agent" ? letters.toLowerCase() : letters.toUpperCase();
 }
 
-/** `actingFor` badges an agent's mark with whom it acts for; it is ignored for other kinds. */
+/**
+ * `actingFor` badges an agent's mark with whom it acts for, as decoration only: the caller names
+ * the owner in text. It is ignored for other kinds.
+ */
 export function Identity({
   kind,
   handle,
@@ -43,7 +46,6 @@ export function Identity({
         {handle}
       </span>
       {kind === "agent" && <span className="identity-tag">agent</span>}
-      {owner && <span className="visually-hidden">{` for ${owner.handle}`}</span>}
     </span>
   );
 }

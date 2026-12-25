@@ -85,18 +85,10 @@ export function Author({
           ) : (
             <Principal actor={agent} viewer={viewer} />
           )}
-          <span className="thread-via" aria-hidden={badged && i === last ? true : undefined}>
-            acting for
-          </span>
+          <span className="thread-via">acting for</span>
         </span>
       ))}
-      {badged ? (
-        <span className="thread-owner" aria-hidden="true">
-          <Principal actor={actor} viewer={viewer} viewerHandle={viewerHandle} />
-        </span>
-      ) : (
-        <Principal actor={actor} viewer={viewer} viewerHandle={viewerHandle} />
-      )}
+      <Principal actor={actor} viewer={viewer} viewerHandle={viewerHandle} />
     </span>
   );
 }
