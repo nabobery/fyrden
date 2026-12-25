@@ -240,6 +240,22 @@ describe("repos.visibility.set", () => {
     expect(await surfaces(owner)).toEqual({ ...READABLE, collaborators: 200, feed: 0 });
   });
 
+  it("keeps a role-less watcher's delivered feed items while private, shows them once public again, and none once deleted", async () => {
+    expect((await setVisibility("public")).status).toBe(200);
+    await participate(stranger);
+    await commentToFeeds();
+    expect(await surfaces(stranger)).toEqual(READABLE);
+
+    expect((await setVisibility("private")).status).toBe(200);
+    expect(await surfaces(stranger)).toEqual(REFUSED);
+    expect((await setVisibility("public")).status).toBe(200);
+    expect(await surfaces(stranger)).toEqual(READABLE);
+
+    expect((await api("DELETE", path, owner.token)).status).toBe(200);
+    const feed = await json<{ items: unknown[] }>(api("GET", "/feed", stranger.token));
+    expect(feed.body.items).toEqual([]);
+  });
+
   it("refuses a warm public repository at once when only its object has been made private", async () => {
     expect((await setVisibility("public")).status).toBe(200);
     await participate(stranger);
