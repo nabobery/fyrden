@@ -11,3 +11,9 @@ export function vhsString(text: string): string {
 export function shellWord(text: string): string {
   return `'${text.replaceAll("'", `'\\''`)}'`;
 }
+
+export function redacted(text: string, secrets: readonly string[]): string {
+  return secrets
+    .filter(Boolean)
+    .reduce((out, secret) => out.replaceAll(secret, "[redacted]"), text);
+}

@@ -4,7 +4,7 @@ import { FJORD } from "../../../apps/web/app/lib/fjord.js";
 import { OWNER, REPO } from "../../ci/e2e/gallery-fixture.js";
 import type { WebStack } from "../../ci/e2e/web-stack.js";
 import { run } from "./media.js";
-import { shellWord, vhsString } from "./vhs.js";
+import { redacted, shellWord, vhsString } from "./vhs.js";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const CLI = join(ROOT, "packages/cli/src/index.ts");
@@ -39,6 +39,8 @@ const THEME = {
 interface Tape {
   readonly output: string;
   readonly env: Record<string, string>;
+  /** Values in `env` kept out of any error: VHS prints the tape's `Env` lines as it runs. */
+  readonly secrets: readonly string[];
   readonly setup: readonly string[];
   readonly script: readonly string[];
 }
@@ -85,7 +87,9 @@ async function record(work: string, name: string, tape: Tape): Promise<void> {
   const file = join(work, `${name}.tape`);
   const failures = join(work, `${name}.failed`);
   await writeFile(file, tapeText(tape, failures));
-  await run("vhs", [file], { cwd: work });
+  await run("vhs", [file], { cwd: work }).catch((error: unknown) => {
+    throw new Error(redacted(error instanceof Error ? error.message : String(error), tape.secrets));
+  });
   const failed = await readFile(failures, "utf8").catch(() => "");
   if (failed.trim()) throw new Error(`${name}: these commands failed:\n${failed}`);
 }
@@ -139,6 +143,7 @@ export async function recordMcpSession(
       HEAD: head,
       DONE: done,
     },
+    secrets: [token],
     setup: [`cd ${shellWord(join(ROOT, "tools/demo/terminal"))}`],
     script: typed(`node ${SESSION.slice(join(ROOT, "tools/demo/terminal/").length)}`, "3s"),
   });
@@ -203,6 +208,7 @@ export async function recordCli(stack: WebStack, work: string, output: string): 
         XDG_CONFIG_HOME: join(home, ".config"),
         PATH: `${bin}:${process.env.PATH ?? ""}`,
       },
+      secrets: [stack.token],
       setup: [`cd ${shellWord(clone)}`],
       script: [
         ...typed("fyrden auth login --url $FYRDEN_URL"),

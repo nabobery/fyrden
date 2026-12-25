@@ -84,13 +84,18 @@ async function capture(page: Page, dir: string, size: { width: number; height: n
   await mkdir(dir, { recursive: true });
   const frames: Frame[] = [];
   const writes: Promise<void>[] = [];
+  let failed: unknown;
   await page.screencast.start({
     size,
     quality: 92,
     onFrame: ({ data, timestamp }) => {
       const file = join(dir, `${String(frames.length).padStart(5, "0")}.jpg`);
       frames.push({ file, at: timestamp });
-      writes.push(writeFile(file, data));
+      writes.push(
+        writeFile(file, data).catch((error: unknown) => {
+          failed ??= error;
+        }),
+      );
     },
   });
   return {
@@ -98,6 +103,7 @@ async function capture(page: Page, dir: string, size: { width: number; height: n
     async stop() {
       await page.screencast.stop();
       await Promise.all(writes);
+      if (failed !== undefined) throw failed;
     },
   };
 }
@@ -342,8 +348,9 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
     await hold(page, 1_800);
     const end = Date.now();
     await actions.dispose();
-    await browserFrames.stop();
-    await paneFrames.stop();
+    const stopped = await Promise.allSettled([browserFrames.stop(), paneFrames.stop()]);
+    const refused = stopped.find((r) => r.status === "rejected");
+    if (refused) throw refused.reason;
     return {
       browser: browserFrames.frames,
       pane: paneFrames.frames,

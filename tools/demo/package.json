@@ -12,6 +12,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
+    "@fyrden/ci-tools": "workspace:*",
     "@fyrden/sdk": "workspace:*",
     "@modelcontextprotocol/client": "catalog:",
     "@playwright/test": "catalog:",

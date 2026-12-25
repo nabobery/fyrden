@@ -672,6 +672,9 @@ importers:
 
   tools/demo:
     devDependencies:
+      '@fyrden/ci-tools':
+        specifier: workspace:*
+        version: link:../ci
       '@fyrden/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
