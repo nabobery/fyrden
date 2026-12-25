@@ -12,6 +12,25 @@ Read `AGENTS.md` for repository contracts. Review the stated change and its actu
 
 Report required defects with severity, file/line, trigger, impact, evidence and a practical remedy. Separate pre-existing risks, optional improvements and questions. Do not seek a quota of findings or turn aesthetic cleanup into a blocker. A low-frequency authorization or data-integrity failure can still be serious.
 
-Each review uses one initial pass and at most two follow-ups. A reviewer run that fails, times out or returns no report still counts toward this three-pass budget. Follow-ups inspect the changed behavior, affected contracts and open finding IDs. Stop with unresolved findings or disputed assumptions at the cap; only the person who requested the review extends it. A clean review does not satisfy missing tests, deployment evidence or human approval. A multi-reviewer council is not a default stage.
+Review the diff and its affected callers. First ask whether the change could be done more simply, or perform better, within its stated scope. If it could, report the simpler approach as a SIMPLIFY finding, with a severity like any other finding, before any line-level defects in the code it would replace. Fix the remaining findings once the approach is the simplest one that performs. Size alone is not a finding.
+
+Each review gets three completed passes: one initial pass and two follow-ups. A pass counts once it returns a report with review content. A run that is refused, times out or returns nothing does not count. Each pass gets at most two relaunches in total; when both fail, stop and report the review as incomplete. Follow-ups inspect the changed behavior, affected contracts and open finding IDs.
+
+Up to two more passes, five in all, may follow without asking. Each one needs all of these:
+
+- the previous pass found a verified BLOCKER or SHOULD-FIX that needs a semantic change;
+- verified blockers went down since the pass before, or none are left and only SHOULD-FIX changes remain;
+- none of the previous pass's blockers were introduced by the fix before it.
+
+The reviewer names each blocker's mechanism and says whether the previous fix introduced it. Stop patching, even below the cap, as soon as any of these happens:
+
+- one pass finds two or more blockers that the previous fix introduced;
+- a pass finds at least one verified blocker, and no fewer than the pass before;
+- two passes in a row find blockers in the same mechanism;
+- the same dispute survives two evidence-based exchanges.
+
+Then choose between dropping the mechanism, simplifying and deferring the edge case, or redesigning it.
+
+At five passes, stop with unresolved findings or disputed assumptions; only the person who requested the review extends it. A clean review does not satisfy missing tests, deployment evidence or human approval. A council of independent reviewers can settle a technical choice, but it never replaces a review pass.
 
 Review read-only unless fixes are requested. Commits, pushes, publishing comments, approvals, merges and deployments keep their separate authorization requirements.
