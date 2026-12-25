@@ -176,35 +176,6 @@ jobs:
           retention-days: 3
       - uses: ./.github/actions/turbo-cache/save
 
-  # The shards' reports merged: the API's whole coverage, as one run of it gives.
-  api-coverage:
-    name: API coverage (merged)
-    needs: [detect, api]
-    if: needs.detect.outputs.api == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: api-blob-*
-          path: apps/api/.vitest/blob
-          merge-multiple: true
-      # Every shard's report, or nothing merged (Vitest merges whatever it finds).
-      - name: Merge the shards' reports and coverage
-        working-directory: apps/api
-        run: |
-          for shard in 1 2 3 4; do test -f ".vitest/blob/blob-$shard-4.json"; done
-          pnpm exec vitest run --merge-reports --coverage
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-api
-          path: apps/api/coverage/coverage-final.json
-          retention-days: 14
-
   # Official browsers and native libraries match the pinned Playwright package.
   # Bump the image with @playwright/test: https://playwright.dev/docs/ci#via-containers
   e2e:
@@ -275,13 +246,16 @@ jobs:
   # when every job above passed (one cancelled or failed fails it too). A
   # gated job may be skipped only when `detect` succeeded and its output for
   # that job is "false"; `static` and `detect` always have to pass, and
-  # `migrations` on every pull request (it is skipped on other events).
+  # `migrations` on every pull request (it is skipped on other events). When
+  # the API ran, it also merges the shards' reports into the API's whole
+  # coverage, here rather than in a job of its own that would wait for a
+  # runner again after the last shard.
   check:
     name: Lint, typecheck, test, dry-run
-    needs: [static, migrations, packages, api, api-coverage, e2e, detect, runner]
+    needs: [static, migrations, packages, api, e2e, detect, runner]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.detect.outputs.e2e == 'true' && needs.e2e.result == 'success'
@@ -299,7 +273,7 @@ jobs:
           echo "$NEEDS" | jq -r '"selected: \(.detect.outputs // {} | tojson)"'
           echo "$NEEDS" | jq -e --arg event "$EVENT" '
             (.detect.outputs // {}) as $selected
-            | {"packages": "has-packages", "api": "api", "api-coverage": "api", "e2e": "e2e", "runner": "runner"} as $gate
+            | {"packages": "has-packages", "api": "api", "e2e": "e2e", "runner": "runner"} as $gate
             | .detect.result == "success" and .static.result == "success" and has("migrations") and (to_entries | all(
                 .key as $job | .value.result as $result
                 | $result == "success"
@@ -311,6 +285,37 @@ jobs:
               test -f "$E2E_SHARDS_DIR/shard-$shard.ok" || { echo "::error::missing e2e shard $shard marker"; exit 1; }
             done
           fi
+      # The shards' reports merged: the API's whole coverage, as one run of it gives.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.detect.outputs.api == 'true'
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        if: needs.detect.outputs.api == 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.detect.outputs.api == 'true'
+        with:
+          pattern: api-blob-*
+          path: apps/api/.vitest/blob
+          merge-multiple: true
+      # Every shard's report, or nothing merged (Vitest merges whatever it finds).
+      - name: Every API shard's report is present
+        if: needs.detect.outputs.api == 'true'
+        working-directory: apps/api
+        run: |
+          for shard in 1 2 3 4; do
+            test -f ".vitest/blob/blob-$shard-4.json" || { echo "::error::missing API shard $shard report"; exit 1; }
+          done
+      - name: Merge the shards' reports and coverage
+        if: needs.detect.outputs.api == 'true'
+        working-directory: apps/api
+        run: pnpm exec vitest run --merge-reports --coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.detect.outputs.api == 'true'
+        with:
+          name: coverage-api
+          path: apps/api/coverage/coverage-final.json
+          retention-days: 14
 
   # The pinned gitea/runner releases against fyrden-api under wrangler dev, in
   # Docker: a runner registers with a minted token, takes a job of a run

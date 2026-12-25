@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ interface Step {
   readonly with?: Record<string, unknown>;
   readonly run?: string;
   readonly env?: Record<string, string>;
+  readonly "working-directory"?: string;
 }
 interface Job {
   readonly name?: string;
@@ -47,7 +48,6 @@ const REQUIRED = {
 const GATES: Record<string, string> = {
   packages: "has-packages",
   api: "api",
-  "api-coverage": "api",
   e2e: "e2e",
   interop: "interop",
   "contract-run": "contract",
@@ -120,7 +120,7 @@ describe("ci.yml", () => {
 
   it("makes the required checks wait for detect and every job they stand for", () => {
     expect(needsOf("check").sort()).toEqual(
-      ["static", "migrations", "packages", "api", "api-coverage", "e2e", "detect", "runner"].sort(),
+      ["static", "migrations", "packages", "api", "e2e", "detect", "runner"].sort(),
     );
     expect(needsOf("shuffle").sort()).toEqual(["detect", "shuffle-run", "shuffle-whole"]);
     expect(needsOf("contract").sort()).toEqual(["contract-run", "detect"]);
@@ -207,6 +207,33 @@ describe("ci.yml", () => {
       path: ".ci-shards/shuffle",
       "merge-multiple": true,
     });
+  });
+
+  it("merges the API shards' reports in check, only when detect selected the API", () => {
+    expect(jobs).not.toHaveProperty("api-coverage");
+    const steps = job("check").steps ?? [];
+    const gate = steps.findIndex(({ env }) => env?.NEEDS);
+    const merge = steps.findIndex(({ run }) =>
+      run?.includes("vitest run --merge-reports --coverage"),
+    );
+    const present = steps.findIndex(({ run }) => run?.includes(".vitest/blob/blob-$shard-4.json"));
+    const upload = steps.findIndex(({ with: w }) => w?.name === "coverage-api");
+    const download = steps.findIndex(({ with: w }) => w?.pattern === "api-blob-*");
+    const checkout = steps.findIndex(({ uses }) => uses?.startsWith("actions/checkout@"));
+    for (const at of [checkout, download, present, merge, upload]) {
+      expect(at).toBeGreaterThan(gate);
+      expect(steps[at]?.if).toBe("needs.detect.outputs.api == 'true'");
+    }
+    expect([checkout, download, present, merge, upload]).toEqual(
+      [checkout, download, present, merge, upload].sort((a, b) => a - b),
+    );
+    expect(steps[present]?.["working-directory"]).toBe("apps/api");
+    expect(steps[merge]?.["working-directory"]).toBe("apps/api");
+    expect(steps[download]?.with).toMatchObject({
+      path: "apps/api/.vitest/blob",
+      "merge-multiple": true,
+    });
+    for (const step of steps) expect(step).not.toHaveProperty("continue-on-error");
   });
 
   it("hands the e2e run a gallery directory and uploads it whether or not the run passed", () => {
@@ -305,7 +332,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     migrations: done(results.migrations ?? "success"),
     packages: done(results.packages ?? "success"),
     api: done(results.api ?? "success"),
-    "api-coverage": done(results["api-coverage"] ?? "success"),
     e2e: done(results.e2e ?? "success"),
     runner: done(results.runner ?? "success"),
     detect: detected,
@@ -332,7 +358,7 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
   });
 
   it("accepts no other job's skip on a push", () => {
-    for (const id of ["static", "packages", "api", "api-coverage", "e2e", "runner"])
+    for (const id of ["static", "packages", "api", "e2e", "runner"])
       expect(
         passes(
           "check",
@@ -354,17 +380,16 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     const skipped: Partial<Record<string, Result>> = {
       packages: "skipped",
       api: "skipped",
-      "api-coverage": "skipped",
       e2e: "skipped",
       runner: "skipped",
     };
     expect(passes("check", checkNeeds(skipped, detect("success")))).toBe(true);
   });
 
-  it.each(["packages", "api", "api-coverage", "e2e", "runner"])(
+  it.each(["packages", "api", "e2e", "runner"])(
     "fails check when %s was skipped though detect selected it",
     (id) => {
-      const output = id === "packages" ? "has-packages" : id === "api-coverage" ? "api" : id;
+      const output = id === "packages" ? "has-packages" : id;
       const outputs = { ...SELECTED_NONE, [output]: "true" };
       expect(
         passes("check", checkNeeds({ [id]: "skipped" }, detect("success", outputs)), E2E_MARKERS),
@@ -376,7 +401,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     const skipped: Partial<Record<string, Result>> = {
       packages: "skipped",
       api: "skipped",
-      "api-coverage": "skipped",
       e2e: "skipped",
       runner: "skipped",
     };
@@ -622,5 +646,34 @@ describe.skipIf(!hasJq && !process.env.CI)("the package filters", () => {
     "",
   ])("refuses %j", (packages) => {
     expect(filters(packages).status).not.toBe(0);
+  });
+});
+
+describe("check's API shard report check", () => {
+  const script = () => {
+    const run = job("check").steps?.find(({ run }) =>
+      run?.includes(".vitest/blob/blob-$shard-4.json"),
+    )?.run;
+    if (!run) throw new Error("no shard report check in check");
+    return run;
+  };
+  const present = (shards: readonly number[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-api-blobs-"));
+    try {
+      mkdirSync(join(dir, ".vitest/blob"), { recursive: true });
+      for (const shard of shards)
+        writeFileSync(join(dir, `.vitest/blob/blob-${shard}-4.json`), "{}");
+      return spawnSync("bash", ["-e", "-c", script()], { cwd: dir, encoding: "utf8" }).status === 0;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("passes with all four shards' reports", () => {
+    expect(present([1, 2, 3, 4])).toBe(true);
+  });
+
+  it.each([1, 2, 3, 4])("fails when shard %i's report is missing", (missing) => {
+    expect(present([1, 2, 3, 4].filter((shard) => shard !== missing))).toBe(false);
   });
 });
