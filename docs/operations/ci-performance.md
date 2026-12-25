@@ -426,7 +426,22 @@ Locally, 20 empty test files on 4 workers, with only the migrations as setup
 | `applyMigrations` | 1.8 s, 1.8 s | 0.09 s | 8–9 s |
 | no migrations | 0 | 0 | 8–9 s |
 
-Not yet measured on CI.
+On CI, run
+[51764601759](https://github.com/nabobery/fyrden/actions/runs/51764601759)
+(draft PR #396, one run) against run
+[51745008174](https://github.com/nabobery/fyrden/actions/runs/51745008174)
+(draft PR #395, one run), from the coverage shards' blob reports:
+
+| | #395 run | #396 run |
+|---|---|---|
+| Setup, sum over 449 files | 5,274 s | 4,643 s (450 files) |
+| Setup, median a file | 11.2 s | 9.6 s |
+| Same file, #396 minus #395 | | median −1.18 s, p25 −3.05, p75 +0.29 |
+
+320 of the 449 files set up faster. The saving is about half the 2.7 s the
+setup measurement predicted, and one run each. Shard wall times are not
+comparable: in the #396 run one coverage shard waited 17 minutes for a
+runner.
 
 ## Candidate next steps
 
