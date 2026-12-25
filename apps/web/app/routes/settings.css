@@ -64,7 +64,6 @@
     border-inline-start-width: 0.25rem;
     border-radius: var(--radius-md);
     background: var(--raised);
-    box-shadow: var(--shadow-card);
   }
   .grant-scope-card[data-risk="write"] {
     border-inline-start-color: var(--pending);

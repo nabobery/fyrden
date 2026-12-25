@@ -44,7 +44,7 @@ export default function Rulesets({ loaderData }: Route.ComponentProps) {
         title="Rulesets"
         actions={
           admin && (
-            <Link className="button" to={rulesPagePath(repo.owner, repo.name, "new")}>
+            <Link className="button primary" to={rulesPagePath(repo.owner, repo.name, "new")}>
               New ruleset
             </Link>
           )

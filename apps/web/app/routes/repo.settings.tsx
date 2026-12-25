@@ -72,33 +72,48 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
     <SettingsShell scope={{ kind: "repository", repo }} active="general">
       <SettingsSection id="general" title="General">
         <Form method="post">
-          <label htmlFor="description">Description</label>
-          <input
-            id="description"
-            name="description"
-            defaultValue={repo.description ?? ""}
-            size={60}
-          />
-          <label htmlFor="default_branch">Default branch</label>
-          <input
-            id="default_branch"
-            name="default_branch"
-            defaultValue={repo.default_branch}
-            required
-          />
-          <label htmlFor="expires_at">Delete after (optional; the end of that day, UTC)</label>
-          <input id="expires_at" name="expires_at" type="date" defaultValue={expires} />
+          <div className="settings-field">
+            <label htmlFor="description">Description</label>
+            <input
+              id="description"
+              name="description"
+              defaultValue={repo.description ?? ""}
+              size={60}
+            />
+          </div>
+          <div className="settings-field short">
+            <label htmlFor="default_branch">Default branch</label>
+            <input
+              id="default_branch"
+              name="default_branch"
+              className="mono"
+              defaultValue={repo.default_branch}
+              required
+              spellCheck={false}
+            />
+          </div>
+          <div className="settings-field short">
+            <label htmlFor="expires_at">Delete after</label>
+            <input
+              id="expires_at"
+              name="expires_at"
+              type="date"
+              defaultValue={expires}
+              aria-describedby="expires_at-hint"
+            />
+            <p id="expires_at-hint" className="settings-hint">
+              Optional; the end of that day, UTC.
+            </p>
+          </div>
           <input type="hidden" name="expires_shown" value={expires} />
-          <p>
+          <p className="settings-check">
             <input
               id="is_template"
               name="is_template"
               type="checkbox"
               defaultChecked={repo.is_template}
-            />{" "}
-            <label htmlFor="is_template" style={{ display: "inline" }}>
-              Template repository
-            </label>
+            />
+            <label htmlFor="is_template">Template repository</label>
           </p>
           <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="save">
@@ -112,7 +127,11 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
       <SettingsSection
         id="rulesets"
         title="Rulesets"
-        actions={<Link to={`/${repo.owner}/${repo.name}/settings/rules`}>Manage rulesets</Link>}
+        actions={
+          <Link to={`/${repo.owner}/${repo.name}/settings/rules`} className="button">
+            Manage rulesets
+          </Link>
+        }
       >
         {rulesets.length === 0 ? (
           <p className="muted">No rulesets.</p>
@@ -138,19 +157,23 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
       </SettingsSection>
       <SettingsSection id="danger" title="Delete this repository" tone="danger">
         <Form method="post">
-          <label htmlFor="confirm">Type {repo.name} to confirm</label>
-          <input
-            id="confirm"
-            name="confirm"
-            autoComplete="off"
-            aria-invalid={mistyped || undefined}
-            aria-describedby={mistyped ? "confirm-error" : undefined}
-          />
-          {failed && failed.failed !== "save" && (
-            <p id="confirm-error" className="error" role="alert">
-              {failed.error}
-            </p>
-          )}
+          <div className="settings-field short">
+            <label htmlFor="confirm">Type {repo.name} to confirm</label>
+            <input
+              id="confirm"
+              name="confirm"
+              className="mono"
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={mistyped || undefined}
+              aria-describedby={mistyped ? "confirm-error" : undefined}
+            />
+            {failed && failed.failed !== "save" && (
+              <p id="confirm-error" className="error" role="alert">
+                {failed.error}
+              </p>
+            )}
+          </div>
           <p className="settings-form-actions">
             <button className="danger" type="submit" name="intent" value="delete">
               Delete repository

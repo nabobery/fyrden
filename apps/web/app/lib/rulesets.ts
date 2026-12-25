@@ -31,7 +31,7 @@ export const ENFORCEMENTS = ["active", "evaluate", "disabled"] as const;
 
 export const ENFORCEMENT_TONE: Readonly<Record<RulesetBody["enforcement"], StatusTone>> = {
   active: "active",
-  evaluate: "draft",
+  evaluate: "running",
   disabled: "inactive",
 };
 

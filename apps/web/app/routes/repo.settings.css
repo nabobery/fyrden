@@ -1,7 +1,4 @@
 @layer routes {
-  .ruleset-check input {
-    width: 100%;
-  }
   .hook-url {
     font-family: var(--font-mono);
     font-size: 0.875rem;
@@ -24,50 +21,190 @@
     border: 0;
   }
   .ruleset-form input:not([type="checkbox"], [type="radio"]),
-  .ruleset-form textarea,
-  .ruleset-form select {
-    max-width: min(100%, 32rem);
-  }
   .ruleset-form textarea {
     width: 100%;
+    max-width: 36rem;
+  }
+  .ruleset-form textarea {
+    min-height: 0;
+    font-size: 0.875rem;
+    line-height: 1.6;
+  }
+  .ruleset-form input.mono {
     font-family: var(--font-mono);
+    font-size: 0.875rem;
+  }
+  .ruleset-group > label,
+  .ruleset-nested > label {
+    margin: var(--space-4) 0 0.375rem;
+  }
+  .ruleset-group > legend + label {
+    margin-top: 0;
+  }
+  .ruleset-form :is(.muted, label) code {
+    font-size: 0.8125rem;
   }
   .ruleset-group {
     min-width: 0;
-    margin: var(--space-4) 0;
-    padding: 0;
+    margin: 0;
+    padding: var(--space-6) 0;
     border: 0;
+    border-top: 1px solid var(--border);
+  }
+  .ruleset-form > legend + .ruleset-group {
+    padding-top: 0;
+    border-top: 0;
   }
   .ruleset-group > legend {
-    margin-bottom: var(--space-1);
+    float: left;
+    width: 100%;
+  }
+  .ruleset-group > :not(legend) {
+    clear: left;
+  }
+  .ruleset-group > legend,
+  .ruleset-group > label:first-child {
+    margin: 0 0 var(--space-3);
     padding: 0;
-    font-weight: 600;
+    font-size: 1rem;
+    font-weight: 650;
   }
-  .ruleset-agents {
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+  .ruleset-group > p.muted,
+  .ruleset-nested > p.muted {
+    max-width: 62ch;
+    margin: 0.375rem 0 0;
+    font-size: 0.875rem;
   }
-  .ruleset-agents > legend {
-    padding-inline: var(--space-1);
+  .ruleset-group > p.ruleset-group-about {
+    margin: 0 0 var(--space-3);
   }
+  .ruleset-form .choice-list > div {
+    padding: 0.4375rem 0;
+    border-bottom: 0;
+  }
+  .ruleset-form .choice-list > div > .muted {
+    max-width: 62ch;
+  }
+  .ruleset-form .choice-list > div:has(> [name="actor_types"]) {
+    margin-left: 0.4375rem;
+    padding-left: 1.3125rem;
+    border-left: 1px solid var(--border);
+  }
+  .ruleset-agent-mark .identity-mark {
+    width: 1.3125rem;
+    height: 1.125rem;
+  }
+  .ruleset-agent-mark {
+    margin-right: var(--space-2);
+  }
+  .ruleset-form + .settings-form-actions {
+    margin-top: 0;
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--border);
+  }
+
+  .ruleset-nested {
+    margin-left: 0.4375rem;
+    padding: 0.125rem 0 0.25rem 1.3125rem;
+    border-left: 1px solid var(--border);
+  }
+  .ruleset-nested > label:first-child {
+    margin-top: 0;
+  }
+  .ruleset-nested input[type="number"] {
+    width: 5.5rem;
+  }
+  .ruleset-nested > .choice-list {
+    margin: var(--space-4) 0 0;
+  }
+  .ruleset-nested > fieldset.choice-list > legend {
+    margin-bottom: var(--space-1);
+  }
+  .ruleset-nested > fieldset.choice-list:has([name="pr_allowed_merge_methods"]) {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-6);
+  }
+  .choice-list label[for^="pr-method-"] {
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    font-weight: 400;
+  }
+
   .ruleset-checks {
     display: grid;
     gap: var(--space-2);
+    margin-top: var(--space-4);
   }
   .ruleset-check {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    grid-template-columns: minmax(0, 1fr) minmax(0, 10rem);
     gap: var(--space-2) var(--space-3);
+    max-width: 36rem;
   }
-  .ruleset-check label {
-    margin: 0;
-    font-size: 0.8125rem;
+  .ruleset-checks .ruleset-check label {
+    margin: 0 0 var(--space-1);
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+  .ruleset-checks .ruleset-check + .ruleset-check label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .ruleset-patterns {
     display: inline-flex;
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-2);
     min-width: 0;
+  }
+
+  @media (min-width: 60rem) {
+    .ruleset-group {
+      padding-left: 14.75rem;
+    }
+    .ruleset-group > :not(legend) {
+      clear: none;
+    }
+    .ruleset-group > legend,
+    .ruleset-group > label:first-child,
+    .ruleset-group > p.ruleset-group-about {
+      float: left;
+      clear: left;
+      width: 11.75rem;
+      margin-left: -14.75rem;
+    }
+    .ruleset-group > legend,
+    .ruleset-group > label:first-child {
+      margin-bottom: 0;
+      line-height: 1.5;
+    }
+    .ruleset-group > p.ruleset-group-about {
+      margin-top: 0.375rem;
+      margin-bottom: 0;
+      line-height: 1.45;
+    }
+    .ruleset-group > label:first-child + * {
+      margin-top: 0;
+    }
+  }
+
+  @media (max-width: 30rem) {
+    .ruleset-check {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-1);
+      padding-bottom: var(--space-2);
+    }
+    .ruleset-checks .ruleset-check + .ruleset-check label {
+      position: static;
+      width: auto;
+      height: auto;
+      overflow: visible;
+      clip-path: none;
+      white-space: normal;
+    }
   }
 }

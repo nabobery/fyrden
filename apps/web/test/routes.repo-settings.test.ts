@@ -52,8 +52,10 @@ describe("the general page's rulesets", () => {
       rulesets: [{ id: 4, name: "main", enforcement: "evaluate" }],
     });
     expect(html).toContain('href="/ada/demo/settings/rules/4"');
-    expect(html).toMatch(/data-tone="draft"[^>]*>evaluate</);
-    expect(html).toMatch(/<a href="\/ada\/demo\/settings\/rules"[^>]*>Manage rulesets<\/a>/);
+    expect(html).toMatch(/data-tone="running"[^>]*>evaluate</);
+    expect(html).toMatch(
+      /<a class="button" href="\/ada\/demo\/settings\/rules"[^>]*>Manage rulesets<\/a>/,
+    );
     expect(html).not.toContain("managed through the API");
   });
 });

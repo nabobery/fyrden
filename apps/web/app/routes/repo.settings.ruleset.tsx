@@ -27,6 +27,7 @@ import {
 } from "../lib/rulesets.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.settings.ruleset";
+import "../components/identity.css";
 import "./repo.settings.css";
 
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
@@ -164,6 +165,14 @@ function Choice({
   );
 }
 
+function AgentMark() {
+  return (
+    <span className="identity ruleset-agent-mark" data-kind="agent" aria-hidden="true">
+      <span className="identity-mark" />
+    </span>
+  );
+}
+
 function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) {
   const chosen = new Set(draft.rules.map((r) => r.type));
   const pr = pullRequestParameters(draft);
@@ -185,10 +194,12 @@ function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) 
   return (
     <fieldset className="ruleset-form" disabled={!admin}>
       <legend className="visually-hidden">Ruleset</legend>
-      <label htmlFor="name">Name</label>
-      <input id="name" name="name" required maxLength={100} defaultValue={draft.name} />
+      <div className="ruleset-group">
+        <label htmlFor="name">Name</label>
+        <input id="name" name="name" required maxLength={100} defaultValue={draft.name} />
+      </div>
 
-      <fieldset className="choice-list">
+      <fieldset className="choice-list ruleset-group">
         <legend>Target</legend>
         <Choice
           id="target-branch"
@@ -209,7 +220,7 @@ function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) 
         />
       </fieldset>
 
-      <fieldset className="choice-list">
+      <fieldset className="choice-list ruleset-group">
         <legend>Enforcement</legend>
         {ENFORCEMENTS.map((e) => (
           <Choice
@@ -252,9 +263,9 @@ function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) 
         </p>
       </fieldset>
 
-      <fieldset className="choice-list">
+      <fieldset className="choice-list ruleset-group">
         <legend>Applies to</legend>
-        <p className="muted">Which kinds of principal the rules hold for.</p>
+        <p className="muted ruleset-group-about">Which kinds of principal the rules hold for.</p>
         <Choice
           id="applies-all"
           name="applies_to"
@@ -286,7 +297,16 @@ function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) 
             name="actor_types"
             value={t}
             checked={someTypes && (draft.actor_types ?? []).includes(t)}
-            label={PRINCIPAL_TEXT[t]}
+            label={
+              t === "agent" ? (
+                <>
+                  <AgentMark />
+                  {PRINCIPAL_TEXT[t]}
+                </>
+              ) : (
+                PRINCIPAL_TEXT[t]
+              )
+            }
           />
         ))}
       </fieldset>
@@ -313,7 +333,7 @@ function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) 
         </p>
       </div>
 
-      <fieldset className="choice-list">
+      <fieldset className="choice-list ruleset-group">
         <legend>Rules</legend>
         {RULE_TYPES.map((type) => (
           <Choice
@@ -330,106 +350,125 @@ function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) 
 
       <fieldset className="ruleset-group">
         <legend>Pull request requirements</legend>
-        <p className="muted">Used when “{RULE_TEXT.pull_request.label}” is on.</p>
-        <label htmlFor="pr-approvals">Required approvals</label>
-        <input
-          id="pr-approvals"
-          name="pr_required_approving_review_count"
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={10}
-          defaultValue={pr.required_approving_review_count}
-          aria-describedby="pr-approvals-hint"
-        />
-        <p id="pr-approvals-hint" className="muted">
-          From people with write access other than the author, 0 to 10.
+        <p className="muted ruleset-group-about">
+          Used when “{RULE_TEXT.pull_request.label}” is on.
         </p>
-        <div className="choice-list">
-          {PULL_REQUEST_FLAGS.map(([key, label]) => (
-            <Choice key={key} id={`pr-${key}`} name={`pr_${key}`} checked={pr[key]} label={label} />
-          ))}
-        </div>
-        <fieldset className="choice-list">
-          <legend>Allowed merge methods</legend>
-          {MERGE_METHODS.map((m) => (
-            <Choice
-              key={m}
-              id={`pr-method-${m}`}
-              name="pr_allowed_merge_methods"
-              value={m}
-              checked={pr.allowed_merge_methods.includes(m)}
-              label={m}
-            />
-          ))}
-        </fieldset>
-        <fieldset className="choice-list ruleset-agents">
-          <legend>Agent reviews</legend>
-          <Choice
-            id="pr-allow_agent_approvals"
-            name="pr_allow_agent_approvals"
-            checked={pr.allow_agent_approvals}
-            label="Count reviews by agents"
-            hint={
-              <>
-                Off (the default), only people's reviews count:{" "}
-                <strong>
-                  an agent's approval does not count, and neither does an agent's request for
-                  changes
-                </strong>
-                . On, an agent's review counts as its person's, so a person's own agents cannot
-                approve that person's pull request.
-              </>
-            }
+        <div className="ruleset-nested">
+          <label htmlFor="pr-approvals">Required approvals</label>
+          <input
+            id="pr-approvals"
+            name="pr_required_approving_review_count"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={10}
+            defaultValue={pr.required_approving_review_count}
+            aria-describedby="pr-approvals-hint"
           />
-        </fieldset>
+          <p id="pr-approvals-hint" className="muted">
+            From people with write access other than the author, 0 to 10.
+          </p>
+          <div className="choice-list">
+            {PULL_REQUEST_FLAGS.map(([key, label]) => (
+              <Choice
+                key={key}
+                id={`pr-${key}`}
+                name={`pr_${key}`}
+                checked={pr[key]}
+                label={label}
+              />
+            ))}
+          </div>
+          <fieldset className="choice-list">
+            <legend>Allowed merge methods</legend>
+            {MERGE_METHODS.map((m) => (
+              <Choice
+                key={m}
+                id={`pr-method-${m}`}
+                name="pr_allowed_merge_methods"
+                value={m}
+                checked={pr.allowed_merge_methods.includes(m)}
+                label={m}
+              />
+            ))}
+          </fieldset>
+          <fieldset className="choice-list ruleset-agents">
+            <legend>Agent reviews</legend>
+            <Choice
+              id="pr-allow_agent_approvals"
+              name="pr_allow_agent_approvals"
+              checked={pr.allow_agent_approvals}
+              label={
+                <>
+                  <AgentMark />
+                  Count reviews by agents
+                </>
+              }
+              hint={
+                <>
+                  Off (the default), only people's reviews count:{" "}
+                  <strong>
+                    an agent's approval does not count, and neither does an agent's request for
+                    changes
+                  </strong>
+                  . On, an agent's review counts as its person's, so a person's own agents cannot
+                  approve that person's pull request.
+                </>
+              }
+            />
+          </fieldset>
+        </div>
       </fieldset>
 
       <fieldset className="ruleset-group">
         <legend>Required status checks</legend>
-        <p className="muted">
+        <p className="muted ruleset-group-about">
           Used when “{RULE_TEXT.required_status_checks.label}” is on. Names compare without case; a
           publisher is <code>ci</code> for Fyrden's own runs or the id of the agent that posts the
           check (left empty, any).
         </p>
-        <div className="ruleset-checks">
-          {checkRows.map((c, i) => (
-            <div className="ruleset-check" key={c.key}>
-              <div>
-                <label htmlFor={`check-context-${i}`}>Check {i + 1} name</label>
-                <input
-                  id={`check-context-${i}`}
-                  name="check_context"
-                  spellCheck={false}
-                  defaultValue={c.context}
-                />
+        <div className="ruleset-nested">
+          <div className="ruleset-checks">
+            {checkRows.map((c, i) => (
+              <div className="ruleset-check" key={c.key}>
+                <div>
+                  <label htmlFor={`check-context-${i}`}>Check {i + 1} name</label>
+                  <input
+                    id={`check-context-${i}`}
+                    name="check_context"
+                    className="mono"
+                    spellCheck={false}
+                    defaultValue={c.context}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`check-source-${i}`}>Check {i + 1} publisher</label>
+                  <input
+                    id={`check-source-${i}`}
+                    name="check_integration_id"
+                    className="mono"
+                    spellCheck={false}
+                    defaultValue={c.integration_id}
+                  />
+                </div>
               </div>
-              <div>
-                <label htmlFor={`check-source-${i}`}>Check {i + 1} publisher</label>
-                <input
-                  id={`check-source-${i}`}
-                  name="check_integration_id"
-                  spellCheck={false}
-                  defaultValue={c.integration_id}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-        <p className="muted">Save to get more empty rows. A row with no name is left out.</p>
-        <div className="choice-list">
-          <Choice
-            id="checks-strict"
-            name="checks_strict"
-            checked={checks?.strict_required_status_checks_policy ?? true}
-            label="Require the branch to be up to date before merging"
-          />
-          <Choice
-            id="checks-create"
-            name="checks_do_not_enforce_on_create"
-            checked={checks?.do_not_enforce_on_create ?? false}
-            label="Skip these checks when a branch is created"
-          />
+            ))}
+          </div>
+          <p className="muted">Save to get more empty rows. A row with no name is left out.</p>
+          <div className="choice-list">
+            <Choice
+              id="checks-strict"
+              name="checks_strict"
+              checked={checks?.strict_required_status_checks_policy ?? true}
+              label="Require the branch to be up to date before merging"
+            />
+            <Choice
+              id="checks-create"
+              name="checks_do_not_enforce_on_create"
+              checked={checks?.do_not_enforce_on_create ?? false}
+              label="Skip these checks when a branch is created"
+            />
+          </div>
         </div>
       </fieldset>
     </fieldset>

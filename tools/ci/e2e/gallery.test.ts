@@ -64,6 +64,8 @@ interface Screen {
   readonly signedIn: boolean;
   readonly forcedColors?: boolean;
   readonly drawn?: (page: Page) => Promise<void>;
+  /** Data only this screen shows, made once before its first capture. */
+  readonly seeded?: () => Promise<void>;
 }
 
 const R = `/${OWNER}/${REPO}`;
@@ -183,6 +185,36 @@ const SCREENS: readonly Screen[] = [
     title: () => "CLI and SDK · Docs · Fyrden",
     heading: "CLI and SDK",
     signedIn: false,
+    forcedColors: true,
+  },
+  {
+    name: "repo-settings",
+    path: () => `${R}/settings`,
+    title: () => `Settings · ${IN_REPO}`,
+    signedIn: true,
+    seeded: async () => {
+      const rulesets = `/repos/${OWNER}/${REPO}/rulesets`;
+      await stack.rest("POST", rulesets, {
+        name: "Keep release branches",
+        enforcement: "active",
+        target: "branch",
+        conditions: { ref_name: { include: ["refs/heads/release/*"], exclude: [] } },
+        rules: [{ type: "deletion" }, { type: "non_fast_forward" }],
+      });
+      await stack.rest("POST", rulesets, {
+        name: "Version tags",
+        enforcement: "evaluate",
+        target: "tag",
+        conditions: { ref_name: { include: ["refs/tags/v*"], exclude: [] } },
+        rules: [{ type: "deletion" }],
+      });
+    },
+  },
+  {
+    name: "ruleset-new",
+    path: () => `${R}/settings/rules/new`,
+    title: () => `New ruleset · Rulesets · ${IN_REPO}`,
+    signedIn: true,
     forcedColors: true,
   },
 ];
@@ -387,6 +419,7 @@ async function capture(screen: Screen, viewport: Viewport, look: Look): Promise<
 describe("the screenshot gallery", () => {
   for (const screen of SCREENS)
     it(`captures ${screen.name}`, { timeout: 600_000 }, async () => {
+      await screen.seeded?.();
       for (const { name: viewport } of VIEWPORTS) {
         const { page } = tabOf(viewport, screen.signedIn);
         for (const colorScheme of SCHEMES) {
