@@ -351,11 +351,13 @@ jobs:
         env:
           RUNNER_VERSION: "6.0.0"
         run: pnpm --filter @fyrden/ci-tools test:runner
+      # raw-live-logs.test.ts drives the runner protocol from a scripted
+      # runner, not the release binary, so the 6.0.0 step's run of it covers both.
       - name: gitea/runner 5.4.1
         if: success() || failure()
         env:
           RUNNER_VERSION: "5.4.1"
-        run: pnpm --filter @fyrden/ci-tools test:runner
+        run: pnpm --filter @fyrden/ci-tools test:runner --exclude runner/raw-live-logs.test.ts
       - name: Workflow corpus on gitea/runner 6.0.0
         if: success() || failure()
         env:

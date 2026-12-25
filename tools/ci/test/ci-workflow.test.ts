@@ -677,3 +677,22 @@ describe("check's API shard report check", () => {
     expect(present([1, 2, 3, 4].filter((shard) => shard !== missing))).toBe(false);
   });
 });
+
+describe("the runner job's releases", () => {
+  const runOf = (version: string) =>
+    job("runner").steps?.find(
+      ({ env, run }) => env?.RUNNER_VERSION === version && run?.includes("test:runner"),
+    )?.run;
+
+  it("runs every runner file on 6.0.0 and all but the release-independent one on 5.4.1", () => {
+    expect(runOf("6.0.0")).toBe("pnpm --filter @fyrden/ci-tools test:runner");
+    expect(runOf("5.4.1")).toBe(
+      "pnpm --filter @fyrden/ci-tools test:runner --exclude runner/raw-live-logs.test.ts",
+    );
+  });
+
+  it("keeps raw-live-logs.test.ts independent of the release it is left out for", () => {
+    const test = readFileSync(resolve(root, "tools/ci/runner/raw-live-logs.test.ts"), "utf8");
+    expect(test).not.toMatch(/RUNNER_VERSION|runnerVersion|\.\/binary(\.ts|\.js)?["']/);
+  });
+});
