@@ -891,6 +891,61 @@ describe("the web UI", () => {
         const box = await button.boundingBox();
         expect(box?.height ?? 0, `${name} signed out`).toBeGreaterThanOrEqual(24);
       }
+
+      const headerTargets = [
+        banner.getByRole("link", { name: "Fyrden" }),
+        ...["System", "Light", "Dark"].map((name) =>
+          scheme.getByRole("button", { name, exact: true }),
+        ),
+        banner.getByRole("link", { name: "Sign in" }),
+      ];
+      const headerBoxes = async () => {
+        const boxes = [];
+        for (const target of headerTargets) {
+          const box = await target.boundingBox();
+          if (!box) throw new Error("a signed-out header target has no box");
+          boxes.push(box);
+        }
+        return boxes;
+      };
+      for (const width of [420, 390, 380]) {
+        await tab.setViewportSize({ width, height: 800 });
+        const centres = (await headerBoxes()).map((box) => box.y + box.height / 2);
+        expect(
+          Math.max(...centres) - Math.min(...centres),
+          `the signed-out header on one row at ${width} px (vertical centres ${centres.join(", ")})`,
+        ).toBeLessThanOrEqual(1);
+      }
+      await tab.setViewportSize({ width: 320, height: 800 });
+      expect(
+        await tab.evaluate<boolean>("document.documentElement.scrollWidth <= window.innerWidth"),
+        "the signed-out header at 320 px stays within the window",
+      ).toBe(true);
+      const narrow = await headerBoxes();
+      for (const [i, box] of narrow.entries()) {
+        const target = headerTargets[i];
+        if (!target) throw new Error(`no header target ${i}`);
+        const minHeight = await target.evaluate((element) => {
+          const view = element.ownerDocument.defaultView;
+          if (!view) throw new Error("no window");
+          return Number.parseFloat(view.getComputedStyle(element).minHeight);
+        });
+        expect(box.width, `header target ${i} wide enough at 320 px`).toBeGreaterThanOrEqual(24);
+        expect(minHeight, `header target ${i} keeps a minimum height`).toBeGreaterThanOrEqual(24);
+        expect(
+          box.height,
+          `header target ${i} as tall as its minimum at 320 px`,
+        ).toBeGreaterThanOrEqual(minHeight - 0.5);
+        for (const other of narrow.slice(i + 1)) {
+          const across =
+            Math.min(box.x + box.width, other.x + other.width) - Math.max(box.x, other.x);
+          const down =
+            Math.min(box.y + box.height, other.y + other.height) - Math.max(box.y, other.y);
+          expect(across > 1 && down > 1, `header target ${i} overlaps another at 320 px`).toBe(
+            false,
+          );
+        }
+      }
     } finally {
       await close();
     }

@@ -6,6 +6,7 @@ import type { Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   accessible as axe,
+  composerActionsOutOfOrder,
   crowdedLabelChips,
   holdRoute,
   LAYOUT_LABELS,
@@ -1047,6 +1048,10 @@ describe("issues in the web UI", () => {
         if (!column || !side) throw new Error("no layout");
         if (width === 1280) expect(side.x).toBeGreaterThan(column.x + column.width);
         else expect(side.y).toBeGreaterThanOrEqual(column.y + column.height);
+        expect(
+          await composerActionsOutOfOrder(page, width === 1280 ? "right" : "left"),
+          `composer actions at ${width}px`,
+        ).toEqual([]);
         await page.locator("#comment-body").fill(`Said at ${width} pixels.`);
         await page.getByRole("button", { name: "Comment", exact: true }).click();
         await see(statusOf(page)).toHaveText("Comment added.");

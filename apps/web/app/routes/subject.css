@@ -44,8 +44,8 @@
   }
   .composer-actions {
     display: flex;
-    flex-flow: row-reverse wrap;
-    justify-content: flex-start;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: var(--space-2);
     margin: var(--space-3) 0 0;
@@ -67,6 +67,9 @@
     margin: var(--space-2) 0;
   }
   @media (max-width: 43.74rem) {
+    .composer-actions {
+      justify-content: flex-start;
+    }
     .composer-hint {
       text-align: left;
     }

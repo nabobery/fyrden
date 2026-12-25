@@ -16,6 +16,7 @@ import { eventually } from "./forge.js";
 import {
   accessible,
   accessibleInEveryTheme,
+  composerActionsOutOfOrder,
   crowdedLabelChips,
   holdRoute,
   LAYOUT_LABELS,
@@ -1650,6 +1651,10 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
         if (!column || !side) throw new Error("no layout");
         if (width === 1280) expect(side.x).toBeGreaterThan(column.x + column.width);
         else expect(side.y).toBeGreaterThanOrEqual(column.y + column.height);
+        expect(
+          await composerActionsOutOfOrder(page, width === 1280 ? "right" : "left"),
+          `composer actions at ${width}px`,
+        ).toEqual([]);
         await visit(page, `${stack.origin}/${handle}/${name}/pulls`);
         const list = main.getByRole("list", { name: "Pull requests" });
         await see(list.getByRole("link", { name: title })).toBeVisible();
