@@ -177,11 +177,13 @@ const MOUNTS: readonly Mount[] = [
     test: "unsubscribe.test.ts",
   },
   {
-    routes: [
-      "GET /:owner/:repo/info/refs",
-      "POST /:owner/:repo/git-upload-pack",
-      "POST /:owner/:repo/git-receive-pack",
-    ],
+    routes: ["GET /:owner/:repo/info/refs", "POST /:owner/:repo/git-upload-pack"],
+    handlers: 2,
+    auth: "git smart HTTP: a token as HTTP Basic or bearer, and the repository's contents permission; with no credential, a public repository where the deployment serves anonymous git",
+    test: "anonymous.reads.test.ts",
+  },
+  {
+    routes: ["POST /:owner/:repo/git-receive-pack"],
     auth: "git smart HTTP: a token as HTTP Basic or bearer, and the repository's contents permission",
     test: "git-http.test.ts",
   },

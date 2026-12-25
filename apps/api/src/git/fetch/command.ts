@@ -1,7 +1,7 @@
 import { currentInvocation, type Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { parseFetchArgs } from "@fyrden/git-core";
 import type { RepoEntry } from "../../repos/directory.js";
-import { REPO_NOT_FOUND } from "../auth.js";
+import { type PublicOnly, publicOnlyRefusal } from "../auth.js";
 import { type GitContext, gitError, gitText } from "../http.js";
 import { contentType, NO_CACHE_HEADERS } from "../protocol.js";
 import { workersPlan } from "./mode.js";
@@ -30,7 +30,7 @@ export async function fetchCommand(
   rawArgs: readonly Uint8Array[],
   runCommit?: string,
   grant?: FetchPlanRequest["grant"],
-  publicGen?: number,
+  publicOnly?: PublicOnly,
 ): Promise<Response> {
   const args = parseFetchArgs(rawArgs);
   const plan = workersPlan(c.env);
@@ -45,7 +45,7 @@ export async function fetchCommand(
     holder: c.get("requestId") ?? "unknown",
     ...(runCommit !== undefined && { extraTips: [runCommit] }),
     ...(grant && { grant }),
-    ...(publicGen !== undefined && { publicGen }),
+    ...(publicOnly && { publicGen: publicOnly.gen }),
   })) as FetchPlanReply;
 
   metrics.count("git.fetch.calls", { where: "do", kind: "r2" }, reply.calls.r2);
@@ -57,7 +57,7 @@ export async function fetchCommand(
   }
   if (!reply.ok) {
     metrics.count("git.fetch", { request: "refused", plan: "none", mode, cached: "false" });
-    if (reply.notFound) return gitText(c, 404, REPO_NOT_FOUND);
+    if (reply.notFound) return publicOnlyRefusal(c, publicOnly);
     return gitError(SERVICE, reply.message);
   }
   metrics.count("git.fetch", {

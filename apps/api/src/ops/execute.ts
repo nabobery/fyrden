@@ -21,11 +21,38 @@ import {
   startIdempotent,
 } from "../rest/idempotency.js";
 
+/**
+ * Who calls an operation: a verified credential, or (where the deployment
+ * serves anonymous reads) no credential at all, known only by its address.
+ */
+export type OpCaller =
+  | { readonly kind: "token"; readonly auth: TokenRecord; readonly authState: AuthState }
+  | { readonly kind: "anonymous"; readonly clientIp: string };
+
+/** What an operation handler for an anonymous caller receives: no credential to act on. */
+export interface AnonymousOpContext {
+  env: Env;
+  log: Logger;
+  metrics: Metrics;
+  requestId: string;
+  requestHost: string;
+  requestOrigin: string;
+  caller: Extract<OpCaller, { kind: "anonymous" }>;
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+export type AnonymousOpHandler<D extends OperationDef> = (
+  ctx: AnonymousOpContext,
+  input: Input<D>,
+) => Promise<Output<D>>;
+
 /** What every operation handler receives, whichever surface (REST or MCP) called it. */
 export interface OpContext {
   env: Env;
   auth: TokenRecord;
   authState: AuthState;
+  /** The client's address as Cloudflare saw it (`CF-Connecting-IP`). Absent without one. */
+  clientIp?: string;
   log: Logger;
   metrics: Metrics;
   requestId: string;
@@ -140,7 +167,7 @@ export class OperationError extends Error {
 }
 
 function fail(
-  ctx: OpContext,
+  ctx: Pick<OpContext, "requestId">,
   status: number,
   code: string,
   detail: string,
@@ -415,4 +442,37 @@ export async function executeOperation(
   }
   if (claim) await finishIdempotent(ctx.env, claim, outcomeOf(op, result), ctx.metrics);
   return result;
+}
+
+/**
+ * Runs an operation for an anonymous caller, whom the surface already let
+ * in (the deployment serves anonymous reads, and the client's address was
+ * under its limit). Only a read that declares `publicRead` and has an
+ * anonymous handler runs; the handler answers from the repository object
+ * whether the repository is public now. No token's budget, permission or
+ * principal type applies, since there is none.
+ */
+export async function executeAnonymousOperation(
+  op: OperationDef,
+  handler: AnonymousOpHandler<OperationDef> | undefined,
+  ctx: AnonymousOpContext,
+  rawInput: unknown,
+): Promise<OpResult> {
+  if (handler === undefined || op.method !== "GET" || op.publicRead !== true)
+    return fail(ctx, 401, "unauthenticated", "A token is required.");
+  const input = op.input.safeParse(rawInput);
+  if (!input.success) {
+    const detail = input.error.issues
+      .map((i) => `${i.path.join(".") || "input"}: ${i.message}`)
+      .join("; ");
+    return fail(ctx, 422, "invalid_input", detail);
+  }
+  try {
+    return success(op, await handler(ctx, input.data));
+  } catch (error) {
+    if (!(error instanceof OperationError)) throw error;
+    return fail(ctx, error.status, error.code, error.message, {
+      ...(error.retryAfter !== undefined && { retryAfter: error.retryAfter }),
+    });
+  }
 }

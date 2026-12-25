@@ -1862,6 +1862,40 @@ not spent. Counts are approximate and per Cloudflare location (verified:
 | `write` | 120 a minute (`RATE_LIMIT_WRITE`) | Most writes, issue and comment creates among them, and job log pages | Default |
 | `expensive` | 20 a minute (`RATE_LIMIT_EXPENSIVE`) | Opening a pull request, dispatching a workflow, merging, reading and resolving conflicts, updating a branch, blame, imports, starting organization exports, generating from a template, transfers, deleting repositories in bulk, and the administrators' repairs, replays, restore reconciliation, rewraps and search rebuilds | Proposed |
 
+### Anonymous reads
+
+A deployment serves no request without a credential unless it turns that
+on, as a self-hosted opt-in; no hosted or Free demo does. Two settings, each
+alone (see Configuration variables):
+
+- `FYRDEN_ANONYMOUS_READS=on`: `GET /repos/{owner}/{repo}` of a public
+  repository, with no credential at all, answers its summary, with
+  `Cache-Control: no-store`. No other operation is served anonymously; they
+  answer 401 as without the setting.
+- `FYRDEN_ANONYMOUS_GIT=on`: git fetch and clone (`git-upload-pack`) of a
+  public repository with no credential. Apart from the API setting because a
+  pack costs far more CPU than an API read.
+
+A request counts as anonymous only with no `Authorization` header and no
+session header: a credential presented, valid or not, is checked and refused
+as before. One without a client address (`CF-Connecting-IP`) is never served
+anonymously. Before anything reads storage, each address takes one request
+from its own bucket; past it, 429 `rate_limited` with `Retry-After: 60`.
+Whether a repository is public is asked of its repository object on every
+request, never taken from a cached directory entry. A private repository and
+a missing one answer the same: 404 `repo_not_found` from the API, and from
+git the 401 challenge a request with no credential always gets (git sends
+its credentials only after a 401, so a 404 would stop a signed-in clone of a
+private repository). Anonymous reads are charged to the repository's owner.
+
+The limit counts per Cloudflare location, not across the deployment: it
+bounds one client's rate, not the deployment's spend (verified:
+[Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)).
+
+| Limit | Value | Kind |
+|---|---|---|
+| Anonymous requests per client address (API and git together) | 60 a minute (`RATE_LIMIT_ANONYMOUS`) | Proposed |
+
 ## Idempotent requests
 
 A REST write (any method but GET) sent with an `Idempotency-Key` header runs
@@ -1898,6 +1932,8 @@ and the default applies.
 | Variable | Default | Minimum | What it controls |
 |---|---|---|---|
 | `FYRDEN_PLAN` | unset (Free) | | `paid` selects Paid serving; anything else is Free. `fyrden deploy --plan` sets it |
+| `FYRDEN_ANONYMOUS_READS` | unset (off) | | `on` serves a public repository's summary through the API with no credential (see Anonymous reads). Proposed |
+| `FYRDEN_ANONYMOUS_GIT` | unset (off) | | `on` serves git fetch and clone of a public repository with no credential (see Anonymous reads). Proposed |
 | `FYRDEN_INTERNAL_CALLS` | 1,000 | 1,000 | Paid only (ignored on Free): calls to D1, R2, Durable Objects and queues one invocation may make, up to 10,000,000. `fyrden deploy --plan paid --internal-calls` sets it (see Subrequest budgets) |
 | `FYRDEN_DISCRETIONARY_DAILY` | Free: a fifth of each daily limit; Paid: uncapped | | The daily allowance of watched activity, `resource=n,…` (see Discretionary work). `fyrden deploy --discretionary` sets it |
 | `FYRDEN_COST_BUDGET_USD`, `FYRDEN_ACCOUNT_COST_BUDGET_USD` | unset (none) | | Monthly cost budgets in US dollars, the deployment's and each account's, that the hourly check alerts at 50, 80 and 100% of (see [Budget alerts](monitoring.md#budget-alerts)). Unlike the variables above, each is a decimal amount (up to 12 places), and only `fyrden deploy --cost-budget` and `--account-cost-budget` set them: a value in `apps/api/wrangler.jsonc` is dropped at deploy. An amount not above zero, or a value that is not a string, is ignored with a warning |

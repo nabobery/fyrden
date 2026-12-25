@@ -8,12 +8,16 @@ import {
 } from "@fyrden/api-contract";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { ContentfulStatusCode, StatusCode } from "hono/utils/http-status";
+import { admitAnonymous, anonymousReads, clientIpOf } from "../anonymous/access.js";
+import { ANONYMOUS_HANDLERS } from "../anonymous/operations.js";
 import { MAX_JSON_BODY_BYTES, readBoundedBody } from "../http/body.js";
 import { NO_STORE, notModified } from "../http/cache.js";
 import { problem, problemResponse } from "../http/problem.js";
-import { type AuthVariables, requireAuth } from "../middleware/auth.js";
+import { type AuthVariables, requireAuth, SESSION_HEADER } from "../middleware/auth.js";
 import { bearerChallenge } from "../oauth/resources.js";
 import {
+  type AnonymousOpContext,
+  executeAnonymousOperation,
   executeOperation,
   type OpContext,
   type OpHandler,
@@ -35,10 +39,12 @@ type AppContext = Context<{ Bindings: Env; Variables: AuthVariables }>;
 
 export function opContext(c: AppContext): OpContext {
   const originHeader = c.req.header("Origin");
+  const clientIp = clientIpOf(c);
   return {
     env: c.env,
     auth: c.get("auth"),
     authState: c.get("authState"),
+    ...(clientIp !== undefined && { clientIp }),
     log: c.get("log"),
     metrics: c.get("metrics"),
     requestId: c.get("requestId"),
@@ -241,6 +247,69 @@ const noStoreWhenAsked =
     if (op.noStore) c.res.headers.set("Cache-Control", "private, no-store");
   };
 
+function anonymousContext(c: AppContext, clientIp: string): AnonymousOpContext {
+  return {
+    env: c.env,
+    log: c.get("log"),
+    metrics: c.get("metrics"),
+    requestId: c.get("requestId"),
+    requestHost: new URL(c.req.url).hostname,
+    requestOrigin: new URL(c.req.url).origin,
+    caller: { kind: "anonymous", clientIp },
+    waitUntil: (p) => c.executionCtx.waitUntil(p),
+  };
+}
+
+/**
+ * An operation an anonymous caller may make, where the deployment serves
+ * anonymous reads (`anonymousReads`): a request with no credential at all
+ * (no `Authorization`, no session header) and a client address runs it
+ * anonymously, after that address's limit and before any storage read.
+ * Anything else goes on to `requireAuth`, as without the setting: a
+ * credential presented, valid or not, is never taken as anonymous.
+ */
+const anonymousWhenAllowed =
+  (op: OperationDef): MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> =>
+  async (c, next) => {
+    const handler = ANONYMOUS_HANDLERS[op.id];
+    if (handler === undefined || !anonymousRequest(c)) return next();
+    const clientIp = clientIpOf(c);
+    if (clientIp === undefined) return next();
+    if (!(await admitAnonymous(c.env, clientIp)))
+      return problem(c, 429, "rate_limited", "Too many requests from this address.", {
+        "Retry-After": "60",
+      });
+    const read = await readInput(c, op);
+    if (!read.ok) return problem(c, read.status, read.code, read.detail);
+    const result = await executeAnonymousOperation(
+      op,
+      handler,
+      anonymousContext(c, clientIp),
+      read.input,
+    );
+    return respond(c, op, result);
+  };
+
+/**
+ * A GET with no credential at all where the deployment serves anonymous
+ * reads: a malformed `Authorization` or session header is no anonymous
+ * request, nor is a HEAD.
+ */
+const anonymousRequest = (c: AppContext) =>
+  c.req.method === "GET" &&
+  c.req.header("Authorization") === undefined &&
+  c.req.header(SESSION_HEADER) === undefined &&
+  anonymousReads(c.env);
+
+/** An anonymous request's answer is never stored: success, refusal or failure. */
+const anonymousNoStore =
+  (op: OperationDef): MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> =>
+  async (c, next) => {
+    await next();
+    if (ANONYMOUS_HANDLERS[op.id] !== undefined && anonymousRequest(c))
+      for (const [name, value] of Object.entries(NO_STORE)) c.res.headers.set(name, value);
+  };
+
 export function mountRest(app: Hono<{ Bindings: Env; Variables: AuthVariables }>): void {
   app.get(`${API_PREFIX}/openapi.json`, (c) =>
     c.json(
@@ -265,6 +334,8 @@ export function mountOperation(
     op.method,
     [API_PREFIX + path, API_V3_PREFIX + path],
     noStoreWhenAsked(op),
+    anonymousNoStore(op),
+    anonymousWhenAllowed(op),
     requireAuth("by-method", "api", gitTransport(op)),
     async (c) => {
       // Before the body or its key are looked at (as the executor would, after them).

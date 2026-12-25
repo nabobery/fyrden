@@ -236,15 +236,24 @@ export async function answerFetchPlan(
   try {
     return await planFetchInRepo(deps, request);
   } catch (error) {
-    if (error instanceof MemoryWaitTimeoutError) {
-      createLogger({ do: "RepoDO" }).warn("fetch plan waited too long for memory", { error });
-      return { ok: false, message: `upload-pack: ${error.message}`, calls: { r2: 0, cacheApi: 0 } };
-    }
-    createLogger({ do: "RepoDO" }).error("fetch plan failed", { error });
+    const timedOut = error instanceof MemoryWaitTimeoutError;
+    const log = createLogger({ do: "RepoDO" });
+    if (timedOut) log.warn("fetch plan waited too long for memory", { error });
+    else log.error("fetch plan failed", { error });
+    const calls = { r2: 0, cacheApi: 0 };
+    // Read only because it was public, and not public at that count now: as for a missing one.
+    if (
+      request.publicGen !== undefined &&
+      (deps.publicGeneration?.() ?? null) !== request.publicGen
+    )
+      return { ok: false, message: "Repository not found.", calls, notFound: true };
     return {
       ok: false,
-      message: "upload-pack: the server could not plan this fetch",
-      calls: { r2: 0, cacheApi: 0 },
+      message:
+        error instanceof MemoryWaitTimeoutError
+          ? `upload-pack: ${error.message}`
+          : "upload-pack: the server could not plan this fetch",
+      calls,
     };
   }
 }

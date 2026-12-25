@@ -1628,6 +1628,23 @@ export class RepoDO extends MigratingDO {
   }
 
   /**
+   * `details()` and the owner it has now, while the repository is public, for
+   * a caller with no role (whom its owner pays for); null otherwise.
+   */
+  async publicDetails(): Promise<
+    (RepoDetails & { readonly ownerId: string; readonly publicGen: number }) | null
+  > {
+    if (this.#gone()) return null;
+    return this.#measured("publicDetails", async () => {
+      await this.checkEpoch();
+      const ownerId = this.events.ownerId();
+      const publicGen = this.#publicGeneration();
+      if (publicGen === null || ownerId === undefined) return null;
+      return { ...this.details(), ownerId, publicGen };
+    });
+  }
+
+  /**
    * `principalId`'s role on the repository for a read or a write (its ACL
    * snapshot, pulled again past its window; null when none is usable).
    * `directoryOwner` (the owner the directory named) counts only for an
