@@ -282,7 +282,9 @@ async function refusedBeforeScripts(number: number, path: string, text: string):
 }
 
 beforeAll(async () => {
-  stack = await startWebStack(handle, { rateLimits: { RATE_LIMIT_EXPENSIVE: 1_000 } });
+  stack = await startWebStack(handle, {
+    rateLimits: { RATE_LIMIT_EXPENSIVE: 1_000, RATE_LIMIT_READ: 1_000, RATE_LIMIT_WRITE: 1_000 },
+  });
   page = stack.page;
   await stack.rest("POST", "/user/repos", { name });
   const { token } = await stack.rest<{ token: string }>("POST", "/user/git-tokens", {});
