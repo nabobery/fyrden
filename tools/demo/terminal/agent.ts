@@ -6,7 +6,6 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 
 export interface AgentSession {
   readonly client: Client;
-  /** The scopes the delegated token carries. */
   readonly scope: string;
   /** A tool's structured answer; an error answer throws with its text. */
   call<T = Record<string, unknown>>(name: string, args: Record<string, unknown>): Promise<T>;

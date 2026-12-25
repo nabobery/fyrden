@@ -1,7 +1,6 @@
 import { data, Link } from "react-router";
-import socialPreview from "../../../../docs/assets/social-preview.png";
 import { pageOfSource, pageUrl, twinUrl } from "../lib/docs.js";
-import { docPageAt, docs } from "../lib/docs.server.js";
+import { docPageAt, docs, socialPreviewAt } from "../lib/docs.server.js";
 import { docsHead } from "../lib/docs-head.js";
 import type { Route } from "./+types/docs";
 import "./docs.css";
@@ -17,7 +16,7 @@ export function loader({ params, request }: Route.LoaderArgs) {
     url: pageUrl(page.page),
     canonical: `${origin}${pageUrl(page.page)}`,
     twin: `${origin}${twinUrl(page.source)}`,
-    image: new URL(socialPreview, origin).href,
+    image: socialPreviewAt(origin).href,
     nav: [
       { url: pageUrl(""), label: "Contents" },
       ...docs.nav.map((n) => ({ url: pageUrl(pageOfSource(n.source)), label: n.label })),

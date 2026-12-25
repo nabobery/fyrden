@@ -56,6 +56,7 @@ export const SCREENS: readonly Screen[] = [
     path: () => `${R}/agents`,
     title: () => `Agents · ${OWNER}/${REPO} · Fyrden`,
     drawn: (page) => see(page.locator(".repo-audit-action").first()).toBeVisible(),
+    until: "li.ruled-row",
     maxHeight: 1100,
   },
   {

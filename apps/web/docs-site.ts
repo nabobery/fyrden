@@ -152,17 +152,25 @@ export function renderDoc(source: string, from: string, sources: ReadonlySet<str
 
 const DESCRIPTION_MAX = 160;
 
-/** The first paragraph of a rendered page as plain text, cut at a word to `DESCRIPTION_MAX`. */
+/**
+ * The first paragraph with text of a rendered page, as plain text cut at a word to
+ * `DESCRIPTION_MAX` characters. micromark leaves only the four named entities in text.
+ */
 function descriptionOf(html: string): string {
-  const paragraph = /<p>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
-  const text = textOf(paragraph)
-    .replace(/&(?:amp|lt|gt|quot);/g, (e) => ENTITIES[e] ?? e)
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
-    .replace(/\s+/g, " ")
-    .trim();
-  if (text.length <= DESCRIPTION_MAX) return text;
-  const cut = text.slice(0, DESCRIPTION_MAX - 1);
-  return `${cut.slice(0, cut.lastIndexOf(" ")).replace(/[\s,.;:]+$/, "")}…`;
+  const text =
+    [...html.matchAll(/<p>([\s\S]*?)<\/p>/g)]
+      .map(([, inner = ""]) =>
+        textOf(inner)
+          .replace(/&(?:amp|lt|gt|quot);/g, (e) => ENTITIES[e] ?? e)
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .find((t) => t !== "") ?? "";
+  const chars = Array.from(text);
+  if (chars.length <= DESCRIPTION_MAX) return text;
+  const cut = chars.slice(0, DESCRIPTION_MAX - 1).join("");
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "")}…`;
 }
 
 const etagOf = (text: string) =>

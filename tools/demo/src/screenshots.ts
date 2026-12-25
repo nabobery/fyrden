@@ -11,22 +11,29 @@ import { SCREENS } from "./screens.js";
 
 /**
  * The page's height from its top to just below the last element `until` selects (its main
- * content by default), at most `max`. Read with the page scrolled to its top.
+ * content by default) that ends within `max`, and above the site's footer, so no row or line
+ * is cut through. Read with the page scrolled to its top.
  */
 const contentHeight = (page: Page, until: string, max: number) =>
   page.evaluate(
     ({ until, max }) => {
-      type Box = { getBoundingClientRect(): { bottom: number } };
+      type Box = { getBoundingClientRect(): { top: number; bottom: number } };
       const { document } = globalThis as unknown as {
         document: {
           querySelectorAll(s: string): ArrayLike<Box>;
+          querySelector(s: string): Box | null;
           documentElement: { scrollHeight: number };
         };
       };
-      const found = document.querySelectorAll(until);
-      const last = found[found.length - 1];
-      const bottom = last ? last.getBoundingClientRect().bottom + 32 : Number.POSITIVE_INFINITY;
-      return Math.ceil(Math.min(max, bottom, document.documentElement.scrollHeight));
+      const pad = 32;
+      const boxes = Array.from(document.querySelectorAll(until), (e) => e.getBoundingClientRect());
+      const last = boxes.findLastIndex((b) => b.bottom + pad <= max);
+      const next = boxes[last + 1]?.top ?? Number.POSITIVE_INFINITY;
+      const end = last >= 0 ? Math.min((boxes[last]?.bottom ?? 0) + pad, next) : max;
+      const footer = document.querySelector("footer.site")?.getBoundingClientRect().top;
+      return Math.ceil(
+        Math.min(end, footer ?? Number.POSITIVE_INFINITY, document.documentElement.scrollHeight),
+      );
     },
     { until, max },
   );

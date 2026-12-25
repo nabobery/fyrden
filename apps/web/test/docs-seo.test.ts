@@ -49,6 +49,26 @@ describe("a docs page's description", () => {
     expect(description).toMatch(/^word word .* word…$/);
   });
 
+  const describedAs = (body: string) =>
+    buildSite(files({ "README.md": `# Docs\n\n${body}\n` })).pages[0]?.description;
+
+  it("decodes each entity once, leaving text that merely looks like one", () => {
+    expect(describedAs("Write `&#65;` or `&amp;` or `&#1114112;` literally.")).toBe(
+      "Write &#65; or &amp; or &#1114112; literally.",
+    );
+  });
+
+  it("skips a first paragraph with no text, such as an image alone", () => {
+    expect(describedAs("![Fyrden](logo.svg)\n\nThe real lead.")).toBe("The real lead.");
+  });
+
+  it("cuts long text with no space, and never inside a character", () => {
+    expect(describedAs("x".repeat(200))).toBe(`${"x".repeat(159)}…`);
+    const cut = describedAs(`${"a".repeat(157)}🙂${" more".repeat(10)}`) ?? "";
+    expect(cut.length).toBeLessThanOrEqual(160);
+    expect(cut).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
   it("is there, and short enough for a result snippet, on every published page", async () => {
     const site = buildSite(await readDocs(DOCS_ROOT));
     const missing = site.pages.filter((p) => !p.description || p.description.length > 160);
@@ -154,14 +174,22 @@ describe("the published pages' structure", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("gives every image a text alternative", async () => {
-    const site = buildSite(await readDocs(DOCS_ROOT));
-    const bare = site.pages.flatMap((page) =>
+  const withoutAlt = (pages: readonly { source: string; html: string }[]) =>
+    pages.flatMap((page) =>
       [...page.html.matchAll(/<img\b[^>]*>/g)]
         .filter(([tag]) => !/\salt="[^"]+"/.test(tag))
         .map(([tag]) => `${page.source}: ${tag}`),
     );
-    expect(bare).toEqual([]);
+
+  it("finds an image with no text alternative", () => {
+    const site = buildSite(
+      files({ "README.md": "# Docs\n\nLead.\n\n![](bare.png) ![Logo](named.png)\n" }),
+    );
+    expect(withoutAlt(site.pages)).toEqual(['README.md: <img src="bare.png" alt="" />']);
+  });
+
+  it("gives every image a text alternative", async () => {
+    expect(withoutAlt(buildSite(await readDocs(DOCS_ROOT)).pages)).toEqual([]);
   });
 });
 
@@ -199,6 +227,13 @@ describe("robots.txt", () => {
       "/sitemap.xml",
     ])
       expect([path, allowedBy(robots, path)]).toEqual([path, true]);
+  });
+
+  it("lets them fetch the social preview the pages advertise", () => {
+    const image = named(headOf(ORIGINS[0], "/docs/quickstart"), "property", "og:image");
+    const path = new URL(String(image)).pathname;
+    expect([path, allowedBy(robots, path)]).toEqual([path, true]);
+    expect(allowedBy(robots, `${path}x`)).toBe(false);
   });
 
   it("keeps them out of every other path: repositories, accounts, settings, the API and MCP", () => {

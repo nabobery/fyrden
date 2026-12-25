@@ -168,7 +168,7 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
       cuts.push({ from, to: Date.now() });
     }
   };
-  const say = async (line: PaneLine, pause = 260) => {
+  const say = async (line: PaneLine, pause = 220) => {
     await paneSay(pane.page, line);
     await hold(page, pause);
   };
@@ -202,7 +202,6 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
     const start = Date.now();
     await hold(page, 900);
 
-    // 1. The agent opens a three-layer stack, through the API.
     const tools = (await offscreen(() => listToolNames(agent.client))).length;
     await say({ kind: "call", tool: "tools/list", detail: "" });
     await say({ kind: "result", text: `${tools} of ${granted} tools: what the grant allows` }, 700);
@@ -259,15 +258,13 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
     await see(page.getByRole("link", { name: middle.title })).toBeVisible();
     await hold(page, 1_200);
 
-    // 2. A person reads the conversation: the agent's band and the stack strip.
     await page.getByRole("link", { name: middle.title }).click();
     await see(page.getByRole("navigation", { name: "Stack" })).toBeVisible();
     await see(page.locator('[data-by="agent"]').first()).toBeVisible();
-    await hold(page, 1_900);
+    await hold(page, 1_500);
     const keyFrameAt = Date.now();
     await hold(page, 300);
 
-    // 3. They ask for a change in a review.
     await scrollToShow(page, 'summary:has-text("Review changes")', 140);
     await page.locator("summary", { hasText: "Review changes" }).click();
     const changes = page.getByLabel("Request changes");
@@ -280,7 +277,6 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
     await see(page.getByText("Review submitted.")).toBeVisible();
     await hold(page, 1_000);
 
-    // 4. The agent reads the review, pushes the fix and answers; the conversation shows both.
     await say({ kind: "note", text: `${OWNER} asks for a change on #${middle.number}` }, 500);
     const reviews = await call<{ reviews?: { state: string }[] }>(
       "list_reviews",
@@ -308,9 +304,8 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
     await page.getByRole("link", { name: "Conversation" }).first().click();
     await see(page.getByText(/the 304 now sends/)).toBeVisible();
     await scrollToShow(page, '.thread-entry[data-by="agent"]', 260);
-    await hold(page, 1_900);
+    await hold(page, 1_500);
 
-    // 5. They land the whole stack; each layer merges in order and the list shows all three.
     await smoothScroll(page, 0);
     await say({
       kind: "human",
@@ -331,7 +326,9 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
       }
     });
     for (const layer of opened) {
-      const pull = await stack.rest<{ merged: boolean }>("GET", `${repo}/pulls/${layer.number}`);
+      const pull = await offscreen(() =>
+        stack.rest<{ merged: boolean }>("GET", `${repo}/pulls/${layer.number}`),
+      );
       if (!pull.merged) throw new Error(`#${layer.number} did not merge`);
       await say({ kind: "result", text: `#${layer.number} merged` }, 500);
     }

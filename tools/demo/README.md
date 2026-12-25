@@ -49,7 +49,7 @@ client. It makes no claim to be any particular agent product.
 |---|---|
 | `FYRDEN_DEMO_ONLY=logos,screenshots,hero,terminals` | Rebuild only these groups. The social preview is rebuilt with `hero` |
 | `FYRDEN_DEMO_DIR=<dir>` | Write somewhere other than `docs/assets` (absolute, or relative to the repository root) |
-| `FYRDEN_DEMO_KEEP=1` | Keep the scratch directory with the demo's frames and the VHS tapes, and print its path |
+| `FYRDEN_DEMO_KEEP=1` | Keep the scratch directory with the demo's frames and the VHS tapes, and print its path. The tapes hold the local stack's tokens. |
 
 Only a full run checks every file against the contract and GitHub's limits.
 

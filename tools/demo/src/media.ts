@@ -1,42 +1,57 @@
-import { spawn } from "node:child_process";
-import { readdir, writeFile } from "node:fs/promises";
+import { copyFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import sharp from "sharp";
+import { spawnOwned } from "../../ci/e2e/wrangler-dev.js";
 
 /** The programs the pipeline runs besides Node; `pnpm demo:assets` checks each first. */
 export const PROGRAMS = {
   ffmpeg: ["-version"],
+  ffprobe: ["-version"],
   img2webp: ["-version"],
   vhs: ["--version"],
 } as const;
 
+const RUN_DEADLINE_MS = 10 * 60 * 1000;
+
+/**
+ * `command`'s output once it exits 0. It runs in a process group of its own, which is ended
+ * if it outlasts `deadlineMs` or the test run ends first, so no encoder or VHS is left behind.
+ */
 export async function run(
   command: string,
   args: readonly string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; deadlineMs?: number } = {},
 ): Promise<string> {
-  return new Promise((done, fail) => {
-    const child = spawn(command, args, {
-      cwd: options.cwd,
-      env: options.env ?? process.env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-    child.stdout.on("data", (d: Buffer) => {
-      output += d;
-    });
-    child.stderr.on("data", (d: Buffer) => {
-      output += d;
-    });
-    child.on("error", (error) =>
-      fail(new Error(`${command} did not start (is it installed?): ${error.message}`)),
-    );
-    child.on("close", (code) =>
-      code === 0
-        ? done(output)
-        : fail(new Error(`${command} ${args.join(" ")} exited ${code}:\n${output.slice(-4000)}`)),
-    );
+  const { child, stop } = spawnOwned(command, args, {
+    ...(options.cwd !== undefined && { cwd: options.cwd }),
+    env: options.env ?? process.env,
   });
+  let output = "";
+  child.stdout?.on("data", (d: Buffer) => {
+    output += d;
+  });
+  child.stderr?.on("data", (d: Buffer) => {
+    output += d;
+  });
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+    return await new Promise<string>((done, fail) => {
+      deadline = setTimeout(() => {
+        fail(new Error(`${command} ran past ${options.deadlineMs ?? RUN_DEADLINE_MS} ms`));
+      }, options.deadlineMs ?? RUN_DEADLINE_MS);
+      child.on("error", (error) =>
+        fail(new Error(`${command} did not start (is it installed?): ${error.message}`)),
+      );
+      child.on("close", (code) =>
+        code === 0
+          ? done(output)
+          : fail(new Error(`${command} ${args.join(" ")} exited ${code}:\n${output.slice(-4000)}`)),
+      );
+    });
+  } finally {
+    clearTimeout(deadline);
+    await stop();
+  }
 }
 
 export async function checkPrograms(): Promise<void> {
@@ -127,8 +142,13 @@ export async function encodeWebp(
   const frames = (await readdir(scratch)).filter((f) => f.startsWith("webp-")).sort();
   const delay = String(Math.round(1000 / fps));
   const args = ["-loop", "0", "-lossy", "-q", "72", "-m", "4", "-d", delay];
-  await writeFile(join(scratch, "webp-args.txt"), [...args, ...frames, "-o", out].join("\n"));
-  await run("img2webp", [join(scratch, "webp-args.txt")], { cwd: scratch });
+  // img2webp splits its argument file at whitespace: names relative to `scratch`, none with a space.
+  await writeFile(
+    join(scratch, "webp-args.txt"),
+    [...args, ...frames, "-o", "out.webp"].join("\n"),
+  );
+  await run("img2webp", ["webp-args.txt"], { cwd: scratch });
+  await copyFile(join(scratch, "out.webp"), out);
 }
 
 export interface MediaFacts {

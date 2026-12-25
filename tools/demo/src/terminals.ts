@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { FJORD } from "../../../apps/web/app/lib/fjord.js";
 import { OWNER, REPO } from "../../ci/e2e/gallery-fixture.js";
@@ -36,7 +36,14 @@ const THEME = {
   brightWhite: bright[7],
 };
 
-function tape(output: string, env: Record<string, string>, setup: string[], script: string[]) {
+interface Tape {
+  readonly output: string;
+  readonly env: Record<string, string>;
+  readonly setup: readonly string[];
+  readonly script: readonly string[];
+}
+
+function tapeText({ output, env, setup, script }: Tape, failures: string): string {
   return [
     `Output ${vhsString(output)}`,
     `Set Shell "bash"`,
@@ -48,9 +55,12 @@ function tape(output: string, env: Record<string, string>, setup: string[], scri
     `Set TypingSpeed 38ms`,
     `Set WindowBar Colorful`,
     `Set Theme ${JSON.stringify(THEME)}`,
-    ...Object.entries(env).map(([k, v]) => `Env ${k} ${vhsString(v)}`),
+    ...Object.entries({ ...env, FAILED: failures }).map(([k, v]) => `Env ${k} ${vhsString(v)}`),
     "Hide",
-    ...setup.flatMap((line) => [`Type ${vhsString(line)}`, "Enter"]),
+    ...[`trap 'echo "$BASH_COMMAND" >> "$FAILED"' ERR`, ...setup].flatMap((line) => [
+      `Type ${vhsString(line)}`,
+      "Enter",
+    ]),
     `Type ${vhsString("export PS1='> ' && clear")}`,
     "Enter",
     "Sleep 300ms",
@@ -70,10 +80,14 @@ const typed = (command: string, after = "1.6s") => [
 
 const clear = () => ["Hide", `Type "clear"`, "Enter", "Sleep 200ms", "Show"];
 
-async function record(work: string, name: string, text: string): Promise<void> {
+/** Records `tape`, refusing the recording if any command in it failed. */
+async function record(work: string, name: string, tape: Tape): Promise<void> {
   const file = join(work, `${name}.tape`);
-  await writeFile(file, text);
+  const failures = join(work, `${name}.failed`);
+  await writeFile(file, tapeText(tape, failures));
   await run("vhs", [file], { cwd: work });
+  const failed = await readFile(failures, "utf8").catch(() => "");
+  if (failed.trim()) throw new Error(`${name}: these commands failed:\n${failed}`);
 }
 
 async function branchWithCommit(stack: WebStack, branch: string, path: string, content: string) {
@@ -90,7 +104,6 @@ async function branchWithCommit(stack: WebStack, branch: string, path: string, c
   });
 }
 
-/** terminal-mcp.gif: the MCP session of `terminal/mcp-session.ts`, as an agent of ada's. */
 export async function recordMcpSession(
   stack: WebStack,
   work: string,
@@ -115,25 +128,29 @@ export async function recordMcpSession(
   });
   const dir = join(work, "mcp");
   await mkdir(dir, { recursive: true });
-  await record(
-    dir,
-    "terminal-mcp",
-    tape(
-      output,
-      {
-        FYRDEN_URL: stack.origin,
-        AGENT_TOKEN: token,
-        GRANT_ID: grant.id,
-        ALL_TOOLS: String(allTools),
-        HEAD: head,
-      },
-      [`cd ${shellWord(join(ROOT, "tools/demo/terminal"))}`],
-      [...typed(`node ${SESSION.slice(join(ROOT, "tools/demo/terminal/").length)}`, "3s")],
-    ),
+  const done = join(dir, "session.json");
+  await record(dir, "terminal-mcp", {
+    output,
+    env: {
+      FYRDEN_URL: stack.origin,
+      AGENT_TOKEN: token,
+      GRANT_ID: grant.id,
+      ALL_TOOLS: String(allTools),
+      HEAD: head,
+      DONE: done,
+    },
+    setup: [`cd ${shellWord(join(ROOT, "tools/demo/terminal"))}`],
+    script: typed(`node ${SESSION.slice(join(ROOT, "tools/demo/terminal/").length)}`, "3s"),
+  });
+  const { pull } = JSON.parse(await readFile(done, "utf8")) as { pull: number };
+  const { comments } = await stack.rest<{ comments: unknown[] }>(
+    "GET",
+    `/repos/${OWNER}/${REPO}/issues/${pull}/comments`,
   );
+  if (comments.length !== 1)
+    throw new Error(`#${pull} has ${comments.length} comments, not the session's one`);
 }
 
-/** terminal-cli.gif: logging in, reading the repository, opening and reading a pull request, installing the skill. */
 export async function recordCli(stack: WebStack, work: string, output: string): Promise<void> {
   const head = "docs/cache-options";
   await branchWithCommit(
@@ -144,9 +161,6 @@ export async function recordCli(stack: WebStack, work: string, output: string): 
   );
   const dir = join(work, "cli");
   const bin = join(dir, "bin");
-  // A short home of its own: the CLI prints paths under it, and leaves the real home alone.
-  const home = await mkdtemp("/tmp/fyrden-");
-  const clone = join(home, REPO);
   await mkdir(bin, { recursive: true });
   await writeFile(
     join(bin, "fyrden"),
@@ -154,52 +168,62 @@ export async function recordCli(stack: WebStack, work: string, output: string): 
   );
   await chmod(join(bin, "fyrden"), 0o755);
   const { token: gitToken } = await stack.rest<{ token: string }>("POST", "/user/git-tokens", {});
-  await stack.git(
-    [
-      "clone",
-      "-q",
-      `http://x-access-token:${gitToken}@localhost:${stack.port}/${OWNER}/${REPO}.git`,
-      clone,
-    ],
-    home,
-  );
-  await stack.git(["remote", "set-url", "origin", `${stack.origin}/${OWNER}/${REPO}.git`], clone);
-  const { pull_requests: pulls } = await stack.rest<{ pull_requests: { number: number }[] }>(
-    "GET",
-    `/repos/${OWNER}/${REPO}/pulls?state=all&per_page=100`,
-  );
-  const { issues } = await stack.rest<{ issues: { number: number }[] }>(
-    "GET",
-    `/repos/${OWNER}/${REPO}/issues?state=all&per_page=100`,
-  );
-  const next = Math.max(0, ...pulls.map((p) => p.number), ...issues.map((i) => i.number)) + 1;
+  const basic = Buffer.from(`x-access-token:${gitToken}`).toString("base64");
+  // A short home of its own: the CLI prints paths under it, and leaves the real home alone.
+  const home = await mkdtemp("/tmp/fyrden-");
   try {
-    await record(
-      dir,
-      "terminal-cli",
-      tape(
-        output,
-        {
-          FYRDEN_URL: stack.origin,
-          FYRDEN_TOKEN: stack.token,
-          HOME: home,
-          XDG_CONFIG_HOME: join(home, ".config"),
-          PATH: `${bin}:${process.env.PATH ?? ""}`,
-        },
-        [`cd ${shellWord(clone)}`],
-        [
-          ...typed("fyrden auth login --url $FYRDEN_URL"),
-          ...typed("unset FYRDEN_TOKEN && fyrden auth status", "2.4s"),
-          ...clear(),
-          ...typed("fyrden repo view", "2.4s"),
-          ...clear(),
-          ...typed(`fyrden pr create --title "Document the cache options" --head ${head}`),
-          ...typed(`fyrden pr view ${next}`, "2.8s"),
-          ...clear(),
-          ...typed("fyrden skills install", "3s"),
-        ],
-      ),
+    const clone = join(home, REPO);
+    await stack.git(
+      [
+        "-c",
+        `http.extraHeader=Authorization: Basic ${basic}`,
+        "clone",
+        "-q",
+        `${stack.origin}/${OWNER}/${REPO}.git`,
+        clone,
+      ],
+      home,
     );
+    const { pull_requests: pulls } = await stack.rest<{ pull_requests: { number: number }[] }>(
+      "GET",
+      `/repos/${OWNER}/${REPO}/pulls?state=all&per_page=100`,
+    );
+    const { issues } = await stack.rest<{ issues: { number: number }[] }>(
+      "GET",
+      `/repos/${OWNER}/${REPO}/issues?state=all&per_page=100`,
+    );
+    const next = Math.max(0, ...pulls.map((p) => p.number), ...issues.map((i) => i.number)) + 1;
+    const title = "Document the cache options";
+    await record(dir, "terminal-cli", {
+      output,
+      env: {
+        FYRDEN_URL: stack.origin,
+        FYRDEN_TOKEN: stack.token,
+        HOME: home,
+        XDG_CONFIG_HOME: join(home, ".config"),
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+      },
+      setup: [`cd ${shellWord(clone)}`],
+      script: [
+        ...typed("fyrden auth login --url $FYRDEN_URL"),
+        ...typed("unset FYRDEN_TOKEN && fyrden auth status", "2.4s"),
+        ...clear(),
+        ...typed("fyrden repo view", "2.4s"),
+        ...clear(),
+        ...typed(`fyrden pr create --title "${title}" --head ${head}`),
+        ...typed(`fyrden pr view ${next}`, "2.8s"),
+        ...clear(),
+        ...typed("fyrden skills install", "3s"),
+      ],
+    });
+    const opened = await stack.rest<{ title: string; head: { ref: string } }>(
+      "GET",
+      `/repos/${OWNER}/${REPO}/pulls/${next}`,
+    );
+    if (opened.title !== title || opened.head.ref !== head)
+      throw new Error(`#${next} is not the pull request the recording opened`);
+    await access(join(home, ".config/fyrden/config.json"));
+    await access(join(home, ".claude/skills/fyrden/SKILL.md"));
   } finally {
     await rm(home, { recursive: true, force: true });
   }

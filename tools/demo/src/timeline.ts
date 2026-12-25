@@ -23,7 +23,7 @@ export function videoTime(t: number, start: number, cuts: readonly Cut[]): numbe
 /**
  * An ffmpeg concat-demuxer list showing `frames` from `start` to `end` with `cuts` left out:
  * each frame shown until the next one is drawn (a screencast sends a frame only when the page
- * changes), the one drawn last before `start` opening the video. Durations in seconds, on a
+ * changes), the one drawn last before `start`, else the first, opening the video. Durations in seconds, on a
  * 25 fps grid: the image demuxer gives every file at least 1/25 s, so a shorter frame would
  * stretch the video (measured with ffmpeg 9.0.1).
  */
@@ -42,7 +42,7 @@ export function concatList(
   const lines: string[] = [];
   let last: Frame | undefined;
   shown.forEach((frame, i) => {
-    const from = onGrid(videoTime(Math.max(frame.at, start), start, cuts));
+    const from = i === 0 ? 0 : onGrid(videoTime(frame.at, start, cuts));
     const to = onGrid(videoTime(shown[i + 1]?.at ?? end, start, cuts));
     if (to - from <= 0) return;
     lines.push(

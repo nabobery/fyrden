@@ -1,7 +1,9 @@
 // The session terminal-mcp.gif records: an agent on a token delegated to it by ada lists the
 // tools its grant leaves it, opens a pull request, comments on it and reads its merge status.
 // `pnpm demo:assets` runs it under VHS against the seeded stack, which it names in the
-// environment: FYRDEN_URL, AGENT_TOKEN, GRANT_ID, ALL_TOOLS (what ada's own token lists), HEAD.
+// environment: FYRDEN_URL, AGENT_TOKEN, GRANT_ID, ALL_TOOLS (what ada's own token lists), HEAD,
+// and DONE, the file it names its pull request in once every call has answered.
+import { writeFile } from "node:fs/promises";
 import { agentSession, listToolNames } from "./agent.ts";
 
 const env = (name: string): string => {
@@ -52,7 +54,7 @@ const pull = await agent.call<{ number: number; title: string; html_url?: string
     head,
     base: "main",
     title: "Document the disk cache's path",
-    body: "Adds the `cache.path` option to the README's table.",
+    body: "Says where the disk cache writes: `cache.path`, in docs/guide.md.",
   },
 );
 await answer(`#${pull.number} ${pull.title}`);
@@ -62,7 +64,7 @@ await agent.call("add_issue_comment", {
   owner,
   repo,
   issue_number: pull.number,
-  body: "Checked the table against `src/server.ts`: every option is listed.",
+  body: "The guide's Caching section now names `cache.path`.",
 });
 await answer("commented");
 
@@ -77,3 +79,4 @@ await answer(
   1_500,
 );
 await agent.close();
+await writeFile(env("DONE"), JSON.stringify({ pull: pull.number }));

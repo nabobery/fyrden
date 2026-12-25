@@ -2,7 +2,7 @@
 // and gallery fixture). FYRDEN_DEMO_DIR writes elsewhere (absolute, or relative to the
 // repository root); FYRDEN_DEMO_ONLY=logos,screenshots,hero,terminals rebuilds only those
 // groups (the social preview goes with the hero); FYRDEN_DEMO_KEEP=1 keeps the scratch directory
-// with the hero's frames and the tapes. Needs `pnpm --filter @fyrden/web build` first (turbo
+// with the hero's frames and the tapes, which hold the local stack's tokens. Needs `pnpm --filter @fyrden/web build` first (turbo
 // does it) and ffmpeg, img2webp and vhs on PATH.
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,7 +36,6 @@ const needsStack = GROUPS.some((g) => g !== "logos" && wanted(g));
 let work: string;
 let stack: WebStack;
 let atlas: Atlas;
-let allTools = 0;
 
 beforeAll(async () => {
   await checkPrograms();
@@ -48,9 +47,12 @@ beforeAll(async () => {
 }, 300_000);
 
 afterAll(async () => {
-  await stack?.stop();
-  if (work && !process.env.FYRDEN_DEMO_KEEP) await rm(work, { recursive: true, force: true });
-  else if (work) console.log(`kept ${work}`);
+  try {
+    await stack?.stop();
+  } finally {
+    if (work && !process.env.FYRDEN_DEMO_KEEP) await rm(work, { recursive: true, force: true });
+    else if (work) console.log(`kept ${work} (its tapes hold the stack's tokens)`);
+  }
 });
 
 describe("the demo assets", () => {
@@ -96,7 +98,7 @@ describe("the demo assets", () => {
   });
 
   it.runIf(wanted("terminals"))("records the MCP session and the CLI", async () => {
-    allTools = allTools || (await toolCountFor(stack.origin, stack.token));
+    const allTools = await toolCountFor(stack.origin, stack.token);
     await recordMcpSession(stack, work, join(out, "terminal-mcp.gif"), allTools);
     await recordCli(stack, work, join(out, "terminal-cli.gif"));
   });

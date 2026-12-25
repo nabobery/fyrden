@@ -1,5 +1,6 @@
 import site from "virtual:fyrden-docs";
 import { prefersMarkdown } from "@fyrden/api-contract/markdown-twins";
+import socialPreview from "../../../../docs/assets/social-preview.png";
 import { type DocPage, pageUrl, twinUrl } from "./docs.js";
 import { withoutTrailingSlashes } from "./types.js";
 
@@ -9,6 +10,9 @@ const bySource = new Map(site.pages.map((p) => [p.source, p]));
 const byPage = new Map(site.pages.map((p) => [p.page, p]));
 
 export const DOCS_CACHE = "public, max-age=300";
+
+/** The social preview the docs pages advertise, at `origin`; robots.txt lets crawlers fetch it. */
+export const socialPreviewAt = (origin: string): URL => new URL(socialPreview, origin);
 
 /** The page at `path` under `/docs/` (trailing slashes ignored), else undefined. */
 export function docPageAt(path: string): DocPage | undefined {
@@ -137,7 +141,7 @@ export function llmsText(origin: string): string {
 
 /**
  * The root `robots.txt`: crawlers may read the landing page, the documentation, its twins,
- * `llms.txt` and the sitemap, and nothing else. Repositories, accounts, settings, the API and
+ * `llms.txt`, the sitemap and the pages' social preview, and nothing else. Repositories, accounts, settings, the API and
  * MCP stay out, whatever a deployment makes public: its operator opens more if they choose.
  * `/docs$` and `/docs/` rather than `/docs`, which would also match an account named `docsx`.
  */
@@ -149,6 +153,7 @@ export function robotsText(origin: string): string {
     "Allow: /docs/",
     "Allow: /llms.txt$",
     "Allow: /sitemap.xml$",
+    `Allow: ${socialPreviewAt(origin).pathname}$`,
     "Disallow: /",
     "",
     `Sitemap: ${origin}/sitemap.xml`,

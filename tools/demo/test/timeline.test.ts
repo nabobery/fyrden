@@ -55,6 +55,22 @@ describe("the hero's timeline", () => {
     expect(total).toBe(2);
   });
 
+  it("shows the first frame from the start when none was drawn before it", () => {
+    const list = concatList(
+      [
+        { file: "a.jpg", at: 240 },
+        { file: "b.jpg", at: 800 },
+      ],
+      0,
+      1_000,
+      [],
+    );
+    expect(entries(list)).toEqual([
+      ["a.jpg", 0.8],
+      ["b.jpg", 0.2],
+    ]);
+  });
+
   it("snaps frames to the 25 fps grid the image demuxer gives each file", () => {
     const frames = Array.from({ length: 100 }, (_, i) => ({ file: `${i}.jpg`, at: i * 13 }));
     const list = concatList(frames, 0, 2_000, []);
