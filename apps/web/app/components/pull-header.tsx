@@ -1,8 +1,10 @@
+import type { ActorSummary } from "@fyrden/api-contract";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { conflicted, type PullStatus } from "../lib/merge.js";
-import { type PullRequest, pullPage, statusOf, when } from "../lib/pulls.js";
+import { type ActorRef, type PullRequest, pullPage, statusOf, when } from "../lib/pulls.js";
 import { Principal } from "./identity.js";
+import { Author, Stamp } from "./pull-timeline.js";
 import { StatusBadge } from "./status-badge.js";
 import "./pull-header.css";
 
@@ -24,6 +26,45 @@ export function BranchName({ name, fork }: { name: string; fork?: boolean }) {
       {fork ? "fork:" : ""}
       {name}
     </code>
+  );
+}
+
+/** The column names over a list of pull requests or issues, for sighted readers only. */
+export function SubjectColumns({ kind }: { kind: string }) {
+  return (
+    <div className="subject-columns" aria-hidden="true">
+      <span>State</span>
+      <span>{kind}</span>
+      <span>Opened by</span>
+      <span>Opened</span>
+    </div>
+  );
+}
+
+export function SubjectOpened({
+  author,
+  agents,
+  at,
+  viewer,
+  viewerHandle,
+}: {
+  author: ActorRef;
+  agents: readonly ActorSummary[];
+  at: number;
+  viewer: string | null;
+  viewerHandle: string | null;
+}) {
+  return (
+    <>
+      <span className="subject-rows-by">
+        <span className="visually-hidden">Opened by </span>
+        <Author actor={author} agents={agents} viewer={viewer} viewerHandle={viewerHandle} />
+      </span>
+      <span className="subject-rows-when">
+        <span className="visually-hidden">opened </span>
+        <Stamp at={at} />
+      </span>
+    </>
   );
 }
 

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { eventually } from "./forge.js";
+import { createDpopKey, exchangeToken } from "@fyrden/sdk";
+import { eventually, mcpClient } from "./forge.js";
 import type { WebStack } from "./web-stack.js";
 
 export const OWNER = "ada";
@@ -281,7 +282,38 @@ export async function seedAtlas(stack: WebStack): Promise<Atlas> {
     body: "## What's new\n\n- Tile cache\n- Zoom limits\n- A guide",
   });
   await stack.rest("POST", "/agents", { handle: "atlas-bot", display_name: "Atlas bot" });
-  await stack.rest("POST", "/agents/atlas-bot/tokens", { type: "pat", expires_in_days: 30 });
+  const agentToken = await stack.rest<{ token: string }>("POST", "/agents/atlas-bot/tokens", {
+    type: "pat",
+    expires_in_days: 30,
+  });
+  const grant = await stack.rest<{ id: string }>("POST", "/grants", {
+    agent: "atlas-bot",
+    scopes: ["metadata:read", "pull_requests:write"],
+    repositories: [`${OWNER}/${REPO}`],
+  });
+  const key = await createDpopKey();
+  const delegated = await exchangeToken(
+    stack.origin,
+    { subjectToken: agentToken.token, grantId: grant.id, resource: `${stack.origin}/mcp` },
+    { dpop: key, signal: AbortSignal.timeout(30_000) },
+  );
+  const agent = mcpClient(stack.origin, delegated.access_token, key);
+  await agent.tool("add_issue_comment", {
+    owner: OWNER,
+    repo: REPO,
+    issue_number: open.number,
+    body: "I ran the tile tests against this branch: all 42 pass, and a disk cache of 1,000 tiles flushes in order.\n\nOne gap: `flush` has no test for a full disk.",
+  });
+  await agent.tool("comment_on_diff", {
+    owner: OWNER,
+    repo: REPO,
+    pull_number: open.number,
+    commit_id: open.head.sha,
+    path: "src/lib/disk.ts",
+    line: 2,
+    side: "RIGHT",
+    body: "This logs the tile's size on every write. A debug flag would keep the server's log quiet.",
+  });
 
   // A layer stacked on the open pull request, so that its page shows the stack.
   await branch(

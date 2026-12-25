@@ -80,7 +80,7 @@ describe("the pull request list", () => {
       viewer: VIEWER,
     });
     expect(html).toMatch(
-      /<a class="button pulls-new" href="\/ada\/demo\/compare"[^>]*>New pull request<\/a>/,
+      /<a class="button primary pulls-new" href="\/ada\/demo\/compare"[^>]*>New pull request<\/a>/,
     );
     expect(html).not.toContain("<form");
   });

@@ -649,7 +649,11 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
       )}
       <div className="subject-layout">
         <div className="subject-main">
-          <section className="subject-description" aria-labelledby="pull-description">
+          <section
+            className="subject-description"
+            aria-labelledby="pull-description"
+            data-by={pull.performed_via_agent_actors.length > 0 ? "agent" : undefined}
+          >
             <h2 id="pull-description" className="visually-hidden">
               Description
             </h2>

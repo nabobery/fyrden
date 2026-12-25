@@ -1,15 +1,19 @@
 import { Link, redirect } from "react-router";
 import { FilterTabs } from "../components/filter-tabs.js";
-import { Principal } from "../components/identity.js";
 import { LabelChip } from "../components/label-chip.js";
 import { Pager } from "../components/pager.js";
-import { BranchName, PullStatusBadge } from "../components/pull-header.js";
+import {
+  BranchName,
+  PullStatusBadge,
+  SubjectColumns,
+  SubjectOpened,
+} from "../components/pull-header.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { apiGet, signedInUser } from "../lib/api.server.js";
 import { pickedComparePage } from "../lib/commits.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
-import { type PullRequest, pullPage, repoApiPath, when } from "../lib/pulls.js";
+import { type PullRequest, pullPage, repoApiPath } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.pulls";
 import "./repo.pulls.css";
@@ -67,7 +71,7 @@ export default function Pulls({ loaderData }: Route.ComponentProps) {
             current: state === s,
           }))}
         />
-        <Link className="button pulls-new" to={`${base}/compare`}>
+        <Link className="button primary pulls-new" to={`${base}/compare`}>
           New pull request
         </Link>
       </div>
@@ -76,28 +80,44 @@ export default function Pulls({ loaderData }: Route.ComponentProps) {
           {state === "all" ? "No pull requests yet." : `No ${state} pull requests.`}
         </p>
       ) : (
-        <RuledList label="Pull requests">
-          {pulls.map((p) => (
-            <RuledRow key={p.number} icon={<PullStatusBadge pull={p} />}>
-              <Link className="ruled-row-title" to={pullPage(repo.owner, repo.name, p.number)}>
-                {p.title}
-              </Link>{" "}
-              {p.labels.length > 0 && (
-                <span className="ruled-row-labels">
-                  {p.labels.map((label) => (
-                    <LabelChip key={label.id} label={label} />
-                  ))}
+        <div className="subject-rows">
+          <SubjectColumns kind="Pull request" />
+          <RuledList label="Pull requests">
+            {pulls.map((p) => (
+              <RuledRow
+                key={p.number}
+                icon={<PullStatusBadge pull={p} />}
+                meta={
+                  <SubjectOpened
+                    author={p.user}
+                    agents={p.performed_via_agent_actors}
+                    at={p.created_at}
+                    viewer={viewer}
+                    viewerHandle={viewerHandle}
+                  />
+                }
+              >
+                <Link className="ruled-row-title" to={pullPage(repo.owner, repo.name, p.number)}>
+                  {p.title}
+                </Link>{" "}
+                {p.labels.length > 0 && (
+                  <span className="ruled-row-labels">
+                    {p.labels.map((label) => (
+                      <LabelChip key={label.id} label={label} />
+                    ))}
+                  </span>
+                )}
+                <span className="ruled-row-detail">
+                  <span className="subject-rows-number">#{p.number}</span>{" "}
+                  <span className="subject-rows-branches">
+                    <BranchName name={p.head.ref} fork={p.head_repo_id !== null} /> into{" "}
+                    <BranchName name={p.base.ref} />
+                  </span>
                 </span>
-              )}
-              <span className="ruled-row-detail">
-                #{p.number} · <BranchName name={p.head.ref} fork={p.head_repo_id !== null} /> into{" "}
-                <BranchName name={p.base.ref} /> · by{" "}
-                <Principal actor={p.user} viewer={viewer} viewerHandle={viewerHandle} /> · opened{" "}
-                {when(p.created_at)}
-              </span>
-            </RuledRow>
-          ))}
-        </RuledList>
+              </RuledRow>
+            ))}
+          </RuledList>
+        </div>
       )}
       <Pager links={pages} label="Pull request" />
     </main>

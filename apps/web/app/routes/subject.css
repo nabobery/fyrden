@@ -1,60 +1,62 @@
 @layer routes {
   .subject-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 15rem;
-    gap: 2.5rem;
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 27%);
+    gap: clamp(2rem, 4.5vw, 4.25rem);
     align-items: start;
   }
   .subject-main {
     min-width: 0;
   }
   .subject-description {
-    padding-bottom: 1rem;
+    padding-block: var(--space-4);
     border-bottom: 1px solid var(--border);
   }
   .subject-description .markdown {
-    margin-top: 0.5rem;
+    margin-top: var(--space-2);
   }
   .subject-conversation > h2 {
-    margin: 1.5rem 0 0;
-    color: var(--muted);
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    margin: var(--space-6) 0 0;
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 1.25rem;
+    letter-spacing: -0.015em;
   }
-  @media (max-width: 55.99rem) {
+  @media (max-width: 62.49rem) {
     .subject-layout {
       grid-template-columns: minmax(0, 1fr);
-      gap: 0.5rem;
+      gap: var(--space-2);
     }
   }
   .composer {
     margin: var(--space-6) 0;
-    padding: var(--space-3) var(--space-4) var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--raised);
-    box-shadow: var(--shadow-card);
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--border);
+  }
+  .subject-conversation + .composer {
+    margin-top: var(--space-2);
+    border-top: 0;
   }
   .composer-title {
-    margin: 0 0 var(--space-2);
-    font-size: 0.9375rem;
+    margin: 0 0 var(--space-3);
+    font-size: 1.25rem;
+    letter-spacing: -0.015em;
   }
   .composer-actions {
     display: flex;
-    flex-wrap: wrap;
+    flex-flow: row-reverse wrap;
     justify-content: flex-start;
     align-items: center;
-    gap: var(--space-2) var(--space-3);
+    gap: var(--space-2);
     margin: var(--space-3) 0 0;
   }
   .composer-hint {
     margin: var(--space-2) 0 0;
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
+    text-align: right;
   }
   .composer-setting {
-    margin-top: var(--space-3);
+    margin-top: var(--space-4);
     padding-top: var(--space-3);
     border-top: 1px solid var(--border);
   }
@@ -62,6 +64,11 @@
     margin: 0 0 var(--space-1);
   }
   .review-disclosure {
-    margin: var(--space-3) 0;
+    margin: var(--space-2) 0;
+  }
+  @media (max-width: 43.74rem) {
+    .composer-hint {
+      text-align: left;
+    }
   }
 }

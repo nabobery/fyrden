@@ -1,9 +1,9 @@
 import { useRef } from "react";
 import { Form, Link, redirect, useActionData, useNavigation } from "react-router";
 import { FilterTabs } from "../components/filter-tabs.js";
-import { Principal } from "../components/identity.js";
 import { LabelChip } from "../components/label-chip.js";
 import { Pager } from "../components/pager.js";
+import { SubjectColumns, SubjectOpened } from "../components/pull-header.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { StatusBadge } from "../components/status-badge.js";
@@ -27,9 +27,10 @@ import {
   listingOf,
 } from "../lib/issues.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
-import { field, problemDetail, pullPage, rawField, repoApiPath, when } from "../lib/pulls.js";
+import { field, problemDetail, pullPage, rawField, repoApiPath } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.issues";
+import "./repo.pulls.css";
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Issues · ${params.owner}/${params.repo} · Fyrden` }];
@@ -189,44 +190,50 @@ export default function Issues({ loaderData }: Route.ComponentProps) {
                 : `No ${state} issues.`}
         </p>
       ) : (
-        <RuledList label="Issues">
-          {issues.map((issue) => {
-            const status = issueStatus(issue);
-            return (
-              <RuledRow
-                key={issue.number}
-                icon={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
-              >
-                <Link
-                  className="ruled-row-title"
-                  to={
-                    issue.pull_request
-                      ? pullPage(repo.owner, repo.name, issue.number)
-                      : issuePage(repo.owner, repo.name, issue.number)
+        <div className="subject-rows">
+          <SubjectColumns kind="Issue" />
+          <RuledList label="Issues">
+            {issues.map((issue) => {
+              const status = issueStatus(issue);
+              return (
+                <RuledRow
+                  key={issue.number}
+                  icon={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
+                  meta={
+                    <SubjectOpened
+                      author={issue.user}
+                      agents={issue.performed_via_agent_actors}
+                      at={issue.created_at}
+                      viewer={viewer}
+                      viewerHandle={loaderData.viewerHandle}
+                    />
                   }
                 >
-                  {issue.title}
-                </Link>{" "}
-                {issue.labels.length > 0 && (
-                  <span className="ruled-row-labels">
-                    {issue.labels.map((label) => (
-                      <LabelChip key={label.id} label={label} />
-                    ))}
+                  <Link
+                    className="ruled-row-title"
+                    to={
+                      issue.pull_request
+                        ? pullPage(repo.owner, repo.name, issue.number)
+                        : issuePage(repo.owner, repo.name, issue.number)
+                    }
+                  >
+                    {issue.title}
+                  </Link>{" "}
+                  {issue.labels.length > 0 && (
+                    <span className="ruled-row-labels">
+                      {issue.labels.map((label) => (
+                        <LabelChip key={label.id} label={label} />
+                      ))}
+                    </span>
+                  )}
+                  <span className="ruled-row-detail">
+                    <span className="subject-rows-number">#{issue.number}</span>
                   </span>
-                )}
-                <span className="ruled-row-detail">
-                  #{issue.number} · by{" "}
-                  <Principal
-                    actor={issue.user}
-                    viewer={viewer}
-                    viewerHandle={loaderData.viewerHandle}
-                  />{" "}
-                  · opened {when(issue.created_at)}
-                </span>
-              </RuledRow>
-            );
-          })}
-        </RuledList>
+                </RuledRow>
+              );
+            })}
+          </RuledList>
+        </div>
       )}
       <Pager links={pages} label="Issue" />
       {!loaderData.viewerKnown && (
