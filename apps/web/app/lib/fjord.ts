@@ -1,8 +1,8 @@
 /**
- * Fjord, the web app's one palette: page colours, code colours and diff fills
- * for each colour scheme. `app.css` repeats the page and diff values, each token
- * as `light-dark(light, dark)`, so a page paints before any script runs; a test
- * keeps the two equal.
+ * Fjord, the web app's one palette: page colours, code colours, diff fills and the
+ * landing illustration's colours for each colour scheme. `app.css` repeats every
+ * value but the code colours, each token as `light-dark(light, dark)`, so a page
+ * paints before any script runs; a test keeps the two equal.
  */
 
 import type { Theme } from "@pierre/highlights";
@@ -20,8 +20,10 @@ export interface Scheme {
     readonly ok: string;
   };
   /**
-   * Rules, quiet text and the fills behind states; `beacon` marks live work and is never text,
-   * and `shadow` is only mixed into shadows and scrims.
+   * Rules, quiet text, the fills behind states, controls, principals' marks and the site header;
+   * `beacon` marks live work and is never text, and `shadow` is only mixed into shadows and scrims.
+   * `agent` marks an agent and is never text, a link, a state or a focus ring.
+   * `mast` is the header fill in both schemes.
    */
   readonly chrome: {
     readonly borderStrong: string;
@@ -36,6 +38,16 @@ export interface Scheme {
     readonly pending: string;
     readonly pendingWash: string;
     readonly shadow: string;
+    readonly primary: string;
+    readonly primaryFg: string;
+    readonly agent: string;
+    readonly agentFg: string;
+    readonly agentWash: string;
+    readonly face: string;
+    readonly faceFg: string;
+    readonly mast: string;
+    readonly mastFg: string;
+    readonly mastMuted: string;
   };
   readonly diff: {
     readonly added: string;
@@ -56,51 +68,76 @@ export interface Scheme {
   };
   /** A job log's 16 terminal colours, each readable on the panel (other colours are mapped onto them). */
   readonly ansi: readonly string[];
+  /** The colours of one landing illustration, for that illustration only. */
+  readonly scene: {
+    readonly sky: string;
+    readonly back: string;
+    readonly far: string;
+    readonly coast: string;
+    readonly rock: string;
+    readonly foam: string;
+    readonly beam: string;
+    readonly sea: string;
+    readonly sun: string;
+    readonly ink: string;
+    readonly band: string;
+    readonly glass: string;
+  };
 }
 
 export const FJORD: { readonly light: Scheme; readonly dark: Scheme } = {
   light: {
     page: {
-      bg: "#fcfdfd",
-      panel: "#f2f5f6",
-      border: "#d6dee1",
-      fg: "#0f1b20",
-      muted: "#4f626a",
-      accent: "#00616b",
-      accentFg: "#fcfdfd",
-      danger: "#b3261e",
-      ok: "#1b6f38",
+      bg: "#ffffff",
+      panel: "#f1f5fb",
+      border: "#d4e0ee",
+      fg: "#142a60",
+      muted: "#536380",
+      accent: "#2445d8",
+      accentFg: "#ffffff",
+      danger: "#b3300e",
+      ok: "#00735e",
     },
     chrome: {
-      borderStrong: "#7a8c93",
-      faint: "#5e7077",
+      borderStrong: "#7283a0",
+      faint: "#5d6d8b",
       raised: "#ffffff",
-      accentWash: "#e2f0f1",
+      accentWash: "#e4ebff",
       beacon: "#f2a900",
-      okWash: "#e4f2e8",
-      dangerWash: "#f9e7e5",
-      merged: "#6b4fa8",
-      mergedWash: "#eee9f7",
-      pending: "#8a5d00",
-      pendingWash: "#faf0d7",
-      shadow: "#0f1b20",
+      okWash: "#dcf7ef",
+      dangerWash: "#ffe5d6",
+      merged: "#142a60",
+      mergedWash: "#e4ebff",
+      pending: "#885006",
+      pendingWash: "#fff0cf",
+      shadow: "#142a60",
+      primary: "#2445d8",
+      primaryFg: "#ffffff",
+      agent: "#ff729f",
+      agentFg: "#142a60",
+      agentWash: "#ffeef4",
+      face: "#b2f4ea",
+      faceFg: "#142a60",
+      mast: "#142a60",
+      mastFg: "#ffffff",
+      mastMuted: "#cfd9f5",
     },
     diff: {
-      added: "#e2eee5",
-      removed: "#f4e5e4",
-      addedWord: "#d6e7dc",
-      removedWord: "#ecd9d7",
-      selected: "#dce9eb",
+      added: "#dcf7ef",
+      removed: "#ffe5d6",
+      addedWord: "#a9ebd8",
+      removedWord: "#ffc5a8",
+      selected: "#e4ebff",
     },
     syntax: {
-      keyword: "#7b354a",
-      string: "#27643e",
-      function: "#165a83",
-      type: "#6b4c80",
-      number: "#855017",
-      comment: "#465a62",
-      variable: "#243338",
-      tag: "#006b75",
+      keyword: "#a0145a",
+      string: "#00594a",
+      function: "#1d3bc4",
+      type: "#5b36a8",
+      number: "#7a4203",
+      comment: "#46557a",
+      variable: "#142a60",
+      tag: "#005e78",
     },
     ansi: [
       "#1f2a2e",
@@ -120,49 +157,73 @@ export const FJORD: { readonly light: Scheme; readonly dark: Scheme } = {
       "#005861",
       "#36454b",
     ],
+    scene: {
+      sky: "#b2f4ea",
+      back: "#80dacf",
+      far: "#44afa9",
+      coast: "#254bd7",
+      rock: "#142a60",
+      foam: "#f2fff9",
+      beam: "#f2fff9",
+      sea: "#75dcd4",
+      sun: "#ff729f",
+      ink: "#142a60",
+      band: "#2445d8",
+      glass: "#b2f4ea",
+    },
   },
   dark: {
     page: {
-      bg: "#0e171b",
-      panel: "#0a1114",
-      border: "#22323a",
-      fg: "#e6edef",
-      muted: "#a0b0b7",
-      accent: "#7bc9cf",
-      accentFg: "#0e171b",
-      danger: "#f0857c",
-      ok: "#5fcb85",
+      bg: "#101a2f",
+      panel: "#17233b",
+      border: "#2b3a58",
+      fg: "#eef2fb",
+      muted: "#aab8d2",
+      accent: "#a2c4ff",
+      accentFg: "#101a2f",
+      danger: "#ffa07f",
+      ok: "#70ecce",
     },
     chrome: {
-      borderStrong: "#647a83",
-      faint: "#84969d",
-      raised: "#16232a",
-      accentWash: "#12333a",
+      borderStrong: "#8798b8",
+      faint: "#98a7c4",
+      raised: "#101a2f",
+      accentWash: "#233a6b",
       beacon: "#f2a900",
-      okWash: "#12301f",
-      dangerWash: "#3a1917",
-      merged: "#b49ceb",
-      mergedWash: "#261f3d",
-      pending: "#e2b24a",
-      pendingWash: "#33270c",
-      shadow: "#000000",
+      okWash: "#12403f",
+      dangerWash: "#4a2a22",
+      merged: "#eef2fb",
+      mergedWash: "#233a6b",
+      pending: "#ffd386",
+      pendingWash: "#3d2f14",
+      shadow: "#050a16",
+      primary: "#b2f4ea",
+      primaryFg: "#142a60",
+      agent: "#ff729f",
+      agentFg: "#142a60",
+      agentWash: "#3b2342",
+      face: "#b2f4ea",
+      faceFg: "#142a60",
+      mast: "#070e1c",
+      mastFg: "#eef2fb",
+      mastMuted: "#cfd9f5",
     },
     diff: {
-      added: "#1a302a",
-      removed: "#342529",
-      addedWord: "#224034",
-      removedWord: "#483037",
-      selected: "#1f3a42",
+      added: "#12403f",
+      removed: "#4a2a22",
+      addedWord: "#185a53",
+      removedWord: "#7b3d2c",
+      selected: "#233a6b",
     },
     syntax: {
-      keyword: "#e5a8b9",
-      string: "#99d3a5",
-      function: "#9fcaf0",
-      type: "#c7b3e4",
-      number: "#e5bc85",
-      comment: "#a0b0b7",
-      variable: "#dce6e8",
-      tag: "#7bc9cf",
+      keyword: "#ffb3cc",
+      string: "#9df0d6",
+      function: "#b9d2ff",
+      type: "#d6c4ff",
+      number: "#ffd9a0",
+      comment: "#b9c5dc",
+      variable: "#eef2fb",
+      tag: "#a6e9f2",
     },
     ansi: [
       "#a0b0b7",
@@ -182,6 +243,20 @@ export const FJORD: { readonly light: Scheme; readonly dark: Scheme } = {
       "#8fe3e8",
       "#ffffff",
     ],
+    scene: {
+      sky: "#132c61",
+      back: "#20417c",
+      far: "#2858ac",
+      coast: "#396bf3",
+      rock: "#081a44",
+      foam: "#91e9e2",
+      beam: "#b2f4ea",
+      sea: "#214aa4",
+      sun: "#ff729f",
+      ink: "#142a60",
+      band: "#2445d8",
+      glass: "#b2f4ea",
+    },
   },
 };
 
