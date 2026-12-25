@@ -128,7 +128,12 @@ export async function authorizeGit(
       consistency: access === "write" ? "primary" : "cached",
       metrics: c.get("metrics"),
     });
-    if (!repo || !(await authorize(c.env, auth, repo, GIT_PERMISSION[access], c.get("metrics"))))
+    if (
+      !repo ||
+      !(await authorize(c.env, auth, repo, GIT_PERMISSION[access], c.get("metrics"), {
+        publicRead: access === "read",
+      }))
+    )
       return fail(gitText(c, 404, REPO_NOT_FOUND));
   }
 

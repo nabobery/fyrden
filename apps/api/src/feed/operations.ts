@@ -360,7 +360,7 @@ export class Visibility {
           view === undefined || view.denial?.kind === "unknown"
             ? "unknown"
             : view.readable
-              ? both(entry, view.account?.accountId, fresh)
+              ? both(entry, view.account?.accountId, view.public === true, fresh)
               : "denied";
         this.#decided.set(entry.id, decided);
         if (typeof decided === "object" && view?.account) this.#pinned.set(entry.id, view.account);
@@ -622,17 +622,20 @@ const key = (repoId: string, member: string) => `${repoId}\n${member}`;
  * them, or an earlier object naming none); denied when that account let it
  * go (a transfer), public or not; else read with the fresh role (a public
  * repository without one, as `read`: the token's limits still apply), or
- * denied (never forgotten for it: see `forgetLost`).
+ * denied (never forgotten for it: see `forgetLost`). Public is as the
+ * repository's object answered (`isPublic`), never a directory entry's
+ * copy.
  */
 function both(
   entry: RepoEntry,
   judgedUnder: string | undefined,
+  isPublic: boolean,
   fresh: FreshDecision,
 ): { entry: RepoEntry; role: RepoRole } | "denied" | "unknown" {
   if (fresh === "unknown" || judgedUnder !== fresh.accountId) return "unknown";
   if (!fresh.held) return "denied";
   if (fresh.role !== null) return { entry, role: fresh.role };
-  return entry.visibility === "public" ? { entry, role: "read" } : "denied";
+  return isPublic ? { entry, role: "read" } : "denied";
 }
 
 /** Items shown, in order, up to and past `limit` (one more tells that more follow). */

@@ -2164,4 +2164,13 @@ export const repoSchema: readonly DoMigration[] = [
       ) STRICT, WITHOUT ROWID;
     `,
   },
+  {
+    version: 64,
+    // How many times the repository's visibility changed (src/do/repo/events.ts): the directory
+    // takes a visibility only with a higher count, so a late copy never replaces a newer one.
+    name: "visibility_gen",
+    sql: `
+      ALTER TABLE repo_meta ADD COLUMN visibility_gen INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];

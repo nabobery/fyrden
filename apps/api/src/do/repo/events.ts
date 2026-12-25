@@ -82,6 +82,8 @@ export interface EpochCheck {
     readonly transfer: { readonly id: string; readonly from: string; readonly to: string } | null;
     /** The directory's last transfer of it that ended, landed or called off. */
     readonly settledTransfer?: { readonly id: string; readonly landed: boolean } | null;
+    /** The directory's copy of its visibility and change count (absent from an earlier read). */
+    readonly visibility?: { readonly visibility: RepoRow["visibility"]; readonly gen: number };
   };
   /**
    * Read with `owner`: the directory has the repository deleted or being
@@ -152,7 +154,7 @@ export interface RepoUpdate {
 }
 
 const META_COLUMNS =
-  "repo_id, owner_gen, epoch_gen, version, owner_id, name, name_gen, visibility, description, pushed_at, created_at, write_frozen, deleting_at, transfer_id, transfer_to";
+  "repo_id, owner_gen, epoch_gen, version, owner_id, name, name_gen, visibility, visibility_gen, description, pushed_at, created_at, write_frozen, deleting_at, transfer_id, transfer_to";
 
 type MetaRow = {
   repo_id: string;
@@ -163,6 +165,7 @@ type MetaRow = {
   name: string | null;
   name_gen: number;
   visibility: RepoRow["visibility"] | null;
+  visibility_gen: number;
   description: string | null;
   pushed_at: number | null;
   created_at: number;
@@ -444,6 +447,21 @@ export class RepoEvents {
               this.git.context.now(),
             );
         }
+        // A restore never leaves a repository public: nothing outside the object proves it was
+        // not made private since the backup, so an administrator makes it public again.
+        const copy = owner?.visibility;
+        if (meta.visibility === "public")
+          this.#exec(
+            "events.epoch_visibility",
+            "UPDATE repo_meta SET visibility = 'private', visibility_gen = ? WHERE id = 1",
+            Math.max(meta.visibility_gen, copy?.gen ?? 0) + 1,
+          );
+        else if (copy && copy.gen > meta.visibility_gen)
+          this.#exec(
+            "events.epoch_visibility",
+            "UPDATE repo_meta SET visibility_gen = ? WHERE id = 1",
+            copy.gen,
+          );
         // Deleted (or being deleted) since the backup: frozen again, taking no work as the
         // repository it was; its reopened deletion runs from the start.
         if (deleted)
@@ -563,6 +581,51 @@ export class RepoEvents {
   /** The repository's visibility; null before its identity is recorded. */
   visibility(): RepoRow["visibility"] | null {
     return (this.#meta()?.visibility as RepoRow["visibility"] | undefined) ?? null;
+  }
+
+  /**
+   * The repository's visibility and how many times it changed; null before
+   * its identity is recorded.
+   */
+  visibilityState(): { readonly visibility: RepoRow["visibility"]; readonly gen: number } | null {
+    const meta = this.#meta();
+    return meta?.visibility ? { visibility: meta.visibility, gen: meta.visibility_gen } : null;
+  }
+
+  /**
+   * In the caller's transaction: sets the visibility, counting the change,
+   * with one snapshot and the audit row; nothing when it is already so.
+   * The repository must be writable, with its epoch checked.
+   */
+  setVisibility(
+    visibility: RepoRow["visibility"],
+    actor: RefActor | null,
+    details: Record<string, unknown> = {},
+  ): { readonly gen: number; readonly changed: boolean } {
+    this.#assertCanEmit();
+    const meta = this.#meta() as MetaRow;
+    if (meta.visibility === visibility) return { gen: meta.visibility_gen, changed: false };
+    const gen = meta.visibility_gen + 1;
+    this.#exec(
+      "events.visibility",
+      "UPDATE repo_meta SET visibility = ?, visibility_gen = ? WHERE id = 1",
+      visibility,
+      gen,
+    );
+    const after = this.#emit(
+      "repo.updated",
+      {
+        actor: actor?.principal ?? null,
+        actChain: [...(actor?.actChain ?? [])],
+        data: null,
+      },
+      true,
+    );
+    this.#audit(after, "repo.visibility", actor, this.git.context.now(), {
+      visibility: { from: meta.visibility, to: visibility },
+      ...details,
+    });
+    return { gen, changed: true };
   }
 
   /** Why nothing may change the repository now, if anything stops it. */

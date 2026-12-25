@@ -161,7 +161,7 @@ export async function forkRepository(
       {
         ownerId: request.ownerId,
         name: request.name,
-        visibility: parent.visibility,
+        visibility: "private",
         epochGen,
         actor: request.actorId ?? request.ownerId,
       },
@@ -229,7 +229,8 @@ export async function forkRepository(
     name: request.name,
     networkId,
     orgShard: DEFAULT_ORG_SHARD,
-    visibility: parent.visibility,
+    // A fork is private whatever its parent is (`repos.visibility.set` keeps it so).
+    visibility: "private" as const,
     parentId: parent.id,
     expiresAt: request.expiresAt ?? null,
     now,
@@ -278,7 +279,7 @@ export async function forkRepository(
       ownerHandle: request.ownerHandle,
       name: request.name,
       networkId,
-      visibility: parent.visibility,
+      visibility: "private",
       createdAt: now,
       nameGen: 0,
       parentId: parent.id,

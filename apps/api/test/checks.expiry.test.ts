@@ -1083,6 +1083,7 @@ describe("the upgrade's backfill", () => {
       sql.exec("DROP TABLE export_holds");
       sql.exec("DROP TABLE stack_lands");
       sql.exec("DROP TABLE stack_land_pulls");
+      sql.exec("ALTER TABLE repo_meta DROP COLUMN visibility_gen");
       sql.exec("UPDATE _fyrden_schema_version SET version = 58");
     });
     await evictDurableObject(stub());

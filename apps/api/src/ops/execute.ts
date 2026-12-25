@@ -41,6 +41,8 @@ export interface OpContext {
    * within the key's window, new once it passed. Absent without a key.
    */
   idempotencyClaim?: string;
+  /** The operation declares `publicRead`: `repoFor` lets a public repository be read without a role. */
+  publicRead?: boolean;
   waitUntil(promise: Promise<unknown>): void;
 }
 
@@ -368,7 +370,13 @@ export async function executeOperation(
   let result: OpResult;
   try {
     const output = await handler(
-      { ...ctx, auth, authState, ...(claim && { idempotencyClaim: claim.claimId }) },
+      {
+        ...ctx,
+        auth,
+        authState,
+        publicRead: op.publicRead === true,
+        ...(claim && { idempotencyClaim: claim.claimId }),
+      },
       input.data,
     );
     result = success(op, output);

@@ -214,6 +214,37 @@ export const updateRepo = defineOperation({
   },
 });
 
+export const setRepoVisibility = defineOperation({
+  id: "repos.visibility.set",
+  method: "PUT",
+  path: "/repos/{owner}/{repo}/visibility",
+  summary: "Set a repository's visibility",
+  description:
+    "Makes a repository public or private. Any signed-in user may then read its summary, branches, tags, commits, contents (files up to 1 MiB), README and releases, and fetch it with git, within their token's limits; everything else, raw file downloads, release asset downloads and writing included, still needs a role. A private repository is read only by those with a role on it, from the moment this answers. Making it private turns off its plain http:// webhooks. A fork stays private. Refused while the repository is being transferred or exported.",
+  input: z.object({
+    owner: z
+      .string()
+      .min(1)
+      .max(MAX_HANDLE_LENGTH)
+      .regex(HANDLE_SHAPE)
+      .describe("The owner's handle."),
+    repo: RepoName.describe("The repository's name (or a name it had before a rename)."),
+    visibility: z.enum(["public", "private"]).describe("The visibility to set."),
+  }),
+  output: Repo,
+  permission: "administration:write",
+  principals: ["user"],
+  rateLimit: "write",
+  idempotency: "key",
+  mcp: {
+    tool: "set_repo_visibility",
+    title: "Set a repository's visibility",
+    description:
+      "Make a repository public (readable by any signed-in user) or private (readable only by those with a role on it).",
+    readOnly: false,
+  },
+});
+
 const DeletionState = z
   .enum(["deleting", "deleted"])
   .describe(

@@ -30,6 +30,7 @@ repos.list  GET /user/repos  200  metadata:read  user,agent
 repos.get  GET /repos/{owner}/{repo}  200  metadata:read  user,agent
 repos.update  PATCH /repos/{owner}/{repo}  200  administration:write  user,agent
 repos.delete  DELETE /repos/{owner}/{repo}  200  administration:write  user,agent
+repos.visibility.set  PUT /repos/{owner}/{repo}/visibility  200  administration:write  user
 repos.delete_many  POST /user/repos/delete  200  administration:write  user,agent
 repos.transfer  POST /repos/{owner}/{repo}/transfer  200  administration:write  user
 repos.fork  POST /repos/{owner}/{repo}/forks  201  repos:create  user,agent

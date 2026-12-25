@@ -97,9 +97,9 @@ export interface OperationDef<
   /** Its REST answers, refusals too, are kept by no cache (`Cache-Control: private, no-store`). */
   noStore?: boolean;
   /**
-   * A read of one repository that a public repository's visibility could
-   * let an anonymous caller make. Metadata only: no surface serves an
-   * anonymous request, whatever this says.
+   * A read of one repository that a public repository lets any signed-in
+   * caller make without a role (within their token's limits). No surface
+   * serves an anonymous request, whatever this says.
    */
   publicRead?: true;
   /** A write whose `dry_run` input previews what it would do and changes nothing. */

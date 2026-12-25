@@ -142,7 +142,13 @@ import {
 } from "../network/view-cap.js";
 import { READ_MODEL_LONE_WRITE } from "../read-model/executor.js";
 import { MAINTENANCE_RETRY_MS, readModelMaintenance } from "../read-model/maintenance.js";
-import { resolveRepo } from "../repos/directory.js";
+import {
+  holdBackAsPublic,
+  resolveRepo,
+  syncDirectoryVisibility,
+  type VisibilityState,
+  visibilityHooks,
+} from "../repos/directory.js";
 import { ciSince, MAX_CUTOFF_LEAD_MS, runnersOn } from "../runner/service.js";
 import { platformSigner } from "../signing/platform-key.js";
 import { secretKeys } from "../webhooks/secrets.js";
@@ -1585,7 +1591,11 @@ export class RepoDO extends MigratingDO {
 
   /** The repository's details this object holds: the ref HEAD points at (`refs/heads/<default branch>`, or null when it is not set) and the description. */
   details(): RepoDetails {
-    return { headTarget: this.git.refStore.head(), description: this.events.description() };
+    return {
+      headTarget: this.git.refStore.head(),
+      description: this.events.description(),
+      visibility: this.events.visibility(),
+    };
   }
 
   /**
@@ -1593,13 +1603,132 @@ export class RepoDO extends MigratingDO {
    * snapshot, pulled again past its window; null when none is usable).
    * `directoryOwner` (the owner the directory named) counts only for an
    * object without an identity, which no transfer can have moved.
+   * `orPublic`: for a read, `read` when there is no role and the repository
+   * is public now, as this object has it (the commit point of visibility).
    */
   roleOf(
     principalId: string,
     purpose: AclPurpose,
     directoryOwner?: string,
+    orPublic = false,
   ): Promise<RepoRole | null> {
-    return this.#measured("roleOf", () => this.acl.roleOf(principalId, purpose, directoryOwner));
+    return this.#measured("roleOf", async () => {
+      const role = await this.acl.roleOf(principalId, purpose, directoryOwner);
+      if (role !== null || !orPublic || purpose !== "read") return role;
+      if (this.#refusesReads()) return null;
+      await this.checkEpoch();
+      return !this.#refusesReads() && this.events.visibility() === "public" ? "read" : null;
+    });
+  }
+
+  /** The repository's visibility and its change count; `gone`, or `not_ready` before its identity is recorded. */
+  async visibilityState(): Promise<VisibilityState | "gone" | "not_ready"> {
+    if (this.#gone()) return "gone";
+    return this.#measured("visibilityState", async () => {
+      await this.checkEpoch();
+      if (this.#refusesReads()) return "gone";
+      return this.events.visibilityState() ?? "not_ready";
+    });
+  }
+
+  /**
+   * Sets the repository's visibility for an administrator (the Worker
+   * checked the caller; checked again here, with no await before the
+   * change), then copies it to the directory. This object is the commit
+   * point; transitions run one at a time, so no other one's directory
+   * write falls between this one's. Making it public writes the directory
+   * first (`holdBackAsPublic`), so what holds back for a public repository
+   * there does before reads widen; a transition that does not commit puts
+   * the directory back to what this object has. Making it private turns
+   * off its plain http:// webhooks in the commit's transaction. `synced`:
+   * whether the directory took the copy (the same change again repairs it).
+   */
+  setVisibility(input: {
+    readonly visibility: "public" | "private";
+    readonly actor: RefActor;
+  }): Promise<
+    Browsed<
+      VisibilityState & {
+        readonly changed: boolean;
+        readonly disabledHooks: number[];
+        readonly synced: boolean;
+      }
+    >
+  > {
+    visibilityHooks.queued?.(this.#repoId());
+    return this.#oneAtATime(() =>
+      this.#measured("setVisibility", () => this.#setVisibility(input)),
+    );
+  }
+
+  #oneAtATime<T>(transition: () => Promise<T>): Promise<T> {
+    const run = this.#visibilityTransitions.then(transition);
+    this.#visibilityTransitions = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  #visibilityTransitions: Promise<void> = Promise.resolve();
+
+  async #setVisibility(input: {
+    readonly visibility: "public" | "private";
+    readonly actor: RefActor;
+  }) {
+    await this.checkEpoch();
+    const ceilings = await this.#authority.rolesPulled(
+      input.actor.principal,
+      input.actor.grantId ?? null,
+    );
+    const before = this.events.visibilityState();
+    try {
+      if (before && input.visibility === "public" && before.visibility !== "public")
+        await holdBackAsPublic(this.env, this.#repoId(), before.gen);
+      await visibilityHooks.beforeObjectCommit?.(this.#repoId());
+    } catch (error) {
+      await this.#copyVisibility().catch(() => false);
+      throw error;
+    }
+    const refused = this.#captureRefusal();
+    const refusal = refused
+      ? fail(refused.status, refused.code, refused.error)
+      : !this.events.canEmit()
+        ? fail(409, "repo_not_ready", "The repository is not ready yet; try again shortly.")
+        : ![input.actor.principal, ...ceilings].every((p) => this.acl.allows(p, "admin"))
+          ? fail(404, "repo_not_found", "You no longer administer this repository.")
+          : undefined;
+    if (refusal) {
+      await this.#copyVisibility().catch(() => false);
+      return refusal;
+    }
+    const value = this.ctx.storage.transactionSync(() => {
+      const disabledHooks =
+        input.visibility === "public" ? [] : this.hooks.disableInsecure("insecure_url");
+      const set = this.events.setVisibility(
+        input.visibility,
+        input.actor,
+        disabledHooks.length > 0 ? { disabled_hooks: disabledHooks } : {},
+      );
+      return { visibility: input.visibility, ...set, disabledHooks };
+    });
+    this.#armOutbox();
+    this.#ensureAuditArchive();
+    let synced = false;
+    try {
+      await visibilityHooks.afterObjectCommit?.(this.#repoId());
+      synced = await this.#copyVisibility();
+    } catch (error) {
+      this.#log().warn("copying a repository's visibility to the directory failed", { error });
+    }
+    return { ok: true as const, value: { ...value, synced } };
+  }
+
+  async #copyVisibility(): Promise<boolean> {
+    const state = this.events.visibilityState();
+    if (!state) return false;
+    await syncDirectoryVisibility(this.env, this.#repoId(), state);
+    return true;
   }
 
   /**
@@ -1736,7 +1865,10 @@ export class RepoDO extends MigratingDO {
       "updateHook",
       actor,
       undefined,
-      () => this.#admin.insecureHookUrl(patch.url) ?? this.hooks.update(id, patch, actor),
+      () =>
+        this.#admin.insecureHookUrl(
+          patch.url ?? (patch.active === true ? this.hooks.urlOf(id) : undefined),
+        ) ?? this.hooks.update(id, patch, actor),
     );
   }
 

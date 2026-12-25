@@ -101,7 +101,8 @@ export const Release = z.object({
   assets: z.array(ReleaseAsset),
 });
 
-const READ = "Takes the `contents:read` permission; a draft shows only with `contents:write`.";
+const READ =
+  "Takes the `contents:read` permission; a draft shows only with `contents:write`. Downloading an asset needs a role on the repository.";
 const MANAGE = "Takes the `contents:write` permission.";
 
 export const listReleases = defineOperation({

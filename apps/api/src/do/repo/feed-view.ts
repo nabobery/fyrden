@@ -55,6 +55,8 @@ export interface FeedViewAnswer {
    */
   readonly epoch: number;
   readonly denial: FeedViewDenial | null;
+  /** Whether the repository was public as the answer was read (absent from an earlier object's). */
+  readonly public?: boolean;
   /**
    * The account the repository judged the reader under, and its ownership
    * generation (null for an object without an identity): a reader checking
@@ -143,7 +145,8 @@ export class RepoFeedView {
     // Deleted meanwhile (its rows not erased yet): nothing of it is read.
     if (this.deps.refusesReads()) return gone();
     const role = authority.roleNow(principal, ceilings);
-    const readable = role !== null || this.deps.isPublic();
+    const isPublic = this.deps.isPublic();
+    const readable = role !== null || isPublic;
     // Read with the role, no await between them.
     const owner = this.deps.account();
     const account = owner ? { accountId: owner.accountId, ownerGen: owner.ownerGen } : null;
@@ -166,7 +169,16 @@ export class RepoFeedView {
                   until: basis.pulledAt,
                 },
               };
-      return { readable, role, excerpts: {}, gone: [], epoch: this.deps.epoch(), denial, account };
+      return {
+        readable,
+        role,
+        excerpts: {},
+        gone: [],
+        epoch: this.deps.epoch(),
+        denial,
+        account,
+        public: isPublic,
+      };
     }
     const excerpts: Record<string, string | null> = {};
     const subjects = new Map<string, { kind: "issue" | "pull"; number: number } | null>();
@@ -247,6 +259,7 @@ export class RepoFeedView {
       epoch: this.deps.epoch(),
       denial: null,
       account,
+      public: isPublic,
     };
   }
 
