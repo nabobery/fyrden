@@ -39,19 +39,19 @@ export type UploadPackCommand = (
   request: V2CommandRequest,
   runCommit: string | undefined,
   grant: FetchPlanRequest["grant"],
-  publicOnly: true | undefined,
+  publicGen: number | undefined,
 ) => Promise<Response>;
 
-const lsRefs: UploadPackCommand = async (c, repo, request, _runCommit, grant, publicOnly) => {
+const lsRefs: UploadPackCommand = async (c, repo, request, _runCommit, grant, publicGen) => {
   const args: LsRefsArgs = parseLsRefsArgs(request.args);
   c.get("metrics").count("do.request", { class: "RepoDO", method: "lsRefs" });
-  const body = await c.env.REPO.getByName(repo.id).lsRefs(args, grant, publicOnly);
+  const body = await c.env.REPO.getByName(repo.id).lsRefs(args, grant, publicGen);
   if (body === null) return gitText(c, 404, REPO_NOT_FOUND);
   return gitPayload(body as Uint8Array<ArrayBuffer>, contentType.result(SERVICE));
 };
 
-const fetchPack: UploadPackCommand = (c, repo, request, runCommit, grant, publicOnly) =>
-  fetchCommand(c, repo, request.args, runCommit, grant, publicOnly);
+const fetchPack: UploadPackCommand = (c, repo, request, runCommit, grant, publicGen) =>
+  fetchCommand(c, repo, request.args, runCommit, grant, publicGen);
 
 /** Every advertised command has a handler here. */
 export const UPLOAD_PACK_COMMANDS: Readonly<Record<string, UploadPackCommand>> = {
@@ -91,18 +91,11 @@ export async function uploadPack(c: GitContext): Promise<Response> {
   const command = UPLOAD_PACK_COMMANDS[request.command];
   if (!command) return gitError(SERVICE, `invalid command '${request.command}'`);
   try {
-    return await command(
-      c,
-      access.repo,
-      request,
-      access.runCommit,
-      access.grant,
-      access.publicOnly,
-    );
+    return await command(c, access.repo, request, access.runCommit, access.grant, access.publicGen);
   } catch (error) {
     if (error instanceof ProtocolError) return gitError(SERVICE, error.message);
     // Read only because it is public: a failure tells nothing a missing repository would not.
-    if (access.publicOnly) {
+    if (access.publicGen !== undefined) {
       c.get("log").warn("a public read's repository object failed", {
         repoId: access.repo.id,
         command: request.command,

@@ -537,6 +537,25 @@ describe("a signed-in stranger's git fetch of a repository made private", () => 
     expect(held.status).toBe(404);
   });
 
+  it.each([
+    { command: "ls-refs", body: () => LS_REFS },
+    { command: "fetch", body: () => fetchBody(commit) },
+  ])(
+    "answers $command as for a missing repository once made private and public again after the access check",
+    async ({ body }) => {
+      const flip = flippedAfterAccessCheck(undefined, roundTrip);
+      const held = await call(gitPath(name), uploadPack(stranger.token, body()), {
+        REPO: flip.REPO,
+      });
+      expect(flip.flipped()).toBe(true);
+      await expectRoundTripped();
+      const missingName = uniqueId("r");
+      const missing = await call(gitPath(missingName), uploadPack(stranger.token, body()));
+      expect([held.status, leaks(held.text)]).toEqual([404, false]);
+      expect(shape(held, name)).toEqual(shape(missing, missingName));
+    },
+  );
+
   it("answers as for a missing repository when its object fails, a role's caller as before", async () => {
     const missingName = uniqueId("r");
     for (const [body, method] of [

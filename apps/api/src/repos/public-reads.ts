@@ -22,6 +22,11 @@ export class PublicReads {
     return this.#held.has(repoId);
   }
 
+  /** The count `repoId` was let in at; undefined when it was not, or was at two. */
+  generationOf(repoId: string): number | undefined {
+    return this.#split.has(repoId) ? undefined : this.#held.get(repoId);
+  }
+
   get empty(): boolean {
     return this.#held.size === 0;
   }

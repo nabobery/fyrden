@@ -53,7 +53,7 @@ export interface FetchPlanDeps {
   readonly ownedAsGranted: (grant: NonNullable<FetchPlanRequest["grant"]>) => boolean;
   /**
    * How many times the repository's visibility changed, while it is public
-   * now; null while it is not (`FetchPlanRequest.publicOnly`). Without it, never public.
+   * now; null while it is not (`FetchPlanRequest.publicGen`). Without it, never public.
    */
   readonly publicGeneration?: () => number | null;
 }
@@ -109,15 +109,14 @@ async function plan(
   const { git } = deps;
   const calls: Counters = { r2: 0, cacheApi: 0 };
   const notFound = { ok: false, message: "Repository not found.", calls, notFound: true } as const;
-  const publicGeneration = request.publicOnly ? (deps.publicGeneration?.() ?? null) : undefined;
+  const admitted = request.publicGen;
+  // Negotiation reads the live commit graph: whatever it answers is returned only while the
+  // repository stayed public throughout since it was let in, never across a change and back.
+  const stayedPublic = () =>
+    admitted === undefined || (deps.publicGeneration?.() ?? null) === admitted;
   // Security: checked with no await before the refs and packs are read, so a transfer that lands
   // while the plan waits (and a push of the new owner after it) is never served under a grant.
-  if ((request.grant && !deps.ownedAsGranted(request.grant)) || publicGeneration === null)
-    return notFound;
-  // Negotiation reads the live commit graph: whatever it answers is returned only while the
-  // repository stayed public throughout, never across a change and back.
-  const stayedPublic = () =>
-    publicGeneration === undefined || deps.publicGeneration?.() === publicGeneration;
+  if ((request.grant && !deps.ownedAsGranted(request.grant)) || !stayedPublic()) return notFound;
   // The live packs and the refs, read together before any await, so the
   // refs never name objects outside the view.
   const live = git.registry.liveForFetch();

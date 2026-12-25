@@ -1592,18 +1592,18 @@ export class RepoDO extends MigratingDO {
   async lsRefs(
     args: LsRefsArgs,
     grant?: FetchPlanRequest["grant"],
-    publicOnly?: true,
+    publicGen?: number,
   ): Promise<Uint8Array | null> {
     const memoryBlocks = this.#memoryBlocks();
     return this.#measured("lsRefs", async () => {
-      if (publicOnly) await this.checkEpoch();
+      if (publicGen !== undefined) await this.checkEpoch();
       return lsRefsResponse(
         { git: this.git, memoryBlocks },
         args,
-        grant || publicOnly
+        grant || publicGen !== undefined
           ? () =>
               (!grant || this.events.ownedAsGranted(grant)) &&
-              (!publicOnly || this.#readsPublicly())
+              (publicGen === undefined || this.#publicGeneration() === publicGen)
           : undefined,
       );
     });
@@ -1611,6 +1611,10 @@ export class RepoDO extends MigratingDO {
 
   #readsPublicly(): boolean {
     return !this.#gone() && !this.#refusesReads() && this.events.visibility() === "public";
+  }
+
+  #publicGeneration(): number | null {
+    return this.#readsPublicly() ? (this.events.visibilityState()?.gen ?? null) : null;
   }
 
   /** The repository's details this object holds: the ref HEAD points at (`refs/heads/<default branch>`, or null when it is not set) and the description. */
@@ -4290,14 +4294,13 @@ export class RepoDO extends MigratingDO {
   async planFetch(request: FetchPlanRequest): Promise<FetchPlanReply> {
     const memoryBlocks = this.#memoryBlocks();
     return this.#measured("planFetch", async () => {
-      if (request.publicOnly) await this.checkEpoch();
+      if (request.publicGen !== undefined) await this.checkEpoch();
       return answerFetchPlan(
         {
           git: this.git,
           memoryBlocks,
           ownedAsGranted: (grant) => this.events.ownedAsGranted(grant),
-          publicGeneration: () =>
-            this.#readsPublicly() ? (this.events.visibilityState()?.gen ?? null) : null,
+          publicGeneration: () => this.#publicGeneration(),
         },
         request,
       );

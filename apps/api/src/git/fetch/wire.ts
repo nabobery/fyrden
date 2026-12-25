@@ -31,8 +31,12 @@ export interface FetchPlanRequest {
    * grant was minted under. The plan reads nothing unless the repository object still has them.
    */
   readonly grant?: { readonly ownerId: string; readonly lastTransfer: string | null };
-  /** Read only because the repository is public: the plan reads nothing unless it is public then. */
-  readonly publicOnly?: true;
+  /**
+   * Read only because the repository is public, let in at this count of its
+   * visibility changes: the plan reads nothing unless it is public at that
+   * count then.
+   */
+  readonly publicGen?: number;
 }
 
 /** Stored bytes the Worker reads with one ranged GET. */

@@ -30,7 +30,7 @@ export async function fetchCommand(
   rawArgs: readonly Uint8Array[],
   runCommit?: string,
   grant?: FetchPlanRequest["grant"],
-  publicOnly?: true,
+  publicGen?: number,
 ): Promise<Response> {
   const args = parseFetchArgs(rawArgs);
   const plan = workersPlan(c.env);
@@ -45,7 +45,7 @@ export async function fetchCommand(
     holder: c.get("requestId") ?? "unknown",
     ...(runCommit !== undefined && { extraTips: [runCommit] }),
     ...(grant && { grant }),
-    ...(publicOnly && { publicOnly }),
+    ...(publicGen !== undefined && { publicGen }),
   })) as FetchPlanReply;
 
   metrics.count("git.fetch.calls", { where: "do", kind: "r2" }, reply.calls.r2);

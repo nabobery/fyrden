@@ -36,10 +36,12 @@ export type GitAccess =
       /** For a path the job token reads by its action grant: what the repository object must still hold. */
       grant?: { readonly ownerId: string; readonly lastTransfer: string | null };
       /**
-       * Read only because the repository is public, with no role:
-       * upload-pack asks the object again as it reads (`publicOnly`).
+       * Read only because the repository is public, with no role: the count
+       * of its visibility changes when it was let in. Upload-pack asks the
+       * object again as it reads, which reads nothing unless the repository
+       * is public at that count still (`publicGen`).
        */
-      publicOnly?: true;
+      publicGen?: number;
     }
   | { ok: false; response: Response };
 
@@ -123,7 +125,7 @@ export async function authorizeGit(
   const path = `${asciiFold(owner)}/${asciiFold(name)}`;
   const granted = Object.hasOwn(actionGrant, path) ? actionGrant[path] : undefined;
   let repo: RepoEntry | undefined;
-  let publicOnly: true | undefined;
+  let publicGen: number | undefined;
   if (granted) {
     // Security: a granted path never falls through to the actor's own access, so an action
     // repository that changed is not read under another authority (an own repository's too).
@@ -143,7 +145,10 @@ export async function authorizeGit(
       }))
     )
       return fail(gitText(c, 404, REPO_NOT_FOUND));
-    if (publicRead?.has(repo.id)) publicOnly = true;
+    if (publicRead?.has(repo.id)) {
+      publicGen = publicRead.generationOf(repo.id);
+      if (publicGen === undefined) return fail(gitText(c, 404, REPO_NOT_FOUND));
+    }
   }
 
   c.set("auth", auth);
@@ -156,6 +161,6 @@ export async function authorizeGit(
     repo,
     ...(runCommit !== undefined && runRepoId === repo.id && { runCommit }),
     ...(granted && { grant: { ownerId: granted.ownerId, lastTransfer: granted.lastTransfer } }),
-    ...(publicOnly && { publicOnly }),
+    ...(publicGen !== undefined && { publicGen }),
   };
 }
