@@ -22,6 +22,15 @@ const NUMBER = /^[1-9][0-9]{0,15}$/;
  * `type`'s weight in `accept`: the q of the most specific range matching it (RFC 9110 12.5.1),
  * a range with parameters matching only as `charset=utf-8`, quoted or not; 0 when none does.
  */
+function isUtf8Charset(param: string): boolean {
+  const eq = param.indexOf("=");
+  if (eq < 0 || param.slice(0, eq).trim() !== "charset") return false;
+  const value = param.slice(eq + 1).trim();
+  const unquoted =
+    value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+  return unquoted === "utf-8";
+}
+
 function weight(accept: string, type: string): number {
   let best = -1;
   let q = 0;
@@ -29,7 +38,7 @@ function weight(accept: string, type: string): number {
     const [name = "", ...params] = range.split(";").map((part) => part.trim().toLowerCase());
     const at = params.findIndex((p) => p.startsWith("q="));
     const own = at < 0 ? params : params.slice(0, at);
-    if (own.some((p) => p.replace(/\s*=\s*"?([^"]*)"?$/, "=$1") !== "charset=utf-8")) continue;
+    if (own.some((p) => !isUtf8Charset(p))) continue;
     const specificity =
       name === type
         ? 2 + own.length
@@ -73,6 +82,12 @@ function repository(owner: string, repo: string): { owner: string; repo: string 
   return { owner, repo };
 }
 
+function withoutTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 1 && path[end - 1] === "/") end--;
+  return path.slice(0, end);
+}
+
 /**
  * The page `path` is, as React Router matches the pages (segments decoded,
  * static ones in any case, trailing slashes ignored, a `.data` path its
@@ -81,7 +96,7 @@ function repository(owner: string, repo: string): { owner: string; repo: string 
  */
 export function twinnedPage(path: string): MarkdownTwin | undefined {
   if (path.endsWith(".data")) return undefined;
-  const parts = segments(path.replace(/(.)\/+$/, "$1"));
+  const parts = segments(withoutTrailingSlashes(path));
   if (!parts) return undefined;
   const [owner = "", repo = "", section, number] = parts;
   const at = repository(owner, repo);

@@ -1,4 +1,4 @@
-import { markdownTwinOf } from "@fyrden/api-contract/markdown-twins";
+import { markdownTwinOf, twinnedPage } from "@fyrden/api-contract/markdown-twins";
 import { SESSION_COOKIE } from "@fyrden/api-contract/session";
 import { describe, expect, it } from "vitest";
 import worker, { withMarkdownAlternate } from "../workers/app.js";
@@ -56,6 +56,16 @@ describe("the Markdown twins' routing", () => {
       // Unchanged, so a DPoP proof's htu still names it.
       expect([path, sent?.url, sent?.method]).toEqual([path, `${ORIGIN}${path}`, "GET"]);
     }
+  });
+
+  it("matches a path ending in a long run of slashes, or with one inside, without backtracking", () => {
+    const run = "/".repeat(200_000);
+    expect(twinnedPage(`/alice/demo${run}`)).toMatchObject({
+      kind: "repo",
+      owner: "alice",
+      repo: "demo",
+    });
+    expect(twinnedPage(`/alice/demo${run}x`)).toBeUndefined();
   });
 
   it("keeps the pages for browsers, files and every other path", () => {
