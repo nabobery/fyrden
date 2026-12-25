@@ -290,6 +290,35 @@ at the shard p50s, against about 94 for the whole passes), which compete for
 the 20 concurrent jobs. Hosted numbers for a selected pull request are in
 the draft pull request that made the change.
 
+### API shards balanced by recorded time
+
+Vitest's `--shard` assigns files by a hash of their path. Both of the slowest
+files landed in shard 2, the slowest coverage shard on most runs. The API's
+config now adds a plugin (`apps/api/test/setup/balanced-shards.ts`) that keeps
+the sequencer Vitest chose, so seeded file shuffles are unchanged, and
+replaces only its split. Files go heaviest first into the lightest shard by
+`apps/api/test/shard-weights.json`: seconds a file took under coverage on CI
+(setup, collection and tests), the median over runs. A file the record lacks
+weighs the record's median. The coverage and shuffle shards use the same
+split.
+
+The record is committed, not written by CI. Refresh it from recent runs'
+blob reports:
+
+```sh
+gh run download <run> -p 'api-blob-*' -D <dir>   # one or more runs
+node tools/ci/src/api-shard-weights.ts <dir>... > apps/api/test/shard-weights.json
+```
+
+The first record comes from 8 coverage runs (2026-12-15 to 24). By it, the
+hash split gives shards of 2136, 2491, 2244 and 2426 seconds of file time, and
+the balanced split 2321, 2330, 2321 and 2325. At about three files at once per
+shard, the slowest shard should end about 55 seconds sooner. `check` now also
+lists the suite's files and fails unless the merged report has each exactly
+once. A test in `tools/ci` runs Vitest with the plugin on a fixture: the
+split follows the weights, every file runs once, and seeds still reorder
+the files.
+
 ## Candidate next steps
 
 - Measure the active job selection on hosted pull requests, including a

@@ -137,8 +137,9 @@ jobs:
       - uses: ./.github/actions/turbo-cache/save
 
   # The API's unit and workerd integration suite (about 29 minutes in one
-  # job), a quarter of its files a shard (Vitest's own split), each with
-  # coverage, its blob report kept for the merge below.
+  # job), split four ways by each file's recorded time
+  # (apps/api/test/setup/balanced-shards.ts), each shard with coverage, its
+  # blob report kept for the merge below.
   api:
     name: API tests with coverage, shard ${{ matrix.shard }}/4
     needs: [detect]
@@ -309,7 +310,19 @@ jobs:
       - name: Merge the shards' reports and coverage
         if: needs.detect.outputs.api == 'true'
         working-directory: apps/api
-        run: pnpm exec vitest run --merge-reports --coverage
+        run: |
+          pnpm exec vitest run --merge-reports --coverage --reporter=default --reporter=json --outputFile.json=.vitest/merged.json
+          pnpm exec vitest list --filesOnly --json=.vitest/inventory.json
+      # The shards split the suite by recorded time (test/setup/balanced-shards.ts),
+      # not by Vitest's own split: each of the suite's files ran in one shard.
+      - name: Every API test file ran in exactly one shard
+        if: needs.detect.outputs.api == 'true'
+        working-directory: apps/api
+        run: |
+          jq -r '.[].file' .vitest/inventory.json | sort > .vitest/inventory.txt
+          jq -r '.testResults[].name' .vitest/merged.json | sort > .vitest/ran.txt
+          test -s .vitest/inventory.txt || { echo "::error::no API test files listed"; exit 1; }
+          diff .vitest/inventory.txt .vitest/ran.txt || { echo "::error::the API shards did not run each test file once"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.detect.outputs.api == 'true'
         with:
@@ -411,9 +424,9 @@ jobs:
   # cron, maintenance or import jobs, concurrency slots, the API's workerd test
   # setup or the shared test helpers, and paths it cannot place): an
   # order-dependent test fails here, with its seed, instead of flaking later.
-  # Each seed's pass of the API's suite is split across four jobs (Vitest's
-  # own split, which assigns files by path before it shuffles them, so every
-  # file runs once a pass whatever the seed); one pass in one job took about
+  # Each seed's pass of the API's suite is split across four jobs, as the
+  # coverage shards are (the split comes before the shuffle, so every file
+  # runs once a pass whatever the seed); one pass in one job took about
   # 20 minutes. Each test file runs in its own workerd runtime with its own
   # storage; the nightly workflow's whole passes still let files of different
   # shards meet. Selected by `detect`: the API's pass when the API is affected,

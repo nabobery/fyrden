@@ -220,16 +220,19 @@ describe("ci.yml", () => {
       run?.includes("vitest run --merge-reports --coverage"),
     );
     const present = steps.findIndex(({ run }) => run?.includes(".vitest/blob/blob-$shard-4.json"));
+    const once = steps.findIndex(({ run }) => run?.includes(".vitest/inventory.txt"));
     const upload = steps.findIndex(({ with: w }) => w?.name === "coverage-api");
     const download = steps.findIndex(({ with: w }) => w?.pattern === "api-blob-*");
     const checkout = steps.findIndex(({ uses }) => uses?.startsWith("actions/checkout@"));
-    for (const at of [checkout, download, present, merge, upload]) {
+    const order = [checkout, download, present, merge, once, upload];
+    for (const at of order) {
       expect(at).toBeGreaterThan(gate);
       expect(steps[at]?.if).toBe("needs.detect.outputs.api == 'true'");
     }
-    expect([checkout, download, present, merge, upload]).toEqual(
-      [checkout, download, present, merge, upload].sort((a, b) => a - b),
-    );
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(steps[merge]?.run).toContain("--outputFile.json=.vitest/merged.json");
+    expect(steps[merge]?.run).toContain("vitest list --filesOnly --json=.vitest/inventory.json");
+    expect(steps[once]?.["working-directory"]).toBe("apps/api");
     expect(steps[present]?.["working-directory"]).toBe("apps/api");
     expect(steps[merge]?.["working-directory"]).toBe("apps/api");
     expect(steps[download]?.with).toMatchObject({
@@ -666,6 +669,39 @@ describe("check's API shard report check", () => {
 
   it.each([1, 2, 3, 4])("fails when shard %i's report is missing", (missing) => {
     expect(present([1, 2, 3, 4].filter((shard) => shard !== missing))).toBe(false);
+  });
+});
+
+describe("check's one-run-per-file check of the API shards", () => {
+  const script = () => {
+    const run = job("check").steps?.find(({ run }) => run?.includes(".vitest/inventory.txt"))?.run;
+    if (!run) throw new Error("no one-run-per-file check in check");
+    return run;
+  };
+  const once = (inventory: readonly string[], ran: readonly string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-api-inventory-"));
+    try {
+      mkdirSync(join(dir, ".vitest"));
+      const list = inventory.map((file) => ({ file, projectName: "api" }));
+      writeFileSync(join(dir, ".vitest/inventory.json"), JSON.stringify(list));
+      const testResults = ran.map((name) => ({ name, status: "passed" }));
+      writeFileSync(join(dir, ".vitest/merged.json"), JSON.stringify({ testResults }));
+      return spawnSync("bash", ["-e", "-c", script()], { cwd: dir, encoding: "utf8" }).status === 0;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const files = ["/w/test/a.test.ts", "/w/test/b.test.ts", "/w/test/c.test.ts"];
+
+  it("passes when the merged report has each listed file once, in any order", () => {
+    expect(once(files, [...files].reverse())).toBe(true);
+  });
+
+  it("fails when a file did not run, ran twice, or is not in the suite", () => {
+    expect(once(files, files.slice(1))).toBe(false);
+    expect(once(files, [...files, files[0] ?? ""])).toBe(false);
+    expect(once(files, [...files, "/w/test/z.test.ts"])).toBe(false);
+    expect(once([], [])).toBe(false);
   });
 });
 
