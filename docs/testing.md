@@ -159,7 +159,9 @@ focused checks that start workerd or build the application.
 - Import `env` and `exports` from `cloudflare:workers`; helpers such as
   `runInDurableObject`, `evictDurableObject` and `applyD1Migrations` come from
   `cloudflare:test`.
-- D1 migrations are applied by `apps/api/test/setup/apply-migrations.ts`.
+- D1 migrations are applied by `apps/api/test/setup/apply-migrations.ts`, in
+  one batch for each database; `apps/api/test/migrations.test.ts` checks the
+  result equals `applyD1Migrations`'s.
   `apps/api/test/d1-schema.test.ts` keeps each database's schema in
   `apps/api/migrations/<database>.expected.sql`, which `fyrden deploy` and
   `fyrden doctor` compare deployments with: a new migration updates it with

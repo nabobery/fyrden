@@ -402,6 +402,30 @@ with every setup file took 421.2 s of setup, and 416.0 s without
 `live-memo.ts`. The coverage job's two runs of the full set gave 378.9 s and
 578.0 s, too far apart to use.
 
+### D1 migrations applied in one batch
+
+`applyD1Migrations` (`@cloudflare/vitest-plugin` 1.4.12) sends one D1 batch
+per migration, 96 batches for each API test file.
+`test/setup/apply-migrations.ts` now calls `applyMigrations`
+(`test/helpers/migrations.ts`). It applies the same statements and writes the
+same `d1_migrations` log, in one batch for each database.
+`test/migrations.test.ts` applies the plugin's function to two empty databases.
+It then checks that the schema, every table's rows, and the migration log's
+names and order match the databases the setup migrated. Three seeded values
+come from `randomblob()` or `unixepoch()`, so the test compares them by type
+only. It fails if the setup skips the last migration or skips the log rows.
+
+Locally, 20 empty test files on 4 workers, with only the migrations as setup
+(two runs of each):
+
+| Migrations applied by | Setup, sum | A file | Wall |
+|---|---|---|---|
+| `applyD1Migrations` | 118.8 s, 117.9 s | 5.9 s | 39 s |
+| `applyMigrations` | 1.8 s, 1.8 s | 0.09 s | 8–9 s |
+| no migrations | 0 | 0 | 8–9 s |
+
+Not yet measured on CI.
+
 ## Candidate next steps
 
 - Measure the active job selection on hosted pull requests, including a
@@ -414,6 +438,3 @@ with every setup file took 421.2 s of setup, and 416.0 s without
   that Turbo cannot replay would pay the restore.
 - `browseFixtures` (2.06 MiB, measured) is the next largest fixture every API
   file receives. Six files read it.
-- Applying the 96 D1 migrations costs about 2.7 s an API file (measured
-  above), about 20 runner-minutes a run. Applying a prebuilt schema instead
-  would need a check that it equals the migrations' result.
