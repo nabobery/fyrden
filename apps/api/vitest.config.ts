@@ -32,6 +32,8 @@ export default defineConfig(async () => {
           remoteBindings: false,
           wrangler: { configPath: "./wrangler.jsonc" },
           miniflare: {
+            // Empty databases test/migrations.test.ts applies the migrations to with applyD1Migrations.
+            d1Databases: ["REFERENCE_DIRECTORY", "REFERENCE_ORG"],
             bindings: {
               DIRECTORY_MIGRATIONS: directoryMigrations,
               ORG_MIGRATIONS: orgMigrations,

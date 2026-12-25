@@ -402,6 +402,49 @@ with every setup file took 421.2 s of setup, and 416.0 s without
 `live-memo.ts`. The coverage job's two runs of the full set gave 378.9 s and
 578.0 s, too far apart to use.
 
+### D1 migrations applied in one batch
+
+`applyD1Migrations` (`@cloudflare/vitest-plugin` 1.4.12) sends one D1 batch
+per migration, 96 batches for each API test file.
+`apps/api/test/setup/apply-migrations.ts` now calls `applyMigrations`
+(`apps/api/test/helpers/migrations.ts`). It applies the same statements and writes the
+same `d1_migrations` log, in one batch for each database.
+`apps/api/test/migrations.test.ts` applies the plugin's function to two empty databases.
+It then checks that the schema, every table's rows, and the migration log's
+names and order match the databases the setup migrated. Three seeded values
+come from `randomblob()` or `unixepoch()`, so the test compares them by type
+only. It also checks that the reference databases start empty and that the plugin
+logged every migration. It fails if the setup skips the last migration or
+skips the log rows, or if the reference database is migrated beforehand.
+
+Locally, 20 empty test files on 4 workers, with only the migrations as setup
+(two runs of each):
+
+| Migrations applied by | Setup, sum | A file | Wall |
+|---|---|---|---|
+| `applyD1Migrations` | 118.8 s, 117.9 s | 5.9 s | 39 s |
+| `applyMigrations` | 1.8 s, 1.8 s | 0.09 s | 8–9 s |
+| no migrations | 0 | 0 | 8–9 s |
+
+On CI, run
+[51764601759](https://github.com/nabobery/fyrden/actions/runs/51764601759)
+and [51770133046](https://github.com/nabobery/fyrden/actions/runs/51770133046)
+(draft PR #396) against run
+[51745008174](https://github.com/nabobery/fyrden/actions/runs/51745008174)
+(draft PR #395, one run), from the coverage shards' blob reports:
+
+| | #395 run | #396, first run | #396, second run |
+|---|---|---|---|
+| Setup, sum | 5,274 s (449 files) | 4,643 s (450 files) | 4,488 s (450 files) |
+| Setup, median a file | 11.2 s | 9.6 s | 9.35 s |
+| Same file, minus #395 | | median −1.18 s (p25 −3.05, p75 +0.29) | median −1.82 s (p25 −3.54, p75 +0.14) |
+
+320 and 331 of the 449 files set up faster. The saving is a little over half
+the 2.7 s the setup measurement predicted. The baseline is one run; earlier
+coverage runs had a median 12.4 s of setup a file (8 runs). Shard wall times are not
+comparable: in the first #396 run one coverage shard waited 17 minutes for a
+runner.
+
 ## Candidate next steps
 
 - Measure the active job selection on hosted pull requests, including a
@@ -414,6 +457,3 @@ with every setup file took 421.2 s of setup, and 416.0 s without
   that Turbo cannot replay would pay the restore.
 - `browseFixtures` (2.06 MiB, measured) is the next largest fixture every API
   file receives. Six files read it.
-- Applying the 96 D1 migrations costs about 2.7 s an API file (measured
-  above), about 20 runner-minutes a run. Applying a prebuilt schema instead
-  would need a check that it equals the migrations' result.
