@@ -15,10 +15,10 @@ catalog:
   # secrets: Workers WebCrypto has X25519 but none of these (verified:
   # https://developers.cloudflare.com/workers/runtime-apis/web-crypto/).
   "@noble/ciphers": 2.5.0
-  "@noble/hashes": 2.5.0
+  "@noble/hashes": 2.5.1
   "@playwright/test": 1.66.0
-  "@stryker-mutator/core": 10.1.1
-  "@stryker-mutator/vitest-runner": 10.1.1
+  "@stryker-mutator/core": 10.2.0
+  "@stryker-mutator/vitest-runner": 10.2.0
   # Follows the Node major the repository runs (24: .nvmrc, engines), not the
   # newest @types/node (26.x describes APIs Node 24 does not have).
   "@types/node": 24.19.5
@@ -31,15 +31,15 @@ catalog:
   # Not 5 yet: 5.0.1 has no default export, and every property suite imports
   # `fc` as one (measured 2026-12-20: typecheck fails with TS1192 and every
   # suite using @fyrden/testing/fast-check-seed fails to load).
-  fast-check: 4.11.0
+  fast-check: 4.11.1
   # Not 5 yet: 5.0.1 has no `routePath` on HonoRequest (deprecated in 4), which the
   # API's request log and metrics read (measured 2026-12-13: typecheck fails in
   # apps/api/src/middleware/obs.ts). Taking it means moving to the `routePath`
   # helper of hono/route.
-  hono: 4.13.27
-  msw: 3.0.11
+  hono: 4.13.28
+  msw: 3.0.13
   turbo: 2.11.17
-  typescript: 7.0.2
+  typescript: 7.1.2
   # 8.3.7 is the first 8.3 release outside GHSA-p4f5-76q4-ffq7 (code execution
   # through a dev server exposed to the network, 8.3.0 to 8.3.6). From 8.3.5,
   # vitest 5.0.5 crashes formatting any stack trace that passes through a
