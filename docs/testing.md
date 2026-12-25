@@ -24,7 +24,10 @@ and end-to-end tiers, MCP conformance and REST API fuzzing (one job,
 `contract-run`, gathered by the required `contract` check, which deploys also
 wait for), and the interoperability subset with the current pinned git.
 Pull requests select those jobs from changed paths and Turbo task inputs,
-while static checks always run. Unknown paths select every job. See
+while static checks always run. Unknown paths select every job. Pull requests
+that change order-sensitive code (see "Whole-suite order" below) also run three
+whole, unsplit shuffled passes of the API's suite (`shuffle-whole`), gathered
+in the same required shuffle check. See
 [CI performance](operations/ci-performance.md#pull-request-job-selection).
 Pull requests also run mutation testing
 (incremental) for the `git-core` scopes they change, and the self-hosted runner
@@ -89,12 +92,16 @@ from review to commit or push does not itself invalidate a result.
 ### Close coverage gaps before merge
 
 - **Whole-suite order.** Changes to alarms, the outbox, jobs, concurrency or
-  workerd test setup require `pnpm turbo run test:shuffle` on the final relevant
-  inputs, or equivalent recorded whole-suite evidence for those inputs. The
-  shuffle jobs in `ci.yml` split each seed of the API suite across shards, so
-  they do not establish order coverage across shards. A nightly result for an
-  older revision is not evidence for a changed branch. Run this check once for
-  the reviewed inputs and repeat it only when a later change invalidates it.
+  workerd test setup need whole, unsplit shuffled passes on the final inputs.
+  The sharded shuffle jobs split each seed of the API suite, so they do not
+  establish order across shards. The CI selector (`ORDER_SENSITIVE` in
+  `tools/ci/src/select-ci.ts`) runs three whole passes in `shuffle-whole` for
+  those pull requests, and the required shuffle check waits for them. Confirm
+  `shuffle-whole=true` in the `detect` summary. Run `pnpm turbo run
+  test:shuffle` locally only to reproduce a failing seed, or when the change
+  affects order and the selector left `shuffle-whole` out; then extend the
+  selector too. A nightly result for an older revision is not evidence for a
+  changed branch.
 - **Mutation.** Require passing results for affected `git-core` scopes even
   though mutation jobs are not repository-required checks. The CI selector
   selects scopes from changed source directories or mutation configuration;

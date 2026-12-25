@@ -404,10 +404,11 @@ jobs:
   # Each seed's pass of the API's suite is split across four jobs (Vitest's
   # own split, which assigns files by path before it shuffles them, so every
   # file runs once a pass whatever the seed); one pass in one job took about
-  # 20 minutes. The nightly workflow runs whole, unsplit passes, so files of
-  # different shards still meet there. Selected by `detect`: the API's pass
-  # when the API is affected, the adapters' when they are; with the adapters
-  # alone, only the first shard of each seed runs (`shuffle-shards`).
+  # 20 minutes. `shuffle-whole` and the nightly workflow run whole, unsplit
+  # passes, so files of different shards still meet. Selected by `detect`:
+  # the API's pass when the API is affected, the adapters' when they are; with
+  # the adapters alone, only the first shard of each seed runs
+  # (`shuffle-shards`).
   shuffle-run:
     name: Shuffle guard, seed ${{ matrix.pass }}, shard ${{ matrix.shard }}/4
     needs: [detect]
@@ -462,12 +463,62 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Whole, unsplit passes of the API's suite in random order, three seeds, so
+  # files that the shards above keep apart meet. Selected by `detect` for pull
+  # requests that change alarms, the outbox, queues, cron, maintenance or
+  # import jobs, concurrency slots, the API's workerd test setup or the shared
+  # test helpers, and for paths the selector cannot place; the nightly
+  # workflow runs ten passes against main. Nightly passes of both suites took
+  # 19 to 35 minutes.
+  shuffle-whole:
+    name: Shuffle guard, whole API suite, seed ${{ matrix.pass }}
+    needs: [detect]
+    if: needs.detect.outputs.shuffle-whole == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        pass: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # Derived from the run, so a rerun repeats its order, and distinct from
+      # the sharded passes' seeds.
+      - name: The pass's seed
+        id: seed
+        env:
+          PASS: ${{ matrix.pass }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          seed=$(( (RUN_ID * 3 + (PASS + 3) * 1000003) % 2147483646 + 1 ))
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+          echo "Seed $seed. Reproduce: pnpm --filter @fyrden/api exec vitest run --sequence.shuffle.files --sequence.shuffle.tests --sequence.seed=$seed"
+      - name: The API's suite, shuffled, whole
+        env:
+          SEED: ${{ steps.seed.outputs.seed }}
+        run: pnpm --filter @fyrden/api exec vitest run --sequence.shuffle.files --sequence.shuffle.tests --sequence.seed="$SEED"
+      - name: Record passed seed
+        env:
+          PASS: ${{ matrix.pass }}
+        run: |
+          mkdir -p .ci-shards/shuffle-whole
+          printf 'ok\n' > ".ci-shards/shuffle-whole/pass-$PASS.ok"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shuffle-whole-${{ matrix.pass }}
+          path: .ci-shards/shuffle-whole/pass-${{ matrix.pass }}.ok
+          if-no-files-found: error
+          retention-days: 1
+
   # The check the main branch's ruleset requires, by this name: passed only
-  # when every seed's every shard passed (one cancelled or failed fails it
-  # too), or `detect` succeeded and selected neither suite.
+  # when every seed's every shard and every selected whole pass passed (one
+  # cancelled or failed fails it too), or `detect` succeeded and left them out.
   shuffle:
     name: Shuffle guard (order-dependent workerd tests)
-    needs: [detect, shuffle-run]
+    needs: [detect, shuffle-run, shuffle-whole]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -478,10 +529,17 @@ jobs:
           pattern: shuffle-shard-*
           path: .ci-shards/shuffle
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.detect.outputs.shuffle-whole == 'true' && needs.shuffle-whole.result == 'success'
+        with:
+          pattern: shuffle-whole-*
+          path: .ci-shards/shuffle-whole
+          merge-multiple: true
       - name: Every seed passed
         env:
           NEEDS: ${{ toJSON(needs) }}
           SHUFFLE_SHARDS_DIR: .ci-shards/shuffle
+          SHUFFLE_WHOLE_DIR: .ci-shards/shuffle-whole
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e '
@@ -490,7 +548,16 @@ jobs:
               or (.["shuffle-run"].result == "skipped"
                   and .detect.outputs["shuffle-api"] == "false"
                   and .detect.outputs["shuffle-adapters"] == "false")
+            ) and (
+              .["shuffle-whole"].result == "success"
+              or (.["shuffle-whole"].result == "skipped"
+                  and .detect.outputs["shuffle-whole"] == "false")
             )' > /dev/null
+          if [ "$(jq -r '.detect.outputs["shuffle-whole"] // ""' <<<"$NEEDS")" = "true" ]; then
+            for pass in 1 2 3; do
+              test -f "$SHUFFLE_WHOLE_DIR/pass-$pass.ok" || { echo "::error::missing whole shuffle pass $pass marker"; exit 1; }
+            done
+          fi
           if [ "$(jq -r '.detect.outputs["shuffle-api"] // ""' <<<"$NEEDS")" = "true" ] || [ "$(jq -r '.detect.outputs["shuffle-adapters"] // ""' <<<"$NEEDS")" = "true" ]; then
             shards=$(jq -er '
               (.detect.outputs["shuffle-shards"] | fromjson) as $s
@@ -580,6 +647,7 @@ jobs:
       shuffle-api: ${{ steps.ci.outputs.shuffle-api }}
       shuffle-adapters: ${{ steps.ci.outputs.shuffle-adapters }}
       shuffle-shards: ${{ steps.ci.outputs.shuffle-shards }}
+      shuffle-whole: ${{ steps.ci.outputs.shuffle-whole }}
       has-packages: ${{ steps.ci.outputs.has-packages }}
       coverage-packages: ${{ steps.ci.outputs.coverage-packages }}
     steps:
