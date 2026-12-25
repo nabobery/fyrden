@@ -135,8 +135,9 @@ outputs `false` for it. Each passing `e2e` and `shuffle-run` matrix shard
 uploads a completion marker artifact, and `check` and `shuffle` verify every
 expected shard marker is present so a shard cancelled before runner assignment
 cannot pass the gate silently. The shuffle gate accepts a skipped `shuffle-run`
-only when both suite outputs are `false`, and a skipped `shuffle-whole` only
-when its output is `false`; adapters-only changes allocate one shard per seed. The contract
+only when both suite outputs are `false`, and expects a marker for every seed
+in `shuffle-passes` (three, or six for order-sensitive API changes);
+adapters-only changes allocate one shard per seed. The contract
 suites run in `contract-run`, with their result gathered by the required
 `API contracts (MCP conformance, Schemathesis)` check.
 
@@ -236,6 +237,8 @@ saving is one stack's start, not measured.
 
 ### Whole-suite shuffle passes in pull requests
 
+Replaced by six sharded seeds; see the next section.
+
 Changes to alarms, the outbox, jobs, concurrency or workerd test setup needed
 a local `pnpm turbo run test:shuffle` (three whole passes) before merge,
 because the sharded shuffle jobs never run files of different shards
@@ -266,6 +269,26 @@ The selector misses an edit inside an alarm handler or outbox caller whose
 changed lines name neither. It also leaves out dependency bumps, Vitest and
 the Workers pool included, and changes to the workflow itself. The nightly
 workflow covers those within a day.
+
+### Six sharded seeds instead of whole passes
+
+The whole passes above made a selected pull request wait about 31 minutes
+(3 passing whole-pass jobs, p50 31.4, max 38.0, 2026-12-15 to 25) for the
+shuffle check, against 9 to 11 minutes for a sharded seed (p50 of 415 to 425
+passing jobs per shard; shard 2 is the slowest, p95 13.4). Each test file
+gets its own workerd runtime and storage from the Workers pool, so the only
+orders a split pass never runs are those of files in different shards. Those
+pull requests now run six sharded seeds instead of three plus three whole
+passes: `detect` outputs `shuffle-passes=[1,2,3,4,5,6]`, `shuffle-run` takes
+its seed axis from it, and the gate expects 24 markers. Seeds 4 to 6 use the
+values the whole passes used. Each file still sees six shuffled orders of its
+own tests and of its shard's files; files of different shards meet in the
+nightly workflow's ten whole passes against `main`.
+
+The cost moves from 3 long jobs to 12 short ones (about 117 runner-minutes
+at the shard p50s, against about 94 for the whole passes), which compete for
+the 20 concurrent jobs. Hosted numbers for a selected pull request are in
+the draft pull request that made the change.
 
 ## Candidate next steps
 

@@ -109,6 +109,9 @@ describe("ci.yml", () => {
     expect(run.strategy?.matrix?.shard).toBe(
       `\${{ fromJSON(needs.detect.outputs.shuffle-shards) }}`,
     );
+    expect(run.strategy?.matrix?.pass).toBe(
+      `\${{ fromJSON(needs.detect.outputs.shuffle-passes) }}`,
+    );
     const gateOf = (pkg: string) =>
       (run.steps ?? []).find(({ run: command }) => command?.startsWith(`pnpm --filter ${pkg} `))
         ?.if;
@@ -122,7 +125,7 @@ describe("ci.yml", () => {
     expect(needsOf("check").sort()).toEqual(
       ["static", "migrations", "packages", "api", "e2e", "detect", "runner"].sort(),
     );
-    expect(needsOf("shuffle").sort()).toEqual(["detect", "shuffle-run", "shuffle-whole"]);
+    expect(needsOf("shuffle").sort()).toEqual(["detect", "shuffle-run"]);
     expect(needsOf("contract").sort()).toEqual(["contract-run", "detect"]);
     for (const id of ["check", "shuffle", "contract"]) expect(job(id).if, id).toBe("always()");
     expect(needsOf("deploy")).toEqual(
@@ -268,11 +271,12 @@ function gateScript(id: string): string {
 }
 
 const E2E_MARKERS = ["shard-1.ok", "shard-2.ok"];
-const SHUFFLE_API_MARKERS = [1, 2, 3].flatMap((pass) =>
-  [1, 2, 3, 4].map((shard) => `pass-${pass}-shard-${shard}.ok`),
-);
-const SHUFFLE_ADAPTERS_MARKERS = [1, 2, 3].map((pass) => `pass-${pass}-shard-1.ok`);
-const SHUFFLE_WHOLE_MARKERS = [1, 2, 3].map((pass) => `pass-${pass}.ok`);
+const shuffleMarkers = (seeds: number, shards: number) =>
+  Array.from({ length: seeds }, (_, p) =>
+    Array.from({ length: shards }, (_, s) => `pass-${p + 1}-shard-${s + 1}.ok`),
+  ).flat();
+const SHUFFLE_API_MARKERS = shuffleMarkers(3, 4);
+const SHUFFLE_ADAPTERS_MARKERS = shuffleMarkers(3, 1);
 
 function passes(
   id: string,
@@ -290,7 +294,6 @@ function passes(
         EVENT: event,
         E2E_SHARDS_DIR: dir,
         SHUFFLE_SHARDS_DIR: dir,
-        SHUFFLE_WHOLE_DIR: dir,
       },
       encoding: "utf8",
     });
@@ -308,13 +311,14 @@ const SELECTED_NONE = {
   "shuffle-api": "false",
   "shuffle-adapters": "false",
   "shuffle-shards": "[1]",
-  "shuffle-whole": "false",
+  "shuffle-passes": "[1,2,3]",
   "has-packages": "false",
   runner: "false",
 };
 const SELECTED_ALL = {
   ...Object.fromEntries(Object.keys(SELECTED_NONE).map((k) => [k, "true"])),
   "shuffle-shards": "[1,2,3,4]",
+  "shuffle-passes": "[1,2,3,4,5,6]",
 };
 
 const detect = (result: Result, outputs: Record<string, string> = SELECTED_NONE) => ({
@@ -448,14 +452,12 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
       passes("shuffle", {
         detect: none,
         "shuffle-run": done("skipped"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(true);
     expect(
       passes("shuffle", {
         detect: none,
         "shuffle-run": done("success"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(true);
 
@@ -467,21 +469,21 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     expect(
       passes(
         "shuffle",
-        { detect: apiSelected, "shuffle-run": done("skipped"), "shuffle-whole": done("skipped") },
+        { detect: apiSelected, "shuffle-run": done("skipped") },
         SHUFFLE_API_MARKERS,
       ),
     ).toBe(false);
     expect(
       passes(
         "shuffle",
-        { detect: apiSelected, "shuffle-run": done("success"), "shuffle-whole": done("skipped") },
+        { detect: apiSelected, "shuffle-run": done("success") },
         SHUFFLE_API_MARKERS,
       ),
     ).toBe(true);
     expect(
       passes(
         "shuffle",
-        { detect: apiSelected, "shuffle-run": done("success"), "shuffle-whole": done("skipped") },
+        { detect: apiSelected, "shuffle-run": done("success") },
         SHUFFLE_API_MARKERS.filter((m) => m !== "pass-3-shard-4.ok"),
       ),
     ).toBe(false);
@@ -497,7 +499,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
         {
           detect: adaptersSelected,
           "shuffle-run": done("skipped"),
-          "shuffle-whole": done("skipped"),
         },
         SHUFFLE_ADAPTERS_MARKERS,
       ),
@@ -508,7 +509,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
         {
           detect: adaptersSelected,
           "shuffle-run": done("success"),
-          "shuffle-whole": done("skipped"),
         },
         SHUFFLE_ADAPTERS_MARKERS,
       ),
@@ -519,7 +519,6 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
         {
           detect: adaptersSelected,
           "shuffle-run": done("success"),
-          "shuffle-whole": done("skipped"),
         },
         SHUFFLE_ADAPTERS_MARKERS.filter((m) => m !== "pass-2-shard-1.ok"),
       ),
@@ -531,73 +530,65 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
       "shuffle-shards": "[1]",
     });
     expect(
-      passes(
-        "shuffle",
-        { detect: badVector, "shuffle-run": done("success"), "shuffle-whole": done("skipped") },
-        SHUFFLE_API_MARKERS,
-      ),
+      passes("shuffle", { detect: badVector, "shuffle-run": done("success") }, SHUFFLE_API_MARKERS),
     ).toBe(false);
 
     expect(
       passes("shuffle", {
         detect: detect("failure"),
         "shuffle-run": done("skipped"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(false);
     expect(
       passes("shuffle", {
         detect: none,
         "shuffle-run": done("failure"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(false);
     expect(
       passes("shuffle", {
         detect: none,
         "shuffle-run": done("cancelled"),
-        "shuffle-whole": done("skipped"),
       }),
     ).toBe(false);
   });
 
-  it("gates the shuffle check on the whole passes and their markers when detect selects them", () => {
-    const selected = detect("success", {
+  it("gates the shuffle check on six seeds' markers when detect selects them", () => {
+    const sixSeeds = detect("success", {
       ...SELECTED_NONE,
       "shuffle-api": "true",
       "shuffle-shards": "[1,2,3,4]",
-      "shuffle-whole": "true",
+      "shuffle-passes": "[1,2,3,4,5,6]",
     });
-    const run = done("success");
-    const markers = [...SHUFFLE_API_MARKERS, ...SHUFFLE_WHOLE_MARKERS];
-    const gate = (whole: Result, files: readonly string[] = markers) =>
-      passes(
-        "shuffle",
-        { detect: selected, "shuffle-run": run, "shuffle-whole": done(whole) },
-        files,
-      );
-    expect(gate("success")).toBe(true);
-    expect(gate("skipped")).toBe(false);
-    expect(gate("failure")).toBe(false);
-    expect(gate("cancelled")).toBe(false);
+    const markers = shuffleMarkers(6, 4);
+    const gate = (outputs: ReturnType<typeof detect>, files: readonly string[]) =>
+      passes("shuffle", { detect: outputs, "shuffle-run": done("success") }, files);
+    expect(gate(sixSeeds, markers)).toBe(true);
+    expect(gate(sixSeeds, SHUFFLE_API_MARKERS)).toBe(false);
     expect(
       gate(
-        "success",
-        markers.filter((m) => m !== "pass-2.ok"),
+        sixSeeds,
+        markers.filter((m) => m !== "pass-5-shard-2.ok"),
       ),
     ).toBe(false);
 
-    const notSelected = detect("success", { ...SELECTED_NONE, "shuffle-whole": "" });
-    expect(
-      passes("shuffle", {
-        detect: notSelected,
-        "shuffle-run": done("skipped"),
-        "shuffle-whole": done("skipped"),
-      }),
-    ).toBe(false);
-    expect(passes("shuffle", { detect: detect("success"), "shuffle-run": done("skipped") })).toBe(
-      false,
-    );
+    const adaptersSixSeeds = detect("success", {
+      ...SELECTED_NONE,
+      "shuffle-adapters": "true",
+      "shuffle-shards": "[1]",
+      "shuffle-passes": "[1,2,3,4,5,6]",
+    });
+    expect(gate(adaptersSixSeeds, shuffleMarkers(6, 1))).toBe(false);
+
+    for (const vector of ["", "[1,2]", "[1,2,3,4]", "[2,3,4]", "[1,2,3,4,5,6,7]"]) {
+      const odd = detect("success", {
+        ...SELECTED_NONE,
+        "shuffle-api": "true",
+        "shuffle-shards": "[1,2,3,4]",
+        "shuffle-passes": vector,
+      });
+      expect(gate(odd, shuffleMarkers(7, 4))).toBe(false);
+    }
   });
 
   it("gates the contract check on detect and its contract output", () => {

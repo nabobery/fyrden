@@ -109,11 +109,11 @@ const NO_JOBS = {
   interop: false,
   shuffleApi: false,
   shuffleAdapters: false,
-  shuffleWhole: false,
+  shuffleExtraSeeds: false,
 };
 
-function expectEverything(selection: CiSelection, shuffleWhole = true): void {
-  expect(selection).toMatchObject({ ...ALL_JOBS, shuffleWhole });
+function expectEverything(selection: CiSelection, shuffleExtraSeeds = true): void {
+  expect(selection).toMatchObject({ ...ALL_JOBS, shuffleExtraSeeds });
   expect(selection.coveragePackages).toEqual(names.filter((name) => name !== "@fyrden/api"));
 }
 
@@ -351,8 +351,8 @@ describe("selectCi", () => {
     ["new-root-file.txt", true],
     ["tools/bench/path-finder/wide-30k.ts", true],
     ["docs/diagram.png", true],
-  ])("runs every job when %s changed (whole shuffle passes: %s)", (path, shuffleWhole) => {
-    expectEverything(select({ paths: ["docs/testing.md", path] }), shuffleWhole);
+  ])("runs every job when %s changed (extra shuffle seeds: %s)", (path, shuffleExtraSeeds) => {
+    expectEverything(select({ paths: ["docs/testing.md", path] }), shuffleExtraSeeds);
   });
 
   it("keeps root Turbo config global but places a package's own", () => {
@@ -367,7 +367,7 @@ describe("selectCi", () => {
   });
 
   it("runs every job outside pull requests and when nothing changed", () => {
-    // Whole-suite shuffle passes run nightly outside pull requests.
+    // Outside pull requests the nightly workflow runs whole shuffled passes.
     expectEverything(select({ event: "push", paths: ["docs/testing.md"] }), false);
     expectEverything(select({ event: "workflow_dispatch" }), false);
     expectEverything(select({ event: "schedule" }), false);
@@ -375,56 +375,59 @@ describe("selectCi", () => {
   });
 });
 
-describe("whole-suite shuffle", () => {
+describe("extra shuffle seeds", () => {
   it.each([
     "apps/api/src/queues/consumer.ts",
     "apps/api/src/do/base/outbox.ts",
     "apps/api/test/setup/global.ts",
     "apps/api/vitest.config.ts",
-  ])("runs unsplit passes for an order-sensitive API path: %s", (path) => {
-    expect(select({ paths: [path] })).toMatchObject({ shuffleApi: true, shuffleWhole: true });
+  ])("runs extra seeds for an order-sensitive API path: %s", (path) => {
+    expect(select({ paths: [path] })).toMatchObject({ shuffleApi: true, shuffleExtraSeeds: true });
   });
 
-  it("runs unsplit passes for a Durable Object diff that touches an alarm or the outbox", () => {
+  it("runs extra seeds for a Durable Object diff that touches an alarm or the outbox", () => {
     const paths = ["apps/api/src/do/RepoDO.ts"];
     expect(
       select({ paths, durableObjectLines: ["+    await this.ctx.storage.setAlarm(at);"] }),
-    ).toMatchObject({ shuffleWhole: true });
+    ).toMatchObject({ shuffleExtraSeeds: true });
     expect(select({ paths, durableObjectLines: ["-    this.outbox.flush();"] })).toMatchObject({
-      shuffleWhole: true,
+      shuffleExtraSeeds: true,
     });
     expect(
       select({ paths, durableObjectLines: ["+    return Response.json(body);"] }),
-    ).toMatchObject({ shuffleApi: true, shuffleWhole: false });
+    ).toMatchObject({ shuffleApi: true, shuffleExtraSeeds: false });
   });
 
-  it("runs unsplit passes for order-sensitive paths among global ones, and not for the rest", () => {
-    expect(select({ paths: [".github/workflows/ci.yml"] }).shuffleWhole).toBe(false);
+  it("runs extra seeds for order-sensitive paths among global ones, and not for the rest", () => {
+    expect(select({ paths: [".github/workflows/ci.yml"] }).shuffleExtraSeeds).toBe(false);
     expect(select({ paths: ["pnpm-lock.yaml", "apps/api/src/queues/consumer.ts"] })).toMatchObject({
       ...ALL_JOBS,
-      shuffleWhole: true,
+      shuffleExtraSeeds: true,
     });
-    expect(select({ paths: ["packages/testing/bin/shuffle-guard.mjs"] }).shuffleWhole).toBe(true);
+    expect(select({ paths: ["packages/testing/bin/shuffle-guard.mjs"] }).shuffleExtraSeeds).toBe(
+      true,
+    );
   });
 
-  it("runs unsplit passes when the selector cannot place a path", () => {
-    expect(select({ paths: ["new-root-file.txt"] }).shuffleWhole).toBe(true);
-    expect(select({ paths: ["pnpm-lock.yaml", "new-root-file.txt"] }).shuffleWhole).toBe(true);
+  it("runs extra seeds when the selector cannot place a path", () => {
+    expect(select({ paths: ["new-root-file.txt"] }).shuffleExtraSeeds).toBe(true);
+    expect(select({ paths: ["pnpm-lock.yaml", "new-root-file.txt"] }).shuffleExtraSeeds).toBe(true);
     expect(
-      select({ paths: [".github/workflows/ci.yml", "apps/web/app/routes/old.tsx"] }).shuffleWhole,
+      select({ paths: [".github/workflows/ci.yml", "apps/web/app/routes/old.tsx"] })
+        .shuffleExtraSeeds,
     ).toBe(true);
-    expect(select({ paths: ["apps/web/app/routes/old.tsx"] }).shuffleWhole).toBe(true);
+    expect(select({ paths: ["apps/web/app/routes/old.tsx"] }).shuffleExtraSeeds).toBe(true);
   });
 
-  it("leaves out unsplit passes for other API changes and when the API is unaffected", () => {
+  it("leaves out extra seeds for other API changes and when the API is unaffected", () => {
     expect(select({ paths: ["apps/api/src/app.ts"] })).toMatchObject({
       shuffleApi: true,
-      shuffleWhole: false,
+      shuffleExtraSeeds: false,
     });
-    expect(select({ paths: ["packages/adapters-cloudflare/test/r2.test.ts"] }).shuffleWhole).toBe(
-      false,
-    );
-    expect(select({ paths: ["docs/testing.md"] }).shuffleWhole).toBe(false);
+    expect(
+      select({ paths: ["packages/adapters-cloudflare/test/r2.test.ts"] }).shuffleExtraSeeds,
+    ).toBe(false);
+    expect(select({ paths: ["docs/testing.md"] }).shuffleExtraSeeds).toBe(false);
   });
 
   it("reads the lines a real diff adds and removes under the Durable Objects", async () => {
@@ -456,7 +459,8 @@ describe("whole-suite shuffle", () => {
       const lines = changedLines("HEAD^", "HEAD", "apps/api/src/do", dir);
       expect(lines).toEqual(["---drop", "--- outbox row", "+++setAlarm(at)", "+-- outbox row"]);
       expect(
-        select({ paths: ["apps/api/src/do/RepoDO.ts"], durableObjectLines: lines }).shuffleWhole,
+        select({ paths: ["apps/api/src/do/RepoDO.ts"], durableObjectLines: lines })
+          .shuffleExtraSeeds,
       ).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -475,7 +479,7 @@ describe("outputLines", () => {
       "shuffle-api=false",
       "shuffle-adapters=false",
       "shuffle-shards=[1]",
-      "shuffle-whole=false",
+      "shuffle-passes=[1,2,3]",
       "has-packages=true",
       'coverage-packages=["@fyrden/web"]',
     ]);
@@ -486,6 +490,15 @@ describe("outputLines", () => {
     expect(lines).toContain("shuffle-shards=[1,2,3,4]");
     expect(lines).toContain("has-packages=false");
     expect(lines).toContain("coverage-packages=[]");
+  });
+
+  it("runs six shuffle seeds for an order-sensitive change and three otherwise", () => {
+    expect(outputLines(select({ paths: ["apps/api/src/queues/consumer.ts"] }))).toContain(
+      "shuffle-passes=[1,2,3,4,5,6]",
+    );
+    expect(outputLines(select({ paths: ["apps/api/src/app.ts"] }))).toContain(
+      "shuffle-passes=[1,2,3]",
+    );
   });
 
   it("runs only the first shuffle shard when the adapters alone need it", () => {
