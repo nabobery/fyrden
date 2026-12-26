@@ -1,15 +1,17 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createDpopKey, exchangeToken, type InputOf } from "@fyrden/sdk";
+import { CACHE_TS, ISSUE, MAIN_COMMITS, README, REPO_DESCRIPTION } from "./atlas-content.js";
 import { eventually, mcpClient } from "./forge.js";
 import type { WebStack } from "./web-stack.js";
 
+export { REPO_DESCRIPTION };
 export const OWNER = "ada";
 export const REPO = "atlas";
 export const SEARCH_TERM = "cache";
 export const BLOB_PATH = "src/server.ts";
 export const OPEN_PULL_TITLE = "Add a disk cache";
-export const ISSUE_TITLE = "Tiles at zoom 18 render blank, the cache keeps them";
+export const ISSUE_TITLE = ISSUE.title;
 
 export interface Atlas {
   readonly pulls: { readonly open: number; readonly merged: number; readonly closed: number };
@@ -18,79 +20,6 @@ export interface Atlas {
 
 const FIRST_COMMIT_AT = 1_767_225_600;
 const DAY = 86_400;
-
-const README = `# Atlas
-
-Atlas is a small **map-tile service** for demos. It renders tiles, caches them and
-serves them over HTTP. See [the guide](docs/guide.md) for the long version.
-
-## Quick start
-
-\`\`\`ts
-import { createServer } from "./src/server.js";
-
-const server = createServer({ port: 8080, cache: "memory" });
-await server.listen();
-\`\`\`
-
-## Configuration
-
-| Option | Type | Default | Description |
-|---|---|---|---|
-| \`port\` | number | 8080 | The port to listen on |
-| \`cache\` | "memory" \\| "disk" | "memory" | Where rendered tiles are kept |
-| \`maxZoom\` | number | 18 | The deepest zoom level served |
-
-> Tiles are rendered lazily: the first request for a tile is the slowest.
-`;
-
-const SERVER_TS = `import { Cache } from "./lib/cache.js";
-import { render } from "./lib/render.js";
-
-export interface ServerOptions {
-  port: number;
-  cache: "memory" | "disk";
-  maxZoom?: number;
-}
-
-export function createServer(options: ServerOptions) {
-  const cache = new Cache(options.cache);
-  const maxZoom = options.maxZoom ?? 18;
-  return {
-    async listen() {
-      console.log("listening on", options.port);
-    },
-    async tile(z: number, x: number, y: number) {
-      if (z > maxZoom) throw new Error("zoom too deep");
-      const key = \`\${z}/\${x}/\${y}\`;
-      const hit = cache.get(key);
-      if (hit) return hit;
-      const tile = await render(z, x, y);
-      cache.set(key, tile);
-      return tile;
-    },
-  };
-}
-`;
-
-const CACHE_TS = `export class Cache {
-  readonly #entries = new Map<string, Uint8Array>();
-  constructor(readonly kind: "memory" | "disk") {}
-  get(key: string): Uint8Array | undefined {
-    return this.#entries.get(key);
-  }
-  set(key: string, value: Uint8Array): void {
-    this.#entries.set(key, value);
-  }
-}
-`;
-
-const RENDER_TS = `export async function render(z: number, x: number, y: number): Promise<Uint8Array> {
-  const bytes = new Uint8Array(256 * 256);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = (z * 31 + x * 17 + y * 13 + i) % 256;
-  return bytes;
-}
-`;
 
 const DISK_CACHE_TS = CACHE_TS.replace(
   "    this.#entries.set(key, value);",
@@ -107,8 +36,6 @@ export interface PushedAtlas {
     from?: string,
   ): Promise<void>;
 }
-
-export const REPO_DESCRIPTION = "A small map-tile service for demos";
 
 /**
  * Creates and pushes `ada/atlas`, the same commits on every run, and opens a pull request.
@@ -157,18 +84,7 @@ export async function pushAtlas(stack: WebStack): Promise<PushedAtlas> {
   };
 
   await git(["init", "-q", "-b", "main", "."]);
-  await commit({ "README.md": README }, "Add the README");
-  await commit({ "src/server.ts": SERVER_TS }, "Add the server");
-  await commit({ "src/lib/cache.ts": CACHE_TS }, "Add the tile cache");
-  await commit({ "src/lib/render.ts": RENDER_TS }, "Add the renderer");
-  await commit(
-    {
-      "docs/guide.md":
-        "# Guide\n\nTiles are addressed as `z/x/y`.\n\n## Caching\n\nTwo caches are offered: memory and disk.\n",
-    },
-    "Write the guide",
-  );
-  await commit({ LICENSE: "Apache License 2.0\n" }, "Add a licence");
+  for (const { files, message } of MAIN_COMMITS) await commit(files, message);
   await git(["tag", "-a", "v0.3.0", "-m", "Version 0.3.0"]);
   await git(["push", "-q", remote, "main", "refs/tags/v0.3.0"]);
   await branch(
@@ -264,8 +180,8 @@ export async function seedAtlas(stack: WebStack): Promise<Atlas> {
     description: "The next minor release.",
   });
   const issue = await stack.rest<{ number: number }>("POST", `${repo}/issues`, {
-    title: ISSUE_TITLE,
-    body: "Steps:\n\n1. Request `/18/0/0`\n2. See a **blank** tile\n\nExpected: a rendered tile.",
+    title: ISSUE.title,
+    body: ISSUE.body,
     labels: ["bug", "cache"],
     milestone: milestone.number,
   });

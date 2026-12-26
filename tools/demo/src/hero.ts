@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { OWNER, REPO, REPO_DESCRIPTION } from "../../ci/e2e/gallery-fixture.js";
 import { see, visit, type WebStack } from "../../ci/e2e/web-stack.js";
 import { agentSession, listToolNames, toolCountFor } from "../terminal/agent.ts";
+import { ASK, conditional, FIXED_HEADERS, LAYERS } from "./atlas-stack.js";
 import { type PaneLine, paneHtml, paneSay, stage } from "./stage.js";
 import type { Cut, Frame } from "./timeline.js";
 
@@ -22,63 +23,6 @@ export interface HeroRecording {
 
 const AGENT = "atlas-bot";
 const SCOPES = ["metadata:read", "contents:write", "pull_requests:write"];
-
-interface Layer {
-  readonly branch: string;
-  readonly title: string;
-  readonly body: string;
-  readonly files: Record<string, string>;
-}
-
-const ETAG_TS = `import { createHash } from "node:crypto";
-
-export const etagOf = (tile: Uint8Array) =>
-  \`"\${createHash("sha1").update(tile).digest("hex").slice(0, 16)}"\`;
-`;
-
-const conditional = (notModifiedHeaders: string) => `import { etagOf } from "./etag.js";
-
-const CACHE = "public, max-age=86400";
-
-export function conditional(tile: Uint8Array, ifNoneMatch: string | null) {
-  const etag = etagOf(tile);
-  if (ifNoneMatch === etag) return { status: 304, headers: ${notModifiedHeaders} };
-  return { status: 200, headers: { ETag: etag, "Cache-Control": CACHE }, body: tile };
-}
-`;
-
-const LAYERS: readonly Layer[] = [
-  {
-    branch: "tile-etags",
-    title: "Send an ETag with each tile",
-    body: "First of three: a strong `ETag` for every tile, from its bytes.",
-    files: { "src/lib/etag.ts": ETAG_TS },
-  },
-  {
-    branch: "tile-etags-304",
-    title: "Answer 304 when the ETag matches",
-    body: "Second of three: `If-None-Match` with the tile's `ETag` gets a 304 and no body.",
-    files: { "src/lib/conditional.ts": conditional("{ ETag: etag }") },
-  },
-  {
-    branch: "tile-etags-tests",
-    title: "Test the ETag answers",
-    body: "Third of three: the 200 and the 304, with and without a matching `If-None-Match`.",
-    files: {
-      "src/lib/conditional.test.ts": `import { conditional } from "./conditional.js";
-
-const tile = new Uint8Array([1, 2, 3]);
-const first = conditional(tile, null);
-console.assert(first.status === 200);
-console.assert(conditional(tile, first.headers.ETag).status === 304);
-`,
-    },
-  },
-];
-
-const ASK =
-  "The 304 drops `Cache-Control`, so a cache forgets the tile's lifetime. Could it keep it?";
-const FIXED_HEADERS = '{ ETag: etag, "Cache-Control": CACHE }';
 
 async function capture(page: Page, dir: string, size: { width: number; height: number }) {
   await mkdir(dir, { recursive: true });

@@ -3,16 +3,19 @@
   "extends": ["//"],
   // The selectors' tests read the mutation scope table and ask Turbo for the
   // workspace graph, which every package's dependencies make up. The end to
-  // end tests (compiled, not run, by typecheck) import the web app's Fjord theme;
+  // end tests (compiled, not run, by typecheck) import the web app's Fjord theme
+  // and the demo's seed and stack (tools/demo, which depends on this package);
   // the runner suites and the runners UI test import the API's runner protocol
   // and its test helper that decodes it; the shard test runs the API's shard
-  // plugin. Neither app is a dependency of this package, so Turbo reads none of
+  // plugin. None of them is a dependency of this package, so Turbo reads none of
   // these unless they are named here.
   "tasks": {
     "typecheck": {
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/web/app/lib/fjord.ts",
+        "$TURBO_ROOT$/tools/demo/seed/**",
+        "$TURBO_ROOT$/tools/demo/src/atlas-stack.ts",
         "$TURBO_ROOT$/apps/api/src/runner/proto/**",
         "$TURBO_ROOT$/apps/api/test/helpers/runner-proto.ts",
         "$TURBO_ROOT$/apps/api/test/setup/balanced-shards.ts",
@@ -32,6 +35,8 @@
         "$TURBO_ROOT$/turbo.json",
         "$TURBO_ROOT$/apps/api/src/ci/artifacts/runtime-token.ts",
         "$TURBO_ROOT$/apps/api/wrangler.jsonc",
+        "$TURBO_ROOT$/tools/demo/seed/**",
+        "$TURBO_ROOT$/tools/demo/src/atlas-stack.ts",
         "$TURBO_ROOT$/apps/api/src/runner/proto/**",
         "$TURBO_ROOT$/apps/api/test/helpers/runner-proto.ts",
         "$TURBO_ROOT$/apps/api/test/setup/balanced-shards.ts",
@@ -55,6 +60,8 @@
         "$TURBO_ROOT$/turbo.json",
         "$TURBO_ROOT$/apps/api/src/ci/artifacts/runtime-token.ts",
         "$TURBO_ROOT$/apps/api/wrangler.jsonc",
+        "$TURBO_ROOT$/tools/demo/seed/**",
+        "$TURBO_ROOT$/tools/demo/src/atlas-stack.ts",
         "$TURBO_ROOT$/apps/api/src/runner/proto/**",
         "$TURBO_ROOT$/apps/api/test/helpers/runner-proto.ts",
         "$TURBO_ROOT$/apps/api/test/setup/balanced-shards.ts",

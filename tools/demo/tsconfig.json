@@ -4,5 +4,13 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "test", "assets", "terminal", "vitest.config.ts", "vitest.assets.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "assets",
+    "terminal",
+    "seed",
+    "vitest.config.ts",
+    "vitest.assets.config.ts"
+  ]
 }
