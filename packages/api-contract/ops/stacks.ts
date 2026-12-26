@@ -214,6 +214,7 @@ export const getStackSummary = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_stack_summary",
     title: "Get a pull request's stack without readiness",

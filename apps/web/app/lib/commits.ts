@@ -20,6 +20,42 @@ export type ChangedFile = CommitFilesPage["files"][number];
 
 export const FILES_PER_PAGE = 20;
 
+/**
+ * A commit as a page carries it to the browser: its git identities' names
+ * and dates, never their emails, and its verification's outcome without
+ * the signed payload (which holds them too).
+ */
+export interface ShownCommit {
+  readonly sha: string;
+  readonly parents: readonly { readonly sha: string }[];
+  readonly commit: {
+    readonly message: string;
+    readonly author: { readonly name: string; readonly date: string };
+    readonly committer: { readonly name: string; readonly date: string };
+    readonly verification: Pick<Commit["commit"]["verification"], "verified" | "reason">;
+  };
+  /** Whether the author and the committer are one identity (emails too) at one moment. */
+  readonly sameCommitter: boolean;
+}
+
+export function shownCommit(commit: Pick<Commit, "sha" | "parents" | "commit">): ShownCommit {
+  const { author, committer, message, verification } = commit.commit;
+  return {
+    sha: commit.sha,
+    parents: commit.parents.map((p) => ({ sha: p.sha })),
+    commit: {
+      message,
+      author: { name: author.name, date: author.date },
+      committer: { name: committer.name, date: committer.date },
+      verification: { verified: verification.verified, reason: verification.reason },
+    },
+    sameCommitter:
+      author.name === committer.name &&
+      author.email === committer.email &&
+      author.date === committer.date,
+  };
+}
+
 export const shortSha = (sha: string): string => sha.slice(0, 7);
 
 const repoPage = (owner: string, repo: string) =>

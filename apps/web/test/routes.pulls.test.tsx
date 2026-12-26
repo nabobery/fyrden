@@ -323,22 +323,22 @@ describe("a pull request's conversation", () => {
     };
     const page = (pull: Record<string, unknown>, viewer: string | null) =>
       renderPage(Pull, "/ada/demo/pull/7", { ...base, pull: pullRequest(pull), viewer });
-    expect(page({ head_repo_id: "rep_fork" }, VIEWER)).toContain("Allow edits by maintainers");
-    expect(page({ head_repo_id: "rep_fork" }, "usr_other")).not.toContain(
+    expect(page({ head_repo_id: null, head_is_fork: true }, VIEWER)).toContain(
       "Allow edits by maintainers",
     );
-    expect(page({ head_repo_id: null }, VIEWER)).not.toContain("Allow edits by maintainers");
+    expect(page({ head_is_fork: true }, "usr_other")).not.toContain("Allow edits by maintainers");
+    expect(page({ head_is_fork: false }, VIEWER)).not.toContain("Allow edits by maintainers");
     expect(page({ draft: true }, VIEWER)).toContain("Ready for review");
     expect(page({}, VIEWER)).toContain("Convert to draft");
     expect(page({ state: "closed" }, VIEWER)).toContain("Reopen pull request");
     expect(page({ state: "closed", merged: true }, VIEWER)).not.toContain("Reopen pull request");
-    const mergedFork = page({ state: "closed", merged: true, head_repo_id: "rep_fork" }, VIEWER);
+    const mergedFork = page({ state: "closed", merged: true, head_is_fork: true }, VIEWER);
     expect(mergedFork).not.toContain("Allow edits by maintainers");
     expect(mergedFork).not.toContain("Reopen pull request");
     expect(mergedFork).not.toContain("formNoValidate");
     for (const fork of [
-      { head_repo_id: "rep_fork" },
-      { state: "closed", closed_at: 5, head_repo_id: "rep_fork" },
+      { head_is_fork: true },
+      { state: "closed", closed_at: 5, head_is_fork: true },
     ]) {
       const panel = page(fork, VIEWER).match(
         /<section[^>]*aria-labelledby="composer-title"[\s\S]*?<\/section>/,
@@ -348,7 +348,7 @@ describe("a pull request's conversation", () => {
         expect(form).toMatch(/<button type="submit"/);
     }
     const html = page(
-      { head_repo_id: "rep_fork", user: { id: VIEWER, login: "ada", type: "user" } },
+      { head_is_fork: true, user: { id: VIEWER, login: "ada", type: "user" } },
       VIEWER,
     );
     const forms = html.match(/<form[\s\S]*?<\/form>/g) ?? [];

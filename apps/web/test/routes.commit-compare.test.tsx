@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DRAWN_ROWS_PER_PAGE } from "../app/components/changed-files.js";
-import { comparePage, compareSpecOf, diffRows, messageParts } from "../app/lib/commits.js";
+import {
+  comparePage,
+  compareSpecOf,
+  diffRows,
+  messageParts,
+  shownCommit,
+} from "../app/lib/commits.js";
 import { default as CommitPage, loader as commitLoader } from "../app/routes/repo.commit.js";
 import {
   default as ComparePage,
@@ -151,6 +157,12 @@ describe("a commit's page", () => {
     return { data, calls: calls.map(pathOf) };
   }
 
+  it("gives the page the commit's names and dates, never its git identities' emails", async () => {
+    const { data } = await load(A, () => json(filesPage()));
+    expect(JSON.stringify(data.commit)).not.toContain("fyrden.invalid");
+    expect(data.commit.sameCommitter).toBe(true);
+  });
+
   it("asks for the commit and a page of its files by the ref as written", async () => {
     const { data, calls } = await load("topic%2Fnext?cursor=c2", () =>
       json(filesPage({ next_cursor: "c3" })),
@@ -226,7 +238,7 @@ describe("a commit's page", () => {
   const render = (overrides: { commit?: unknown; files?: unknown } = {}) =>
     renderPage(CommitPage, `/ada/demo/commit/${A}`, {
       repo,
-      commit: commit(A),
+      commit: shownCommit(commit(A)),
       files: { state: "listed", page: filesPage() },
       pages: { next: null, first: null },
       now: NOW,
@@ -234,7 +246,7 @@ describe("a commit's page", () => {
     }).replaceAll("<!-- -->", "");
 
   it("shows the message, the full SHA, parents, author, signature and a diff drawn on the server", () => {
-    const html = render({ commit: commit(A, { parents: [B, M] }) });
+    const html = render({ commit: shownCommit(commit(A, { parents: [B, M] })) });
     expect(html).toContain('<h2 class="commit-subject">Fix the thing</h2>');
     expect(html).toContain('<pre class="commit-body">Because.</pre>');
     expect(html).toContain(`<code class="commit-full-sha">${A}</code>`);

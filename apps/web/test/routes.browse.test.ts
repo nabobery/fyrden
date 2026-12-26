@@ -11,7 +11,7 @@ import RepoHome, { action as repoAction, loader as repoHome } from "../app/route
 import { loader as raw } from "../app/routes/repo.raw.js";
 import Tree, { loader as tree } from "../app/routes/repo.tree.js";
 import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
-import { renderPage } from "./helpers/render.js";
+import { renderPage, SIGNED_IN } from "./helpers/render.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: each loader's own argument type
 type Loader = (args: any) => Promise<unknown> | unknown;
@@ -128,8 +128,13 @@ describe("a file page's 404", () => {
       ],
     ],
   ])("reads the header only when %s is missing", async (_, code, asked) => {
-    const { value, calls } = (await run(blob, "/ada/demo/blob/main/a", () =>
-      json({ code }, 404),
+    const { value, calls } = (await run(
+      blob,
+      "/ada/demo/blob/main/a",
+      () => json({ code }, 404),
+      new Request(`${ORIGIN}/ada/demo/blob/main/a`, {
+        headers: { Cookie: "__Host-fyrden_session=s" },
+      }),
     )) as { value: unknown; calls: Request[] };
     expect(calls.map((c) => new URL(c.url).pathname)).toEqual(asked);
     expect(value).toMatchObject({
@@ -246,9 +251,17 @@ describe("browsing a repository", () => {
       sha,
       commit: {
         message,
-        author: { name: "Ada", date },
-        verification: { verified: false, reason: "unsigned" },
+        author: { name: "Ada", email: "ada@example.test", date },
+        committer: { name: "Ada", email: "ada@example.test", date },
+        verification: {
+          verified: false,
+          reason: "unsigned",
+          signature: null,
+          payload: "author Ada <ada@example.test>",
+          verified_at: null,
+        },
       },
+      parents: [],
     });
     const history =
       (commits: unknown, status = 200) =>
@@ -257,6 +270,15 @@ describe("browsing a repository", () => {
     const commitsCall = (calls: Request[]) =>
       apiPath(calls.find((c) => new URL(c.url).pathname.endsWith("/commits")));
     const state = (outcome: unknown) => (outcome as { value: { history: unknown } }).value.history;
+
+    it("gives the page each commit's names and dates, never its git identities' emails", async () => {
+      const page = await run(
+        commits,
+        "/ada/demo/commits",
+        history({ commits: [commit("a".repeat(40))], next_cursor: null }),
+      );
+      expect(JSON.stringify((page as { value: unknown }).value)).not.toContain("@example.test");
+    });
 
     it("asks for the revision and path a page names, each as written", async () => {
       const { calls } = await run(
@@ -777,7 +799,7 @@ describe("the ref switcher", () => {
     const edits = (html: string) => hrefs(html).filter((href) => href.includes("/edit/"));
     const at = async (path: string, branches: string[], tags: string[]) => {
       const { value } = (await run(blob, path, refs(branches, tags))) as { value: unknown };
-      return edits(renderPage(Blob, path, value));
+      return edits(renderPage(Blob, path, value, undefined, SIGNED_IN));
     };
     expect(await at("/ada/demo/blob/main/docs/a.ts", ["main"], ["v1.0"])).toEqual([
       "/ada/demo/edit/main/docs/a.ts",
@@ -794,7 +816,7 @@ describe("the ref switcher", () => {
           ? json({ type: "dir", entries: [], next_cursor: null })
           : refs(["main"], ["v1.0"])(r),
       )) as { value: unknown };
-      return edits(renderPage(Tree, path, value));
+      return edits(renderPage(Tree, path, value, undefined, SIGNED_IN));
     };
     expect(await folder("/ada/demo/tree/main/docs")).toEqual(["/ada/demo/edit/main/docs?new=1"]);
     expect(await folder("/ada/demo/tree/refs%2Ftags%2Fv1.0/docs")).toEqual([]);
@@ -804,7 +826,7 @@ describe("the ref switcher", () => {
     const edits = (html: string) => hrefs(html).filter((href) => href.includes("/edit/"));
     const page = async (path: string, branches: string[], tags: string[]) => {
       const { value } = (await run(blob, path, refs(branches, tags))) as { value: unknown };
-      return renderPage(Blob, path, value);
+      return renderPage(Blob, path, value, undefined, SIGNED_IN);
     };
     const literal = await page(
       "/ada/demo/blob/refs%2Fheads%2Frelease/docs/a.ts",
@@ -949,7 +971,7 @@ describe("the ref switcher", () => {
     async (_, ref, answer, kind, branch) => {
       const path = `/ada/demo/blob/${ref}/docs/a.ts`;
       const { value } = (await run(blob, path, answer)) as { value: unknown };
-      const html = renderPage(Blob, path, value);
+      const html = renderPage(Blob, path, value, undefined, SIGNED_IN);
       expect(/<span class="ref-switcher-kind">(\w+)<\/span>/.exec(html)?.[1]).toBe(kind);
       expect(hrefs(html).filter((href) => href.includes("/edit/"))).toEqual(
         branch === null ? [] : [`/ada/demo/edit/${branch}/docs/a.ts`],

@@ -4,12 +4,13 @@
 // over REST, MCP and git, and shows nothing written after.
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { registry } from "@fyrden/api-contract";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { lsRefsHooks } from "../src/git/advertise.js";
 import { fetchPlanHooks } from "../src/git/fetch/plan.js";
-import { api, json, user, type Who } from "./helpers/api.js";
+import { api as apiFrom, json, user, type Who } from "./helpers/api.js";
 import { basic } from "./helpers/git-http.js";
 
 const SECRET = "secret";
@@ -17,6 +18,11 @@ const SECRET_B64 = btoa(`${SECRET}\n`);
 
 let owner: Who;
 let stranger: Who;
+// Each test's own client address: the suite's calls stay under each address's auth limit.
+let clientIp: string;
+
+const api = (method: string, at: string, token: string, body?: unknown) =>
+  apiFrom(method, at, token, body, clientIp);
 let name: string;
 let path: string;
 let releaseId: number;
@@ -29,6 +35,7 @@ const ok = async (res: Promise<Response>, status = 200) => {
 };
 
 beforeEach(async () => {
+  clientIp = `2001:db8::${crypto.randomUUID().slice(0, 4)}:${crypto.randomUUID().slice(0, 4)}`;
   owner = await user();
   stranger = await user();
   name = uniqueId("r");
@@ -54,6 +61,24 @@ beforeEach(async () => {
       ok(api("POST", `${path}/releases`, owner.token, { tag_name: "v1", body: "shown" }), 201),
     )
   ).body.id;
+  await ok(
+    api("POST", `${path}/git/refs`, owner.token, { ref: "refs/heads/topic", sha: commit }),
+    201,
+  );
+  await ok(
+    api("POST", `${path}/file-commits`, owner.token, {
+      branch: "topic",
+      message: "topic",
+      changes: [{ path: "b.txt", content: "b\n" }],
+    }),
+    201,
+  );
+  await ok(
+    api("POST", `${path}/pulls`, owner.token, { title: "shown", head: "topic", base: "main" }),
+    201,
+  );
+  await ok(api("POST", `${path}/issues`, owner.token, { title: "shown" }), 201);
+  await ok(api("POST", `${path}/issues/2/comments`, owner.token, { body: "shown" }), 201);
   await ok(api("PUT", `${path}/visibility`, owner.token, { visibility: "public" }));
 });
 
@@ -206,13 +231,16 @@ const starred = (text: string) => /\\?"stargazers_count\\?":1/.test(text);
 
 const leaks = (text: string) => text.includes(SECRET) || text.includes(SECRET_B64);
 
-const bearer = (token: string): RequestInit => ({ headers: { Authorization: `Bearer ${token}` } });
+const bearer = (token: string): RequestInit => ({
+  headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": clientIp },
+});
 
 function mcp(token: string, method: string, mcpName: string, params: Record<string, unknown>) {
   return {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
+      "CF-Connecting-IP": clientIp,
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       "MCP-Protocol-Version": "2026-07-28",
@@ -301,7 +329,78 @@ const READS: readonly {
     tool: "get_release",
     args: () => ({ release_id: releaseId }),
   },
+  { op: "pulls.list", rest: (r) => `${r}/pulls`, tool: "list_pull_requests", args: () => ({}) },
+  {
+    op: "pulls.get",
+    rest: (r) => `${r}/pulls/1`,
+    tool: "get_pull_request",
+    args: () => ({ pull_number: 1 }),
+  },
+  {
+    op: "pulls.files.list",
+    rest: (r) => `${r}/pulls/1/files`,
+    tool: "list_pull_request_files",
+    args: () => ({ pull_number: 1 }),
+  },
+  {
+    op: "pulls.comments.list",
+    rest: (r) => `${r}/pulls/1/comments`,
+    tool: "list_review_comments",
+    args: () => ({ pull_number: 1 }),
+  },
+  {
+    op: "pulls.reviews.list",
+    rest: (r) => `${r}/pulls/1/reviews`,
+    tool: "list_reviews",
+    args: () => ({ pull_number: 1 }),
+  },
+  {
+    op: "pulls.status.get",
+    rest: (r) => `${r}/pulls/1/status`,
+    tool: "get_pull_request_status",
+    args: () => ({ pull_number: 1 }),
+  },
+  {
+    op: "stacks.summary",
+    rest: (r) => `${r}/pulls/1/stack/summary`,
+    tool: "get_stack_summary",
+    args: () => ({ pull_number: 1 }),
+  },
+  {
+    op: "checks.runs.list",
+    rest: (r) => `${r}/commits/main/check-runs`,
+    tool: "list_check_runs",
+    args: () => ({ ref: "main" }),
+  },
+  {
+    op: "statuses.combined",
+    rest: (r) => `${r}/commits/main/status`,
+    tool: "get_combined_status",
+    args: () => ({ ref: "main" }),
+  },
+  { op: "issues.list", rest: (r) => `${r}/issues`, tool: "list_issues", args: () => ({}) },
+  {
+    op: "issues.get",
+    rest: (r) => `${r}/issues/2`,
+    tool: "get_issue",
+    args: () => ({ issue_number: 2 }),
+  },
+  {
+    op: "issues.comments.list",
+    rest: (r) => `${r}/issues/2/comments`,
+    tool: "list_comments",
+    args: () => ({ issue_number: 2 }),
+  },
 ];
+
+it("lists every public read", () => {
+  expect(READS.map((r) => r.op).sort()).toEqual(
+    registry
+      .filter((op) => op.publicRead)
+      .map((op) => op.id)
+      .sort(),
+  );
+});
 
 describe("a public read made private after its access check", () => {
   it.each(READS)("$op over REST answers as for a missing repository", async ({ rest }) => {
@@ -487,6 +586,7 @@ const uploadPack = (token: string, body: string): RequestInit => ({
   method: "POST",
   headers: {
     Authorization: basic(token),
+    "CF-Connecting-IP": clientIp,
     "Content-Type": "application/x-git-upload-pack-request",
     "Git-Protocol": "version=2",
   },

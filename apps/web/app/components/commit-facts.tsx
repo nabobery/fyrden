@@ -6,7 +6,7 @@ import { StatusBadge } from "./status-badge.js";
 export function VerificationBadge({
   verification,
 }: {
-  verification: Commit["commit"]["verification"];
+  verification: Pick<Commit["commit"]["verification"], "verified" | "reason">;
 }) {
   if (verification.verified) return <StatusBadge tone="active">Verified</StatusBadge>;
   return (

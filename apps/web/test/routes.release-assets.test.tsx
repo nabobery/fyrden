@@ -86,7 +86,7 @@ describe("an asset's download", () => {
         "/api/repos/ada/demo/releases/download/v1/notes.data",
       ],
     ] as const) {
-      const { call } = await download(path);
+      const { call } = await download(path, { headers: { Cookie: "__Host-fyrden_session=s" } });
       expect(new URL(call?.url ?? "").pathname, path).toBe(api);
       expect(call?.headers.get("X-Fyrden-Session")).toBe("1");
     }

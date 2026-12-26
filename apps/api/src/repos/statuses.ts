@@ -88,8 +88,8 @@ export async function getCombinedStatusOperation(
   ctx: OpContext,
   input: Input<typeof getCombinedStatus>,
 ): Promise<Output<typeof getCombinedStatus>> {
-  const after = decodeCursor(input.cursor, (key) => key.length > 0 && key.length <= 1_024);
   const entry = await repoFor(ctx, input.owner, input.repo, "statuses:read");
+  const after = decodeCursor(input.cursor, (key) => key.length > 0 && key.length <= 1_024);
   const result = await repo(ctx, entry, "combinedStatus").combinedStatus(
     input.ref,
     after === "" ? null : after,
@@ -111,6 +111,7 @@ export async function listCheckRunsOperation(
   ctx: OpContext,
   input: Input<typeof listCheckRuns>,
 ): Promise<Output<typeof listCheckRuns>> {
+  const entry = await repoFor(ctx, input.owner, input.repo, "statuses:read");
   if (input.filter === "all" || input.app_id !== undefined)
     throw new OperationError(
       422,
@@ -118,7 +119,6 @@ export async function listCheckRunsOperation(
       `${input.filter === "all" ? "filter=all" : "app_id"} is not supported.`,
     );
   const after = decodeCursor(input.cursor, (name) => checkText(name, MAX_CHECK_NAME_LENGTH).ok);
-  const entry = await repoFor(ctx, input.owner, input.repo, "statuses:read");
   const result = await repo(ctx, entry, "checkRuns").checkRuns(
     input.ref,
     {

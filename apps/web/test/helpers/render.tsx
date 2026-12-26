@@ -3,21 +3,35 @@
 
 import type { ComponentType } from "react";
 import { renderToString } from "react-dom/server";
-import { createRoutesStub } from "react-router";
+import { createRoutesStub, Outlet } from "react-router";
 
+/** Who the site's root says is signed in, as its loader answers. */
+export const SIGNED_IN = { id: "usr_viewer", handle: "viewer" } as const;
+
+/**
+ * `signedIn`: the site's root route, its loader's user that one (pages
+ * reading who is signed in from the root, `useViewer`); without it, no root.
+ */
 export function renderPage(
   // biome-ignore lint/suspicious/noExplicitAny: each route's own props
   Component: ComponentType<any>,
   path: string,
   loaderData: unknown,
   actionData?: unknown,
+  signedIn?: { id: string; handle: string } | null,
 ): string {
-  const Stub = createRoutesStub([{ id: "page", path: path.split("?")[0] ?? path, Component }]);
+  const page = { id: "page", path: path.split("?")[0] ?? path, Component };
+  const Stub = createRoutesStub(
+    signedIn === undefined ? [page] : [{ id: "root", Component: Outlet, children: [page] }],
+  );
   return renderToString(
     <Stub
       initialEntries={[path]}
       hydrationData={{
-        loaderData: { page: loaderData },
+        loaderData: {
+          page: loaderData,
+          ...(signedIn !== undefined && { root: { user: signedIn } }),
+        },
         ...(actionData !== undefined && { actionData: { page: actionData } }),
       }}
     />,

@@ -27,7 +27,11 @@ const Sha = z.string().describe("A full commit SHA (40 hex digits).");
 
 const Person = z.object({
   name: z.string(),
-  email: z.string(),
+  email: z
+    .string()
+    .describe(
+      "The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it.",
+    ),
   date: z.string().describe("ISO 8601, UTC."),
 });
 
@@ -51,7 +55,9 @@ export const CommitObject = z.object({
         payload: z
           .string()
           .nullable()
-          .describe("What the signature covers: the commit without it."),
+          .describe(
+            "What the signature covers: the commit without it, its author and committer lines (emails too) included.",
+          ),
         verified_at: z.string().nullable(),
       })
       .describe(

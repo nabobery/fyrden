@@ -20,7 +20,13 @@ import { pageOf } from "../ops/pages.js";
 import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { authorize } from "./directory.js";
-import { actorOf, failure, readable, teamOwnerChanged } from "./pulls.js";
+import {
+  actorOf,
+  failure,
+  readable,
+  teamOwnerChanged,
+  withVisibleHeadAfterWrite,
+} from "./pulls.js";
 import { pullOutput, reviewOutput } from "./shapes.js";
 
 const repo = (ctx: OpContext, entry: RepoEntry, method: string) => {
@@ -93,8 +99,8 @@ export async function listReviewsOperation(
   input: Input<typeof listReviews>,
 ): Promise<Output<typeof listReviews>> {
   // The cursor is the last review's id; `after` names one directly.
-  const cursor = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
   const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
+  const cursor = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
   const reviews = await repo(ctx, entry, "listReviews").listReviews(
     input.pull_number,
     input.after ?? (cursor === "" ? 0 : Number(cursor)),
@@ -208,7 +214,7 @@ async function requestReviewersOf(
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
   return withActorsAfterWrite<Output<typeof requestReviewers>>(
     ctx,
-    pullOutput(result.pull, readable(ctx, entry)),
+    await withVisibleHeadAfterWrite(ctx, pullOutput(result.pull, readable(ctx, entry))),
   );
 }
 
@@ -240,7 +246,7 @@ export async function removeRequestedReviewersOperation(
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
   return withActorsAfterWrite<Output<typeof removeRequestedReviewers>>(
     ctx,
-    pullOutput(result.pull, readable(ctx, entry)),
+    await withVisibleHeadAfterWrite(ctx, pullOutput(result.pull, readable(ctx, entry))),
   );
 }
 

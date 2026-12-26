@@ -255,12 +255,14 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
                 )}
               </>
             )}
-            <p className="repo-add-file">
-              <Link to={`${base}/edit/${ref}/?new=1`}>
-                <PlusIcon />
-                Add a file
-              </Link>
-            </p>
+            {viewer !== null && (
+              <p className="repo-add-file">
+                <Link to={`${base}/edit/${ref}/?new=1`}>
+                  <PlusIcon />
+                  Add a file
+                </Link>
+              </p>
+            )}
           </div>
           {readme && (
             <section className="repo-readme" aria-labelledby="readme">

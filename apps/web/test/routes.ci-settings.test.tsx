@@ -364,7 +364,11 @@ describe("repository variables", () => {
 
 describe("who sees the pages", () => {
   const loaderArgs = (url: string, p: Record<string, string>, context: unknown) =>
-    ({ request: new Request(`${ORIGIN}${url}`), context, params: p }) as never;
+    ({
+      request: new Request(`${ORIGIN}${url}`, { headers: { Cookie: "__Host-fyrden_session=s" } }),
+      context,
+      params: p,
+    }) as never;
 
   it("a new page reads the list first: a writer gets its 404, not a form", async () => {
     const { context } = api({

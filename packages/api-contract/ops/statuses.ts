@@ -42,7 +42,12 @@ export const CommitStatus = z.object({
   state: State,
   context: z.string(),
   description: z.string().nullable(),
-  target_url: z.string().nullable(),
+  target_url: z
+    .string()
+    .nullable()
+    .describe(
+      "The link its publisher set, as it set it. On a public repository anyone may read it, signed out too where the deployment serves anonymous reads, so a publisher never puts a secret, a token-bearing or pre-signed URL, or an internal address in it or in the description.",
+    ),
   created_at: z.number().int(),
   updated_at: z.number().int().describe("A status never changes: its creation time."),
   creator: z.object({ id: z.string() }).describe("The principal that posted it."),
@@ -70,7 +75,9 @@ export const createStatus = defineOperation({
       .refine((url) => targetUrl(url).ok, "an absolute http or https URL")
       .nullable()
       .optional()
-      .describe("A link to the status's details (absolute http or https)."),
+      .describe(
+        "A link to the status's details (absolute http or https). On a public repository anyone may read it, signed out too where the deployment serves anonymous reads: never a secret, a token-bearing or pre-signed URL, or an internal address.",
+      ),
     // Limits in characters (code points), as the repository counts them; a UTF-16 bound first.
     description: z
       .string()
@@ -145,6 +152,7 @@ export const getCombinedStatus = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_combined_status",
     title: "Get a commit's combined status",

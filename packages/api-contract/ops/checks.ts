@@ -36,7 +36,12 @@ export const CheckRun = z.object({
     })
     .nullable()
     .describe("Fyrden: the CI run it came from; null once that run is no longer kept."),
-  details_url: z.string().nullable(),
+  details_url: z
+    .string()
+    .nullable()
+    .describe(
+      "A link to the check's details. On a public repository anyone may read it, signed out too where the deployment serves anonymous reads: whatever produces a check never puts a secret, a credential-bearing or pre-signed URL, or an internal address in it.",
+    ),
   output: z
     .object({
       title: z.string(),
@@ -44,7 +49,7 @@ export const CheckRun = z.object({
     })
     .nullable()
     .describe(
-      "Why the check ended as it did. A workflow file that could not run lists its first errors, each with the file's path, line and column and the error's code, and counts the rest; it quotes none of the workflow's text, and the run lists every error with its message. Null for any other check.",
+      "Why the check ended as it did. A workflow file that could not run lists its first errors, each with the file's path, line and column and the error's code, and counts the rest; it quotes none of the workflow's text, and the run lists every error with its message. Null for any other check. On a public repository anyone may read it, signed out too where the deployment serves anonymous reads: whatever produces a check never puts a secret, a raw log, or an internal or pre-signed URL in it.",
     ),
   updated_at: z.number().int().describe("Unix time in milliseconds."),
 });
@@ -105,6 +110,7 @@ export const listCheckRuns = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_check_runs",
     title: "List a commit's check runs",

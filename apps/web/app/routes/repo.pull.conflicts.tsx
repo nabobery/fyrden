@@ -417,7 +417,7 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
                 ))}
               </ul>
               <pre>{`git fetch origin\ngit switch ${shellQuote(editing.labels.head)}\ngit merge ${shellQuote(`origin/${editing.labels.base}`)}`}</pre>
-              {pull.head_repo_id !== null && (
+              {pull.head_is_fork && (
                 <p className="muted">The head branch is in a fork: push the merge there.</p>
               )}
             </ActionPanel>

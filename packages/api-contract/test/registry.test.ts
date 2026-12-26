@@ -228,7 +228,7 @@ describe("operation metadata", () => {
     expect(toolsetOf({ id: "repos.get", mcp: false })).toBeUndefined();
   });
 
-  it("marks as public reads only reads of one repository's contents and releases", () => {
+  it("marks as public reads only reads of one repository's contents, releases, pull requests and issues", () => {
     expect(
       registry
         .filter((op) => op.publicRead)
@@ -236,6 +236,16 @@ describe("operation metadata", () => {
         .sort(),
     ).toEqual(
       [
+        "checks.runs.list",
+        "issues.comments.list",
+        "issues.get",
+        "issues.list",
+        "pulls.comments.list",
+        "pulls.files.list",
+        "pulls.get",
+        "pulls.list",
+        "pulls.reviews.list",
+        "pulls.status.get",
         "releases.get",
         "releases.get_by_tag",
         "releases.latest",
@@ -250,6 +260,8 @@ describe("operation metadata", () => {
         "repos.readme.get",
         "repos.tags.list",
         "repos.trees.get",
+        "stacks.summary",
+        "statuses.combined",
       ].sort(),
     );
   });

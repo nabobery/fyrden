@@ -10,7 +10,7 @@ import {
 } from "../components/pull-header.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
-import { apiGet, signedInUser } from "../lib/api.server.js";
+import { apiGet, signedInUser, signInUrl } from "../lib/api.server.js";
 import { pickedComparePage } from "../lib/commits.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import { type PullRequest, pullPage, repoApiPath } from "../lib/pulls.js";
@@ -53,11 +53,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     pages: pageLinks(url, "cursor", page.next_cursor),
     viewer: user?.id ?? null,
     viewerHandle: user?.handle ?? null,
+    signIn: signInUrl(request),
   };
 }
 
 export default function Pulls({ loaderData }: Route.ComponentProps) {
-  const { repo, state, pulls, pages, viewer, viewerHandle } = loaderData;
+  const { repo, state, pulls, pages, viewer, viewerHandle, signIn } = loaderData;
   const base = `/${repo.owner}/${repo.name}`;
   return (
     <main>
@@ -71,9 +72,15 @@ export default function Pulls({ loaderData }: Route.ComponentProps) {
             current: state === s,
           }))}
         />
-        <Link className="button primary pulls-new" to={`${base}/compare`}>
-          New pull request
-        </Link>
+        {viewer === null ? (
+          <a className="button primary pulls-new" href={signIn}>
+            Sign in to propose changes
+          </a>
+        ) : (
+          <Link className="button primary pulls-new" to={`${base}/compare`}>
+            New pull request
+          </Link>
+        )}
       </div>
       {pulls.length === 0 ? (
         <p className="muted">
@@ -110,7 +117,7 @@ export default function Pulls({ loaderData }: Route.ComponentProps) {
                 <span className="ruled-row-detail">
                   <span className="subject-rows-number">#{p.number}</span>{" "}
                   <span className="subject-rows-branches">
-                    <BranchName name={p.head.ref} fork={p.head_repo_id !== null} /> into{" "}
+                    <BranchName name={p.head.ref} fork={p.head_is_fork} /> into{" "}
                     <BranchName name={p.base.ref} />
                   </span>
                 </span>

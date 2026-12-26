@@ -97,9 +97,10 @@ export interface OperationDef<
   /** Its REST answers, refusals too, are kept by no cache (`Cache-Control: private, no-store`). */
   noStore?: boolean;
   /**
-   * A read of one repository that a public repository lets any signed-in
-   * caller make without a role (within their token's limits). No surface
-   * serves an anonymous request, whatever this says.
+   * A read of one repository that a public repository lets any caller make
+   * without a role: a signed-in one within their token's limits, and, over
+   * REST where the deployment serves anonymous reads, one with no
+   * credential. Its answer must be safe for anyone to read.
    */
   publicRead?: true;
   /** A write whose `dry_run` input previews what it would do and changes nothing. */

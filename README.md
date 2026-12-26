@@ -220,7 +220,7 @@ Fyrden is in early development and has no 1.0 release yet. Expect breaking chang
 - Stacked pull requests (`stacks.*` operations, durable background land executor, and a stack strip in the web UI).
 - Issues, labels, milestones, webhooks, releases, and issue and repository search.
 - GitHub Actions-compatible CI on self-hosted runners ([compatibility](docs/ci/compatibility.md)).
-- Public repositories with opt-in anonymous API reads (`FYRDEN_ANONYMOUS_READS`) and anonymous git clones (`FYRDEN_ANONYMOUS_GIT`), per-repository `llms.txt`, and Markdown twins.
+- Public repositories with opt-in anonymous reads in the API and signed-out browsing in the web UI (`FYRDEN_ANONYMOUS_READS`), anonymous git clones (`FYRDEN_ANONYMOUS_GIT`), per-repository `llms.txt`, and Markdown twins.
 - User CLI (`fyrden auth`, `repo`, `pr`, `issue`, `ci`, `skills`) and operator CLI (`deploy`, `upgrade`, `doctor`, `destroy`, `push`, `effects`, `read-model`).
 - Public documentation served at `/docs` on `fyrden-web` with `.md` twins and a root `/llms.txt`.
 
