@@ -5,6 +5,7 @@ import {
   atLeast,
   type CommitIdentity,
   computeStackReadiness,
+  type LandableStack,
   nextStackLandAction,
   planStackLand,
   type RepoRole,
@@ -14,6 +15,8 @@ import {
   type StackGates,
   type StackLandAction,
   type StackLandEvent,
+  type StackLandLayer,
+  type StackLandPlanIdentity,
   type StackLandPlanRefusal,
   type StackLandPreviewStep,
   type StackLandRequestLayer,
@@ -24,6 +27,8 @@ import {
   type StackMergeability,
   type StackPull,
   type StackReadiness,
+  stackLandPlanDigest,
+  stackLandPlanPreimage,
 } from "@fyrden/domain";
 import { oidFromHex, oidToHex } from "@fyrden/git-core";
 import { encodeJson } from "../../git/maintenance/storage.js";
@@ -101,6 +106,12 @@ export interface StackLandInput {
   readonly dryRun: boolean;
   readonly resume: boolean;
   readonly acceptHeadSha: string | null;
+  /** Start only while the plan is the one a dry run answered with this digest. */
+  readonly expectedPlanDigest: string | null;
+  /** Resume only this land. */
+  readonly expectedLandId: string | null;
+  /** Resume only while the land is at this revision. */
+  readonly expectedRevision: number | null;
   readonly identities: StackLandIdentities;
   /** Whether the caller may read required checks: the readiness answered counts them only then. */
   readonly checks: boolean;
@@ -126,8 +137,18 @@ export interface StackLandView {
   readonly updatedAt: number;
 }
 
+export interface StackLandPlanView {
+  readonly trunk: string;
+  readonly digest: string;
+  readonly layers: readonly { readonly number: number; readonly headSha: string }[];
+  readonly above: { readonly number: number; readonly headSha: string } | null;
+  readonly allowedMethods: readonly StackMergeMethod[];
+}
+
 export interface StackLandAnswer {
   readonly dryRun: boolean;
+  /** Null for a resume. */
+  readonly plan: StackLandPlanView | null;
   readonly preview: readonly StackLandPreviewStep[] | null;
   readonly readiness: StackReadiness | null;
   /** Layers the land rebases whose approvals the trunk's rules then no longer count. */
@@ -255,6 +276,8 @@ export interface StackLandDeps {
     sections: PullStatusSections,
   ) => Promise<(PullStatusView | undefined)[]>;
   readonly approvalsLostOnPush: (baseRef: string) => boolean;
+  /** The merge methods the rules on branch `baseRef` allow. */
+  readonly allowedMethods: (baseRef: string) => readonly StackMergeMethod[];
   readonly rebaseRunning: (number: number) => boolean;
   readonly requiredChecks: (pull: PullRecord) => RequiredChecksView;
   readonly internalCalls: () => number;
@@ -464,7 +487,10 @@ export class StackLands {
           `Land ${active.land_id} already holds pull request ${input.number}.`,
         );
     }
+    const guarded = input.expectedPlanDigest !== null;
     const found = this.#landable(input.number);
+    // A digest names a stack a preview answered, so a refusal now means the stack changed since.
+    if (guarded && found.kind !== "stack" && found.kind !== "not_found") return PLAN_CHANGED;
     switch (found.kind) {
       case "stack":
         break;
@@ -485,16 +511,46 @@ export class StackLands {
               `The pull requests linked to ${input.number} do not form a linear stack: ${found.rejected.diagnostics.map((d) => d.kind).join(", ")}.`,
             );
     }
+    const identity = planIdentity(found, input);
+    const preimage = stackLandPlanPreimage(identity);
+    if (guarded && (await stackLandPlanDigest(identity)) !== input.expectedPlanDigest)
+      return PLAN_CHANGED;
     const planned = await this.#plan(found.trunk, found.merged, found.layers, input);
-    if (!planned.ok) return planned;
+    // A dry run answers one stack's layout: a retarget or a layer opened or closed while its
+    // layers were read would pair this order of layers with heads from another. A push alone
+    // does not, so its plan stands with the heads and readiness read together.
+    const reshaped = () => this.#movedFrom(layoutPreimage(identity), input, layoutPreimage);
+    if (!planned.ok) {
+      const moved = guarded ? this.#movedFrom(preimage, input) : input.dryRun && reshaped();
+      return moved ? PLAN_CHANGED : planned;
+    }
     const { plan, preview, readiness, state, headVersions } = planned.value;
+    if (guarded && !plannedAt(plan, identity)) return PLAN_CHANGED;
+    if (state === null && reshaped()) return PLAN_CHANGED;
+    const digest = await stackLandPlanDigest(atPlannedHeads(identity, plan));
     const reapproval = this.deps.approvalsLostOnPush(plan.trunk)
       ? [...plan.layers.slice(1), ...(plan.above ? [plan.above] : [])].map((l) => l.number)
       : [];
+    const planView: StackLandPlanView = {
+      trunk: plan.trunk,
+      digest,
+      layers: plan.layers
+        .slice(plan.startsMerged ? 1 : 0)
+        .map((l) => ({ number: l.number, headSha: l.expectedHeadSha })),
+      above: plan.above && { number: plan.above.number, headSha: plan.above.expectedHeadSha },
+      allowedMethods: this.deps.allowedMethods(plan.trunk),
+    };
     if (state === null)
       return {
         ok: true,
-        value: { dryRun: true, preview: [...preview], readiness, reapproval, land: null },
+        value: {
+          dryRun: true,
+          plan: planView,
+          preview: [...preview],
+          readiness,
+          reapproval,
+          land: null,
+        },
       };
     if (input.method === "squash") {
       const missing = plan.layers
@@ -518,6 +574,7 @@ export class StackLands {
     const now = this.deps.git.context.now();
     const { storage } = this.deps.git.context;
     const inserted = storage.transactionSync(() => {
+      if (guarded && this.#movedFrom(preimage, input)) return "changed" as const;
       if (numbers.some((n) => this.#rowHolding(n, true))) return "taken" as const;
       if (this.#activeCount() >= this.deps.policy().maxActive) return "busy" as const;
       storage.sql.exec(
@@ -552,6 +609,7 @@ export class StackLands {
         this.deps.git.jobs.ensure("stack_land", stackLandJobId(landId));
       return "inserted" as const;
     });
+    if (inserted === "changed") return PLAN_CHANGED;
     if (inserted === "taken")
       return fail(409, "land_in_progress", "Another land holds a layer of this stack.");
     if (inserted === "busy")
@@ -565,6 +623,7 @@ export class StackLands {
       ok: true,
       value: {
         dryRun: false,
+        plan: planView,
         preview: [...preview],
         readiness,
         reapproval,
@@ -573,14 +632,18 @@ export class StackLands {
     };
   }
 
-  /** Aborts the active land holding pull request `number`. */
-  async abort(number: number, actor: RefActor): Promise<Browsed<StackLandView>> {
+  /** Aborts the active land holding pull request `number` (only land `expectedLandId`, given one). */
+  async abort(
+    number: number,
+    actor: RefActor,
+    expectedLandId: string | null,
+  ): Promise<Browsed<StackLandView>> {
     const allowed = await this.#writer(actor);
     if (!allowed.ok) return allowed;
     for (let tries = 0; tries < 3; tries++) {
-      const row = this.#rowHolding(number, true);
-      if (!row)
-        return fail(404, "land_not_found", `No land under way holds pull request ${number}.`);
+      const held = this.#activeHolding(number, expectedLandId);
+      if (!held.ok) return held;
+      const row = held.value;
       const land = this.#state(row);
       // Its merge may have started a rebase before a refusal paused it, and that rebase commits
       // whatever the land's state: running or paused, the land waits for it to end, as it does
@@ -636,15 +699,23 @@ export class StackLands {
       ok: true,
       value: {
         dryRun: false,
+        plan: null,
         preview: null,
         readiness: null,
         reapproval: null,
         land: this.#view(row),
       },
     });
-    const row = this.#rowHolding(input.number, true);
-    if (!row)
-      return fail(404, "land_not_found", `No land under way holds pull request ${input.number}.`);
+    const held = this.#activeHolding(input.number, input.expectedLandId);
+    if (!held.ok) return held;
+    const row = held.value;
+    const at = this.#state(row).revision;
+    if (input.expectedRevision !== null && at !== input.expectedRevision)
+      return fail(
+        409,
+        "stale",
+        `The land is at revision ${at}, not ${input.expectedRevision}: read it again.`,
+      );
     if (row.state !== "paused") {
       if (input.acceptHeadSha !== null)
         return fail(409, "land_not_paused", "The land is not paused: there is no head to accept.");
@@ -1447,6 +1518,22 @@ export class StackLands {
       .toArray()[0];
   }
 
+  #activeHolding(number: number, expectedLandId: string | null): Browsed<Row> {
+    const row = this.#rowHolding(number, true);
+    if (row && (expectedLandId === null || row.land_id === expectedLandId))
+      return { ok: true, value: row };
+    if (row)
+      return fail(
+        409,
+        "land_changed",
+        `Land ${row.land_id}, not ${expectedLandId}, holds pull request ${number} now.`,
+      );
+    const was = expectedLandId === null ? undefined : this.#row(expectedLandId);
+    if (was && (JSON.parse(was.numbers) as number[]).includes(number))
+      return fail(409, "land_finished", "The land has finished.");
+    return fail(404, "land_not_found", `No land under way holds pull request ${number}.`);
+  }
+
   #rowHolding(number: number, active: boolean): Row | undefined {
     return this.deps.git.context.storage.sql.exec<Row>(holdingSql(active), number).toArray()[0];
   }
@@ -1457,6 +1544,15 @@ export class StackLands {
         "SELECT count(*) AS n FROM stack_lands WHERE state IN ('running', 'paused')",
       )
       .one().n;
+  }
+
+  #movedFrom(
+    expected: string,
+    input: StackLandInput,
+    preimageOf: (identity: StackLandPlanIdentity) => string = stackLandPlanPreimage,
+  ): boolean {
+    const now = this.#landable(input.number);
+    return now.kind !== "stack" || preimageOf(planIdentity(now, input)) !== expected;
   }
 
   #landable(number: number): ReturnType<typeof resolveLandableStack> {
@@ -1540,6 +1636,67 @@ export const LANDABLE_SQL = `
   FROM pull_requests
   WHERE number IN (SELECT number FROM linked UNION SELECT number FROM gone)
   ORDER BY number`;
+
+const PLAN_CHANGED = fail(
+  409,
+  "plan_changed",
+  "The stack changed since it was previewed (a head, a base branch or a layer): dry-run it again.",
+);
+
+function planIdentity(
+  found: Extract<LandableStack, { kind: "stack" }>,
+  input: Pick<StackLandInput, "method" | "upToPull" | "stopOnLayer">,
+): StackLandPlanIdentity {
+  return {
+    trunk: found.trunk,
+    method: input.method,
+    upToPull: input.upToPull,
+    stopOnLayer: input.stopOnLayer,
+    merged: found.merged.map((p) => ({ number: p.number, headRef: p.headRef, headSha: p.headSha })),
+    layers: found.layers.map((l) => ({
+      number: l.number,
+      baseRef: l.baseRef,
+      headRef: l.headRef,
+      headSha: l.headSha,
+    })),
+  };
+}
+
+/** Whether the plan is at the heads the identity names: none was pushed while it was read. */
+function plannedAt(
+  plan: { readonly layers: readonly StackLandLayer[]; readonly above: StackLandLayer | null },
+  identity: StackLandPlanIdentity,
+): boolean {
+  const heads = new Map(
+    [...identity.merged, ...identity.layers].map((l) => [l.number, l.headSha] as const),
+  );
+  return [...plan.layers, ...(plan.above ? [plan.above] : [])].every(
+    (l) => heads.get(l.number) === l.expectedHeadSha,
+  );
+}
+
+function layoutPreimage(identity: StackLandPlanIdentity): string {
+  return stackLandPlanPreimage({
+    ...identity,
+    layers: identity.layers.map((l) => ({ ...l, headSha: "" })),
+  });
+}
+
+/** The identity with each layer at the head the plan read for it, which may be newer. */
+function atPlannedHeads(
+  identity: StackLandPlanIdentity,
+  plan: { readonly layers: readonly StackLandLayer[]; readonly above: StackLandLayer | null },
+): StackLandPlanIdentity {
+  const heads = new Map(
+    [...plan.layers, ...(plan.above ? [plan.above] : [])].map(
+      (l) => [l.number, l.expectedHeadSha] as const,
+    ),
+  );
+  return {
+    ...identity,
+    layers: identity.layers.map((l) => ({ ...l, headSha: heads.get(l.number) ?? l.headSha })),
+  };
+}
 
 /** The latest land holding a pull request (active ones only, with `active`). */
 export const holdingSql = (active: boolean) =>

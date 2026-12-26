@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { PullStatusReader } from "../src/do/repo/pull-status.js";
 import { REBASE_POLICY } from "../src/do/repo/rebase-replay.js";
@@ -116,7 +116,8 @@ async function drive(number: number): Promise<Land> {
 }
 
 /** Lands are driven only by `drive`: a request plans and stores, nothing more. */
-const pushedDuringRead = (number: number, branchName: string) => {
+/** Runs `act` once, as pull request `number`'s status is first read; returns the undo. */
+const duringRead = (number: number, act: () => Promise<unknown>) => {
   const { read } = PullStatusReader.prototype;
   let armed = true;
   PullStatusReader.prototype.read = async function (
@@ -125,7 +126,7 @@ const pushedDuringRead = (number: number, branchName: string) => {
   ) {
     if (armed && args[0] === number) {
       armed = false;
-      await commitOn(branchName, [{ path: "during.txt", content: "during\n" }], "Push during read");
+      await act();
     }
     return read.apply(this, args);
   };
@@ -133,6 +134,10 @@ const pushedDuringRead = (number: number, branchName: string) => {
     PullStatusReader.prototype.read = read;
   };
 };
+const pushedDuringRead = (number: number, branchName: string) =>
+  duringRead(number, () =>
+    commitOn(branchName, [{ path: "during.txt", content: "during\n" }], "Push during read"),
+  );
 const undriven = () =>
   inRepo(stub(), (r: RepoDO) => {
     r.stackLandPolicy = { ...STACK_LAND_POLICY, requestMs: 0 };
@@ -140,6 +145,9 @@ const undriven = () =>
 
 let base: string;
 beforeEach(async () => {
+  // Every request here comes from one address: the file makes more than the per-address
+  // authentication limit allows in a minute.
+  vi.spyOn(env.RATE_LIMIT_AUTH, "limit").mockResolvedValue({ success: true });
   owner = await user();
   repo = (
     await json<{ id: string; name: string }>(
@@ -1318,5 +1326,326 @@ describe("stack lands woken by what they wait for", () => {
         Reflect.deleteProperty(r.rebases, "undriven");
       });
     }
+  });
+});
+
+describe("stack lands started from what was previewed", () => {
+  type Previewed = Landed & {
+    plan_digest: string | null;
+    plan: {
+      trunk: string;
+      layers: { number: number; head_sha: string }[];
+      above: { number: number; head_sha: string } | null;
+      allowed_methods: string[];
+    } | null;
+  };
+  const preview = async (number: number, body: Record<string, unknown> = {}) => {
+    const got = await json<Previewed>(
+      api("POST", `${path}/pulls/${number}/stack/land`, owner.token, { ...body, dry_run: true }),
+    );
+    expect(got.status).toBe(200);
+    return got.body;
+  };
+  const noLand = async (number: number) =>
+    expect((await api("GET", `${path}/pulls/${number}/stack/land`, owner.token)).status).toBe(404);
+
+  it("answers the plan and its digest, and lands it when nothing moved", async () => {
+    const [one, two, three] = await threeLayers();
+    const previewed = await preview(two, { up_to_pull: two });
+    expect(previewed.plan_digest).toMatch(/^v1:[0-9a-f]{64}$/);
+    expect(previewed.plan).toEqual({
+      trunk: "main",
+      layers: [
+        { number: one, head_sha: (await pull(one)).head.sha },
+        { number: two, head_sha: (await pull(two)).head.sha },
+      ],
+      above: { number: three, head_sha: (await pull(three)).head.sha },
+      allowed_methods: ["merge", "squash", "rebase"],
+    });
+    expect((await preview(one, { up_to_pull: two })).plan_digest).toBe(previewed.plan_digest);
+    await undriven();
+    const started = await json<Previewed>(
+      api("POST", `${path}/pulls/${two}/stack/land`, owner.token, {
+        up_to_pull: two,
+        expected_plan_digest: previewed.plan_digest,
+      }),
+    );
+    expect(started.status).toBe(200);
+    expect(started.body).toMatchObject({
+      plan_digest: previewed.plan_digest,
+      land: { state: "running", layers: [one, two], above: three, revision: 0 },
+    });
+  });
+
+  it("refuses a start once a layer the land acts on was pushed, and stores nothing", async () => {
+    const [one, two] = await threeLayers();
+    const { plan_digest } = await preview(one);
+    await commitOn("c", [{ path: "late.txt", content: "late\n" }], "Push to the top");
+    const refused = await land(one, { expected_plan_digest: plan_digest });
+    expect(refused).toMatchObject({ status: 409, body: { code: "plan_changed" } });
+    await noLand(one);
+    const fresh = await preview(two);
+    expect(fresh.plan_digest).not.toBe(plan_digest);
+    await undriven();
+    expect((await land(one, { expected_plan_digest: fresh.plan_digest })).status).toBe(200);
+  });
+
+  it("refuses a start with options other than those previewed", async () => {
+    const [one] = await threeLayers();
+    const { plan_digest } = await preview(one);
+    const refused = await land(one, { merge_method: "squash", expected_plan_digest: plan_digest });
+    expect(refused).toMatchObject({ status: 409, body: { code: "plan_changed" } });
+    await noLand(one);
+  });
+
+  it("refuses a start after a layer is retargeted or one is opened above", async () => {
+    const [one, two, three] = await threeLayers();
+    const first = await preview(one);
+    await branch("d", (await commitAt("c")).sha);
+    await commitOn("d", [{ path: "d.txt", content: "d\n" }], "Add d");
+    await open("d", "c");
+    expect(await land(one, { expected_plan_digest: first.plan_digest })).toMatchObject({
+      status: 409,
+      body: { code: "plan_changed" },
+    });
+    const second = await preview(one);
+    const moved = await api("PATCH", `${path}/pulls/${three}`, owner.token, { base: "main" });
+    expect(moved.status).toBe(200);
+    expect(await land(two, { expected_plan_digest: second.plan_digest })).toMatchObject({
+      status: 409,
+      body: { code: "plan_changed" },
+    });
+    await noLand(one);
+  });
+
+  it("lands what was previewed though the trunk moved, which the land verifies as it goes", async () => {
+    const [one] = await threeLayers();
+    const { plan_digest } = await preview(one);
+    await commitOn("main", [{ path: "other.txt", content: "other\n" }], "Unrelated");
+    await undriven();
+    expect((await land(one, { expected_plan_digest: plan_digest })).status).toBe(200);
+  });
+
+  it("refuses a start when a layer is pushed while the start reads it", async () => {
+    const [one] = await threeLayers();
+    const { plan_digest } = await preview(one);
+    const restore = pushedDuringRead(one, "a");
+    try {
+      expect(await land(one, { expected_plan_digest: plan_digest })).toMatchObject({
+        status: 409,
+        body: { code: "plan_changed" },
+      });
+    } finally {
+      restore();
+    }
+    await noLand(one);
+  });
+
+  it("refuses a start when a layer is pushed after the start read it, before it is stored", async () => {
+    const [one, two, three] = await threeLayers();
+    const { plan_digest } = await preview(one);
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackHooks.afterStatusRead = async (number) => {
+        if (number !== three) return;
+        r.stackHooks = {};
+        await commitOn("b", [{ path: "after.txt", content: "after\n" }], "Push after the read");
+      };
+    });
+    expect(await land(two, { expected_plan_digest: plan_digest })).toMatchObject({
+      status: 409,
+      body: { code: "plan_changed" },
+    });
+    await noLand(one);
+  });
+
+  it("refuses a start as a changed plan once the layer asked for is closed", async () => {
+    const [one, two] = await threeLayers();
+    const { plan_digest } = await preview(two);
+    const closed = await api("PATCH", `${path}/pulls/${two}`, owner.token, { state: "closed" });
+    expect(closed.status).toBe(200);
+    expect(await land(two, { expected_plan_digest: plan_digest })).toMatchObject({
+      status: 409,
+      body: { code: "plan_changed" },
+    });
+    expect(await land(two)).toMatchObject({ status: 422, body: { code: "wrong_state" } });
+    await noLand(one);
+  });
+
+  it("refuses a start as a changed plan once a second layer is opened on one", async () => {
+    const [one] = await threeLayers();
+    const { plan_digest } = await preview(one);
+    await branch("d", (await commitAt("a")).sha);
+    await commitOn("d", [{ path: "d.txt", content: "d\n" }], "Add d");
+    await open("d", "a");
+    expect(await land(one, { expected_plan_digest: plan_digest })).toMatchObject({
+      status: 409,
+      body: { code: "plan_changed" },
+    });
+    expect(await land(one)).toMatchObject({ status: 422, body: { code: "stack_rejected" } });
+    await noLand(one);
+  });
+
+  it("answers a dry run's digest for the heads it shows, a layer pushed while it reads them", async () => {
+    const [one] = await threeLayers();
+    const restore = pushedDuringRead(one, "a");
+    let torn: Previewed;
+    try {
+      torn = await preview(one);
+    } finally {
+      restore();
+    }
+    expect(torn.plan?.layers[0]).toEqual({ number: one, head_sha: (await pull(one)).head.sha });
+    expect((await preview(one)).plan_digest).toBe(torn.plan_digest);
+    await undriven();
+    expect((await land(one, { expected_plan_digest: torn.plan_digest })).status).toBe(200);
+  });
+
+  it("refuses a start as a changed plan when the layer is merged while the start reads it", async () => {
+    const [one] = await threeLayers();
+    const { plan_digest } = await preview(one, { up_to_pull: one });
+    const restore = duringRead(one, () =>
+      api("PUT", `${path}/pulls/${one}/merge`, owner.token, {}),
+    );
+    try {
+      expect(await land(one, { up_to_pull: one, expected_plan_digest: plan_digest })).toMatchObject(
+        { status: 409, body: { code: "plan_changed" } },
+      );
+    } finally {
+      restore();
+    }
+    await noLand(one);
+  });
+
+  it("refuses a dry run whose stack is retargeted while it reads the layers", async () => {
+    const [one, , three] = await threeLayers();
+    const restore = duringRead(one, () =>
+      api("PATCH", `${path}/pulls/${three}`, owner.token, { base: "main" }),
+    );
+    try {
+      expect(
+        await json(api("POST", `${path}/pulls/${one}/stack/land`, owner.token, { dry_run: true })),
+      ).toMatchObject({ status: 409, body: { code: "plan_changed" } });
+    } finally {
+      restore();
+    }
+    expect((await preview(one)).plan?.above).toBeNull();
+  });
+
+  it("refuses a dry run as a changed plan when the layer it lands up to merges as it is read", async () => {
+    const [one] = await threeLayers();
+    const restore = duringRead(one, () =>
+      api("PUT", `${path}/pulls/${one}/merge`, owner.token, {}),
+    );
+    try {
+      expect(await land(one, { up_to_pull: one, dry_run: true })).toMatchObject({
+        status: 409,
+        body: { code: "plan_changed" },
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("answers a dry run at the heads it read when a layer is pushed after it is read", async () => {
+    const [one] = await threeLayers();
+    const read = (await pull(one)).head.sha;
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackHooks.afterStatusRead = async (number) => {
+        if (number !== one) return;
+        r.stackHooks = {};
+        await commitOn("a", [{ path: "after.txt", content: "after\n" }], "Push after the read");
+      };
+    });
+    const previewed = await preview(one);
+    expect(previewed.plan?.layers[0]).toEqual({ number: one, head_sha: read });
+    expect((await pull(one)).head.sha).not.toBe(read);
+  });
+
+  it("answers the merge methods the trunk's rules allow, whichever layer is asked", async () => {
+    const [, two] = await threeLayers();
+    const made = await api("POST", `${path}/rulesets`, owner.token, {
+      name: uniqueId("methods"),
+      enforcement: "active",
+      conditions: { ref_name: { include: ["~DEFAULT_BRANCH"] } },
+      rules: [
+        {
+          type: "pull_request",
+          parameters: { required_approving_review_count: 0, allowed_merge_methods: ["squash"] },
+        },
+      ],
+    });
+    expect(made.status).toBe(201);
+    expect((await preview(two)).plan?.allowed_methods).toEqual(["squash"]);
+  });
+
+  it("refuses guards sent with what they do not go with", async () => {
+    const [one] = await threeLayers();
+    const { plan_digest } = await preview(one);
+    const landId = "0".repeat(32);
+    for (const body of [
+      { dry_run: true, expected_plan_digest: plan_digest },
+      { resume: true, expected_plan_digest: plan_digest },
+      { expected_land_id: landId },
+      { resume: true, expected_revision: 0 },
+    ])
+      expect(await land(one, body), JSON.stringify(body)).toMatchObject({
+        status: 422,
+        body: { code: "invalid_input" },
+      });
+  });
+
+  it("resumes only the land and revision asked for", async () => {
+    const [one, two] = await threeLayers();
+    await undriven();
+    await land(one, { stop_on_layer: two });
+    const paused = await drive(one);
+    expect(paused).toMatchObject({ state: "paused", pause: { reason: "stop_on_layer" } });
+    const { revision } = (
+      await json<{ revision: number }>(api("GET", `${path}/pulls/${two}/stack/land`, owner.token))
+    ).body;
+    expect(await land(two, { resume: true, expected_land_id: "f".repeat(32) })).toMatchObject({
+      status: 409,
+      body: { code: "land_changed" },
+    });
+    expect(
+      await land(two, {
+        resume: true,
+        expected_land_id: paused.land_id,
+        expected_revision: revision + 1,
+      }),
+    ).toMatchObject({ status: 409, body: { code: "stale" } });
+    expect((await landOf(two)).state).toBe("paused");
+    const resumed = await land(two, {
+      resume: true,
+      expected_land_id: paused.land_id,
+      expected_revision: revision,
+    });
+    expect(resumed.status).toBe(200);
+    expect(await drive(one)).toMatchObject({ state: "completed" });
+  });
+
+  it("aborts only the land asked for, and tells a finished one apart", async () => {
+    const [one, two] = await threeLayers();
+    await undriven();
+    await land(one, { stop_on_layer: two });
+    const paused = await drive(one);
+    const abort = (expected_land_id: string) =>
+      json<Land & { code?: string }>(
+        api("POST", `${path}/pulls/${two}/stack/land/abort`, owner.token, { expected_land_id }),
+      );
+    expect(await abort("f".repeat(32))).toMatchObject({
+      status: 409,
+      body: { code: "land_changed" },
+    });
+    expect((await landOf(two)).state).toBe("paused");
+    expect(await abort(paused.land_id)).toMatchObject({ status: 200, body: { state: "aborted" } });
+    expect(await abort(paused.land_id)).toMatchObject({
+      status: 409,
+      body: { code: "land_finished" },
+    });
+    expect(await land(two, { resume: true, expected_land_id: paused.land_id })).toMatchObject({
+      status: 409,
+      body: { code: "land_finished" },
+    });
   });
 });

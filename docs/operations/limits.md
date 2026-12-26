@@ -1354,23 +1354,23 @@ period) in the problem, over MCP as over REST, where it is also the
 go on, so no remaining count is sent.
 
 `tools/list` answers, measured in the test Worker (`apps/api/test/mcp.test.ts`,
-2026-12-24; local test measurements, not a deployment's): the JSON-RPC
+2026-12-26; local test measurements, not a deployment's): the JSON-RPC
 message's UTF-8 bytes, without the event stream's framing. Before narrowing
 every credential was listed all 275 tools, 805,281 bytes.
 
 | Credential | Tools | Bytes |
 |---|---|---|
-| Instance administrator's token (no scopes: all its rights) | 293 | 873,740 |
-| User's token (no scopes) | 286 | 864,027 |
-| Agent's own token (no scopes) | 255 | 805,449 |
-| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 94 | 354,836 |
+| Instance administrator's token (no scopes: all its rights) | 294 | 880,410 |
+| User's token (no scopes) | 287 | 870,697 |
+| Agent's own token (no scopes) | 255 | 808,590 |
+| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 94 | 355,263 |
 | Delegated token, grant of `metadata:read` and `contents:read` | 77 | 268,677 |
 | User's token, `?toolset=code` | 25 | 78,681 |
-| User's token, `?toolset=pulls` | 37 | 195,588 |
+| User's token, `?toolset=pulls` | 37 | 198,729 |
 
 | What | Value |
 |---|---|
-| Tools | 293 (see above for what `tools/list` answers) |
+| Tools | 294 (see above for what `tools/list` answers) |
 | Browser requests | Only from the deployment's own hosts (`Origin`, against DNS rebinding): on `workers.dev`, both Fyrden Workers on the request's account subdomain; the hosts in `FYRDEN_OWN_HOSTS`; loopback. Native clients send no `Origin` |
 | Request body | 8 MiB, as REST |
 | CPU per request | **Measured** on Workers Free (2026-10-14, `wrangler tail`): `tools/list` 5 ms on a warm isolate with 63 tools (45 to 160 ms before tool schemas were converted once per isolate); `whoami` 32 ms and `resources/read` 16 ms (measured before that change) |
@@ -1570,6 +1570,8 @@ MCP `get_stack_land`; `POST …/stack/land/abort`, MCP `abort_stack_land`).
 | Starting above merged layers | A bottom open layer still based on a merged layer's branch is retargeted to the trunk and rebased first, as any layer above a merged one is: a conflict or a refusal pauses the land, and `resume` goes on (with `accept_head_sha` from a moved head). A land merges only the layers it was asked for: a layer opened above meanwhile stays on its parent's branch |
 | Aborting | No merge, retarget or rebase of the land is made after an abort answers; while a rebase merge of the current layer is under way, abort answers 409 `merge_in_progress` (abort again once it ends) |
 | Lands at once | One land holds a layer at a time (`land_in_progress`); 5 lands under way in one repository (Proposed) |
+| Landing what was previewed | A dry run answers `plan_digest`: a SHA-256 of the trunk's name, the layers the land acts on (each layer's number, branches and head, through the one above the last merged), and `merge_method`, `up_to_pull` and `stop_on_layer`; not the trunk's tip or the layers' readiness, which the land verifies as it goes. A start with it as `expected_plan_digest` compares it before planning, again after reading the layers (a push during the read), and again in the transaction that stores the land; any difference answers 409 `plan_changed` and stores nothing. A start without it plans what it finds, as before. The dry run also answers the planned heads and the trunk's `allowed_methods` |
+| Resuming and aborting one land | `expected_land_id` (resume and abort) acts only on that land: 409 `land_changed` while another holds the pull request, `land_finished` once it has ended; `expected_revision` (resume, with `expected_land_id`) resumes only while the land's `revision` is that one, else 409 `stale`, so a resume sent from an old reading cannot go past a later pause. An earlier API Worker does not know these parameters and ignores them (`fyrden deploy` deploys the API before the web UI that sends them) |
 | Failures | 3 unexpected errors in a row fail the land (Proposed) |
 | Finding a stack | Reads only the pull requests linked to the one asked for: open ones above, below and sharing a head branch, and the latest merged one of each head branch below; more than 5,000 (Proposed) answers `too_large`, never a part of the stack |
 | Reading a stack | `stacks.summary` answers the layers' titles and states and a land's progress from the repository's own records only (no directory or storage reads, no readiness), at the `read` rate; `stacks.get` judges each layer's readiness, its reviewers' activity read in one directory query for all its layers, at the `expensive` rate |

@@ -1366,6 +1366,7 @@ export class RepoDO extends MigratingDO {
         return read;
       },
       approvalsLostOnPush: (baseRef) => this.#pullStatus.approvalsLostOnPush(baseRef),
+      allowedMethods: (baseRef) => this.#pullStatus.allowedMethods(baseRef),
       rebaseRunning: (number) =>
         this.rebases.view(number)?.state === "running" && !this.rebases.undriven(number),
       requiredChecks: (pull) => this.#authority.pullRequiredChecks(pull),
@@ -2247,8 +2248,14 @@ export class RepoDO extends MigratingDO {
   }
 
   /** Aborts the land under way that holds pull request `number`. */
-  abortStackLand(number: number, actor: RefActor): Promise<Browsed<StackLandView>> {
-    return this.#measured("abortStackLand", () => this.#stackLands.abort(number, actor));
+  abortStackLand(
+    number: number,
+    actor: RefActor,
+    expectedLandId: string | null = null,
+  ): Promise<Browsed<StackLandView>> {
+    return this.#measured("abortStackLand", () =>
+      this.#stackLands.abort(number, actor, expectedLandId),
+    );
   }
 
   listPullFiles(number: number, from: ListingCursor | null, limit: number) {
