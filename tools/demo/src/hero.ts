@@ -16,8 +16,8 @@ export interface HeroRecording {
   readonly start: number;
   readonly end: number;
   readonly cuts: readonly Cut[];
-  /** When the conversation shows the stack and the agent's band: the social preview's frame. */
-  readonly keyFrameAt: number;
+  /** The conversation showing the stack and the agent's band, without the pointer: the social preview's frame. */
+  readonly keyFrame: string;
 }
 
 const AGENT = "atlas-bot";
@@ -200,11 +200,13 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
       width: HERO.pane.width * scale,
       height: height * scale,
     });
-    const actions = await page.screencast.showActions({
-      cursor: "pointer",
-      duration: 700,
-      style: { title: "display: none" },
-    });
+    const showPointer = () =>
+      page.screencast.showActions({
+        cursor: "pointer",
+        duration: 700,
+        style: { title: "display: none" },
+      });
+    let actions = await showPointer();
     const start = Date.now();
     await hold(page, 900);
 
@@ -268,7 +270,10 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
     await see(page.getByRole("navigation", { name: "Stack" })).toBeVisible();
     await see(page.locator('[data-by="agent"]').first()).toBeVisible();
     await hold(page, 1_500);
-    const keyFrameAt = Date.now();
+    await page.screencast.hideActions();
+    const keyFrame = join(work, "key-frame.png");
+    await page.screenshot({ path: keyFrame, scale: "device" });
+    actions = await showPointer();
     await hold(page, 300);
 
     await scrollToShow(page, 'summary:has-text("Review changes")', 140);
@@ -357,7 +362,7 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
       start,
       end,
       cuts,
-      keyFrameAt,
+      keyFrame,
     };
   } finally {
     await agent.close();

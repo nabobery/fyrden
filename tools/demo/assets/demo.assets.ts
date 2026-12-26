@@ -87,13 +87,11 @@ describe("the demo assets", () => {
     await mkdir(frames, { recursive: true });
     await encodeWebp(mp4, join(out, "hero.webp"), LIMITS.animatedMaxWidth, 15, frames);
 
-    const key = browser.findLast((f) => f.at <= hero.keyFrameAt) ?? browser[0];
-    if (!key) throw new Error("the hero has no frames");
     const launched = stack.page.context().browser();
     if (!launched) throw new Error("no browser");
     await writeFile(
       join(out, "social-preview.png"),
-      await socialPreview(launched, await readFile(key.file)),
+      await socialPreview(launched, await readFile(hero.keyFrame)),
     );
   });
 
