@@ -1652,6 +1652,13 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
         expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
           width,
         );
+        const shell = await page.locator("header.site .site-inner").boundingBox();
+        const pageBox = await main.boundingBox();
+        if (!shell || !pageBox) throw new Error("no shell");
+        expect(
+          [shell.x, shell.width].map(Math.round),
+          `header and page columns at ${width}px`,
+        ).toEqual([pageBox.x, pageBox.width].map(Math.round));
         const column = await page.locator(".subject-main").boundingBox();
         const side = await page.getByRole("complementary").boundingBox();
         if (!column || !side) throw new Error("no layout");

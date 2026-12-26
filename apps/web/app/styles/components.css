@@ -78,6 +78,9 @@ header.site :is(.account-menu-panel, dialog) :focus-visible {
   margin: 0 auto;
   padding: var(--space-2) var(--gutter);
 }
+body:has(main.wide) :is(.site-inner, footer.site) {
+  max-width: var(--container-wide);
+}
 header.site .brand {
   display: inline-flex;
   grid-area: brand;
