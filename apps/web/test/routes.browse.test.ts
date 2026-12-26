@@ -251,9 +251,17 @@ describe("browsing a repository", () => {
       sha,
       commit: {
         message,
-        author: { name: "Ada", date },
-        verification: { verified: false, reason: "unsigned" },
+        author: { name: "Ada", email: "ada@example.test", date },
+        committer: { name: "Ada", email: "ada@example.test", date },
+        verification: {
+          verified: false,
+          reason: "unsigned",
+          signature: null,
+          payload: "author Ada <ada@example.test>",
+          verified_at: null,
+        },
       },
+      parents: [],
     });
     const history =
       (commits: unknown, status = 200) =>
@@ -262,6 +270,15 @@ describe("browsing a repository", () => {
     const commitsCall = (calls: Request[]) =>
       apiPath(calls.find((c) => new URL(c.url).pathname.endsWith("/commits")));
     const state = (outcome: unknown) => (outcome as { value: { history: unknown } }).value.history;
+
+    it("gives the page each commit's names and dates, never its git identities' emails", async () => {
+      const page = await run(
+        commits,
+        "/ada/demo/commits",
+        history({ commits: [commit("a".repeat(40))], next_cursor: null }),
+      );
+      expect(JSON.stringify((page as { value: unknown }).value)).not.toContain("@example.test");
+    });
 
     it("asks for the revision and path a page names, each as written", async () => {
       const { calls } = await run(

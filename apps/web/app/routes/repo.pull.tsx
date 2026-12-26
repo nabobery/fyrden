@@ -605,7 +605,7 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
   const open = pull.state === "open";
   const viewerField = <input type="hidden" name="viewer" value={viewer ?? ""} />;
   const names = { viewer, viewerHandle };
-  const mayAllowMaintainers = isAuthor && pull.head_repo_id !== null;
+  const mayAllowMaintainers = isAuthor && pull.head_is_fork;
   const mayDraft = isAuthor || push || roleUnread;
   const mayClose = isAuthor || permissions?.triage === true || roleUnread;
   const mayChangeState = open ? mayClose || mayDraft : mayClose;

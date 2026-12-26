@@ -3,7 +3,13 @@ import { VerificationBadge } from "../components/commit-facts.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { apiCall, apiGet, bodyOf, type Problem } from "../lib/api.server.js";
-import { commitPage, messageParts, shortSha } from "../lib/commits.js";
+import {
+  commitPage,
+  messageParts,
+  type ShownCommit,
+  shortSha,
+  shownCommit,
+} from "../lib/commits.js";
 import { when } from "../lib/pulls.js";
 import { refAndPath } from "../lib/target.js";
 import { type CommitsPage, encodePath, type Repo } from "../lib/types.js";
@@ -45,7 +51,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   }`;
   const shared = { repo, owner: params.owner, ref, path, firstPage };
   const refused = (result.body as unknown as Problem | null)?.code;
-  const none = (history: HistoryState) => ({ ...shared, history, commits: [], next: null });
+  const none = (history: HistoryState) => ({
+    ...shared,
+    history,
+    commits: [] as ShownCommit[],
+    next: null,
+  });
   // An empty repository has no history; a page that can't be read says so and leads back.
   if (result.status === 409 && refused === "repo_empty") return none("repo-empty");
   if (result.status === 422 && refused === "history_too_wide") return none("too-wide");
@@ -63,7 +74,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
             : ref !== null
               ? "none-at-revision"
               : "repo-empty";
-  return { ...shared, history, commits: page.commits, next: page.next_cursor };
+  return { ...shared, history, commits: page.commits.map(shownCommit), next: page.next_cursor };
 }
 
 function shownDate(iso: string): string {

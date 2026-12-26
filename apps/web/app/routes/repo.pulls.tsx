@@ -117,7 +117,7 @@ export default function Pulls({ loaderData }: Route.ComponentProps) {
                 <span className="ruled-row-detail">
                   <span className="subject-rows-number">#{p.number}</span>{" "}
                   <span className="subject-rows-branches">
-                    <BranchName name={p.head.ref} fork={p.head_repo_id !== null} /> into{" "}
+                    <BranchName name={p.head.ref} fork={p.head_is_fork} /> into{" "}
                     <BranchName name={p.base.ref} />
                   </span>
                 </span>

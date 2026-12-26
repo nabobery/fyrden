@@ -10,6 +10,7 @@ import {
   commitPage,
   messageParts,
   shortSha,
+  shownCommit,
 } from "../lib/commits.js";
 import { changedFilesPage, FILE_TOO_LARGE } from "../lib/commits.server.js";
 import { pageLinks } from "../lib/pages.js";
@@ -63,7 +64,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
                 };
   return {
     repo,
-    commit: shown,
+    commit: shownCommit(shown),
     files,
     pages: pageLinks(url, "cursor", files.state === "listed" ? files.page.next_cursor : null),
     now: Date.now(),
@@ -91,10 +92,7 @@ export default function CommitDetail({ loaderData }: Route.ComponentProps) {
   const base = `/${repo.owner}/${repo.name}`;
   const { subject, body } = messageParts(commit.commit.message);
   const { author, committer } = commit.commit;
-  const sameCommitter =
-    author.name === committer.name &&
-    author.email === committer.email &&
-    author.date === committer.date;
+  const { sameCommitter } = commit;
   const page = commitPage(repo.owner, repo.name, commit.sha);
   return (
     <main className="wide">

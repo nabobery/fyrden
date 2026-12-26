@@ -22,6 +22,7 @@ export function pullRequest(overrides: Record<string, unknown> = {}) {
     state: "open",
     merged: false,
     head_repo_id: null,
+    head_is_fork: false,
     mergeable: true,
     mergeable_state: "clean",
     mergeable_reason: null,
