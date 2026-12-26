@@ -1,6 +1,8 @@
-// The home page: a signed-out visitor's landing keeps its points a list.
+// The home page: a signed-out visitor's landing keeps its points a list, and links to the
+// operator's demo repository when one is set.
 
 import { describe, expect, it } from "vitest";
+import { demoRepositoryOf } from "../app/lib/demo-repository.server.js";
 import Index, { action, loader } from "../app/routes/_index.js";
 import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
 import { renderPage } from "./helpers/render.js";
@@ -10,6 +12,72 @@ describe("the signed-out landing", () => {
     const html = renderPage(Index, "/", { user: null });
     const list = /<ul role="list" class="landing-points">([\s\S]*?)<\/ul>/.exec(html);
     expect(list?.[1]?.match(/<li>/g)).toHaveLength(3);
+  });
+
+  it("offers only signing in, as its primary action, with no demo repository set", () => {
+    const html = renderPage(Index, "/", { user: null, demo: null });
+    const actions = /<p class="landing-actions">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
+    expect(actions.match(/<a /g)).toHaveLength(1);
+    expect(actions).toContain(
+      '<a class="button primary landing-sign-in" href="/auth/sign-in?return_to=%2F">',
+    );
+  });
+
+  it("opens the demo repository as its primary action, signing in beside it", () => {
+    const html = renderPage(Index, "/", { user: null, demo: { owner: "demo", name: "atlas" } });
+    const actions = /<p class="landing-actions">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
+    expect(actions).toContain(
+      '<a class="button primary landing-demo" href="/demo/atlas">Open repository</a>',
+    );
+    expect(actions).toContain(
+      '<a class="button landing-sign-in" href="/auth/sign-in?return_to=%2F">',
+    );
+  });
+
+  it("reads the demo repository from the Worker's FYRDEN_DEMO_REPOSITORY", async () => {
+    const signedOut = () => json({ status: 401, code: "unauthenticated" }, 401);
+    const request = new Request(`${ORIGIN}/`);
+    const shown = await loader({
+      request,
+      context: fakeApi(signedOut, { FYRDEN_DEMO_REPOSITORY: "demo/atlas" }).context,
+      params: {},
+    } as never);
+    expect(shown).toMatchObject({ user: null, demo: { owner: "demo", name: "atlas" } });
+    const unset = await loader({
+      request,
+      context: fakeApi(signedOut).context,
+      params: {},
+    } as never);
+    expect(unset).toMatchObject({ user: null, demo: null });
+  });
+});
+
+describe("the demo repository setting", () => {
+  it.each([
+    ["demo/atlas", { owner: "demo", name: "atlas" }],
+    [" ada/tiles.v2 ", { owner: "ada", name: "tiles.v2" }],
+  ])("takes %j", (value, expected) => {
+    expect(demoRepositoryOf({ FYRDEN_DEMO_REPOSITORY: value })).toEqual(expected);
+  });
+
+  it.each([
+    "",
+    "atlas",
+    "demo/",
+    "/atlas",
+    "demo/atlas/extra",
+    "docs/atlas",
+    "-demo/atlas",
+    "demo/..",
+    "demo/atlas.git",
+    "https://example.com/demo/atlas",
+  ])("ignores %j", (value) => {
+    expect(demoRepositoryOf({ FYRDEN_DEMO_REPOSITORY: value })).toBeNull();
+  });
+
+  it("ignores a value that is not a string, and none at all", () => {
+    expect(demoRepositoryOf({ FYRDEN_DEMO_REPOSITORY: { owner: "demo" } })).toBeNull();
+    expect(demoRepositoryOf({})).toBeNull();
   });
 });
 
