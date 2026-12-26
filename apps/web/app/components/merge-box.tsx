@@ -465,9 +465,7 @@ export function MergeBox({
       {review}
       <PendingRebase answer={answer} hidden={hidden} />
       {!canAct ? (
-        <p className="muted">
-          Merging and updating the branch need you signed in: reload the page.
-        </p>
+        <p className="muted">Merging and updating the branch need you signed in.</p>
       ) : methods.length === 0 ? (
         <Message tone="error" announce={false}>
           The rulesets on the base branch allow no merge method in common.

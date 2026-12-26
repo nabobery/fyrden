@@ -11,6 +11,7 @@ import type {
   updateIssue,
 } from "@fyrden/api-contract";
 import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
+import { viewerOf } from "../anonymous/reader.js";
 import type { SubjectBoundary, SubjectFilter, SubjectKind } from "../do/repo/issues.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { decodeBytesCursor, encodeBytesCursor, invalidCursor } from "../ops/cursor.js";
@@ -97,13 +98,15 @@ const MAX_FILTER_LABELS = 20;
 
 /**
  * The listing's filters as the repository object takes them (handles
- * found as principals, disabled ones too), and as a cursor binds them;
- * null when nothing can match (a handle that names no one).
+ * found as principals, disabled ones too; null when nothing can match, a
+ * handle that names no one), and the key a cursor binds them by. The key
+ * is a digest of the filters as asked, normalized, never of whom the
+ * handles found: a cursor fits or not alike whether a handle names anyone.
  */
 async function listingFilter(
   ctx: OpContext,
   input: Input<typeof listIssues>,
-): Promise<{ filter: SubjectFilter; key: string | undefined } | null> {
+): Promise<{ filter: SubjectFilter | null; key: string | undefined }> {
   const labelNames =
     input.labels === undefined ? undefined : [...new Set(input.labels.split(",").map(asciiLower))];
   if (labelNames && (labelNames.length > MAX_FILTER_LABELS || labelNames.some((n) => n === "")))
@@ -120,23 +123,8 @@ async function listingFilter(
   const assigneeHandle =
     input.assignee === undefined || input.assignee === "none" || input.assignee === "*"
       ? undefined
-      : input.assignee;
-  const handles = [assigneeHandle, input.creator].filter((h): h is string => h !== undefined);
-  const found = handles.length > 0 ? await principalsByLogin(ctx, handles, true) : new Map();
-  const principal = (handle: string) => found.get(handle.toLowerCase()) as string | undefined;
-  let assignee: SubjectFilter["assignee"];
-  if (input.assignee === "none") assignee = "none";
-  else if (input.assignee === "*") assignee = "any";
-  else if (assigneeHandle !== undefined) {
-    const id = principal(assigneeHandle);
-    if (!id) return null;
-    assignee = { principal: id };
-  }
-  let creator: string | undefined;
-  if (input.creator !== undefined) {
-    creator = principal(input.creator);
-    if (!creator) return null;
-  }
+      : input.assignee.toLowerCase();
+  const creatorHandle = input.creator?.toLowerCase();
   const milestone =
     input.milestone === undefined
       ? undefined
@@ -145,6 +133,32 @@ async function listingFilter(
         : input.milestone === "*"
           ? "any"
           : Number(input.milestone);
+  const asked = {
+    ...(labelNames && { labelNames: [...labelNames].sort() }),
+    ...(labelIds && { labelIds }),
+    ...(input.assignee === "none" && { assignee: "none" }),
+    ...(input.assignee === "*" && { assignee: "any" }),
+    ...(assigneeHandle !== undefined && { assignee: { handle: assigneeHandle } }),
+    ...(milestone !== undefined && { milestone }),
+    ...(creatorHandle !== undefined && { creator: creatorHandle }),
+  };
+  // The cursor holds a digest of the filters, not the filters (20 long label names would not fit).
+  const key = Object.keys(asked).length > 0 ? await digest(JSON.stringify(asked)) : undefined;
+  const handles = [assigneeHandle, creatorHandle].filter((h): h is string => h !== undefined);
+  const found = handles.length > 0 ? await principalsByLogin(ctx, handles, true) : new Map();
+  let assignee: SubjectFilter["assignee"];
+  if (input.assignee === "none") assignee = "none";
+  else if (input.assignee === "*") assignee = "any";
+  else if (assigneeHandle !== undefined) {
+    const id = found.get(assigneeHandle);
+    if (!id) return { filter: null, key };
+    assignee = { principal: id };
+  }
+  let creator: string | undefined;
+  if (creatorHandle !== undefined) {
+    creator = found.get(creatorHandle);
+    if (!creator) return { filter: null, key };
+  }
   const filter: SubjectFilter = {
     ...(labelNames && { labelNames: [...labelNames].sort() }),
     ...(labelIds && { labelIds }),
@@ -152,11 +166,7 @@ async function listingFilter(
     ...(milestone !== undefined && { milestone }),
     ...(creator && { creator }),
   };
-  // The cursor holds a digest of the filters, not the filters (20 long label names would not fit).
-  return {
-    filter,
-    key: Object.keys(filter).length > 0 ? await digest(JSON.stringify(filter)) : undefined,
-  };
+  return { filter, key };
 }
 
 /** A short digest of `text` (SHA-256, the first 16 bytes, hex). */
@@ -225,13 +235,14 @@ export async function listIssuesOperation(
     ...input,
     repoId: entry.id,
     type,
-    filters: filtering?.key,
+    filters: filtering.key,
   };
   const after = decodeListingCursor(input.cursor, context);
   const wanted = kinds.filter(
     (kind) => type === "both" || (type === "issues" ? kind === "issue" : kind === "pull"),
   );
-  if (wanted.length === 0 || filtering === null) return { issues: [], next_cursor: null };
+  const filter = filtering.filter;
+  if (wanted.length === 0 || filter === null) return { issues: [], next_cursor: null };
   const listing = await repo(ctx, entry, "listSubjects").listSubjects({
     kinds: wanted,
     state: input.state,
@@ -239,7 +250,7 @@ export async function listIssuesOperation(
     direction: input.direction,
     after,
     limit: input.per_page,
-    filter: filtering.filter,
+    filter,
   });
   if (listing === null) throw failure(entry, "repo_not_found");
   const page = pageOf(
@@ -269,7 +280,7 @@ export async function getIssueOperation(
   const subject = await repo(ctx, entry, "getSubject").getSubject(
     input.issue_number,
     kinds,
-    ctx.auth.principalId,
+    viewerOf(ctx.auth),
   );
   if (subject === null) throw failure(entry, "repo_not_found");
   if (!subject) throw subjectNotFound(input.issue_number);

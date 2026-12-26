@@ -71,6 +71,7 @@ export const listComments = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_comments",
     title: "List comments",

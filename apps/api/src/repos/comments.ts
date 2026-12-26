@@ -8,6 +8,7 @@ import type {
   updateComment,
 } from "@fyrden/api-contract";
 import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
+import { viewerOf } from "../anonymous/reader.js";
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
@@ -37,15 +38,15 @@ export async function listCommentsOperation(
   input: Input<typeof listComments>,
 ): Promise<Output<typeof listComments>> {
   // The cursor is the last comment's id; `after` names one directly.
+  const { entry, kinds } = await subjectAccess(ctx, input.owner, input.repo, "read");
   const cursor = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
   const after = input.after ?? (cursor === "" ? 0 : Number(cursor));
-  const { entry, kinds } = await subjectAccess(ctx, input.owner, input.repo, "read");
   const comments = await repo(ctx, entry, "listComments").listComments(
     input.issue_number,
     after,
     input.per_page + 1,
     kinds,
-    ctx.auth.principalId,
+    viewerOf(ctx.auth),
   );
   if (comments === null) throw failure(entry, "repo_not_found");
   if (comments === undefined) throw subjectNotFound(input.issue_number);

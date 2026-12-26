@@ -243,6 +243,7 @@ export function pullOutput(
     state: pull.state === "open" ? "open" : "closed",
     merged: pull.state === "merged",
     head_repo_id: pull.headRepoId,
+    head_is_fork: pull.headRepoId !== null,
     mergeable: pull.mergeable,
     mergeable_state: pull.mergeableState,
     mergeable_reason: pull.mergeableReason,

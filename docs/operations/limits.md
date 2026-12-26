@@ -1884,15 +1884,23 @@ not spent. Counts are approximate and per Cloudflare location (verified:
 
 ### Anonymous reads
 
-A deployment serves no request without a credential unless it turns that
-on, as a self-hosted opt-in (a public demo does, see
+A deployment serves no request without a credential unless its operator
+turns that on (a public demo does, see
 [Run a public demo instance](../site/public-demo.md)). Two settings, each
 alone (see Configuration variables):
 
-- `FYRDEN_ANONYMOUS_READS=on`: `GET /repos/{owner}/{repo}` of a public
-  repository, with no credential at all, answers its summary, with
-  `Cache-Control: no-store`; so does MCP's `get_repo`. No other operation is
-  served anonymously; they answer 401 as without the setting. At `/mcp` a
+- `FYRDEN_ANONYMOUS_READS=on`: a REST `GET` of a public repository's public
+  reads (the operations that declare `publicRead`; see
+  [Public repositories](../site/public-repositories.md)), with no
+  credential at all, answers as for a signed-in caller with no role, with
+  `Cache-Control: no-store`; so does MCP's `get_repo`. The web UI reads the
+  API this way for a browser without the session cookie, so signed-out
+  visitors browse those pages. No other operation is served anonymously;
+  they answer 401 as without the setting. An anonymous public read runs its
+  operation's handler as a reader that is no principal and holds read
+  scopes only: it is let in to a repository only as a public read, and its
+  answer (a refusal too) goes out only once that read still stands
+  (`PublicReads`); any other outcome answers as a missing repository. At `/mcp` a
   request with no credential may send only `initialize`,
   `notifications/initialized`, `ping`, `server/discover`, `tools/list`
   (which lists `get_repo` alone; `?toolset=` narrows the list, not what a
@@ -2044,7 +2052,7 @@ and the default applies.
 | Variable | Default | Minimum | What it controls |
 |---|---|---|---|
 | `FYRDEN_PLAN` | unset (Free) | | `paid` selects Paid serving; anything else is Free. `fyrden deploy --plan` sets it |
-| `FYRDEN_ANONYMOUS_READS` | unset (off) | | `on` serves a public repository's summary through the API with no credential (see Anonymous reads). Proposed |
+| `FYRDEN_ANONYMOUS_READS` | unset (off) | | `on` serves a public repository's public reads through the REST API with no credential, and so signed-out browsing of them in the web UI (see Anonymous reads). Proposed |
 | `FYRDEN_ANONYMOUS_GIT` | unset (off) | | `on` serves git fetch and clone of a public repository with no credential (see Anonymous reads). Proposed |
 | `FYRDEN_INTERNAL_CALLS` | 1,000 | 1,000 | Paid only (ignored on Free): calls to D1, R2, Durable Objects and queues one invocation may make, up to 10,000,000. `fyrden deploy --plan paid --internal-calls` sets it (see Subrequest budgets) |
 | `FYRDEN_DISCRETIONARY_DAILY` | Free: a fifth of each daily limit; Paid: uncapped | | The daily allowance of watched activity, `resource=n,…` (see Discretionary work). `fyrden deploy --discretionary` sets it |

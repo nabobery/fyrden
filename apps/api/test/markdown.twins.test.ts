@@ -1,7 +1,7 @@
 // A repository's llms.txt and the Markdown twins of its page, an issue's and a pull request's,
 // built from the registry operations' answers: role holders see the repository at one commit;
 // a reader only by its being public (anonymous, or signed in with no role) sees what anonymous
-// repos.get shows; issues and pull requests stay with their roles.
+// repos.get shows, and signed in, its issues and pull requests too; anonymous, those stay closed.
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
@@ -575,16 +575,19 @@ describe("a reader only by the repository's being public", () => {
     }
   });
 
-  it("signed in with no role: the same slice, and no issue or pull request", async () => {
+  it("signed in with no role: the same slice, and the public issues and pull requests", async () => {
     const stranger = await user();
     const repo = await get(twins(shown).repo, bearer(stranger.token));
     expectMarkdown(repo.res, `/${owner.handle}/${shown}`);
     expect(repo.text).not.toContain("A readme");
     expect(repo.text).not.toMatch(/[0-9a-f]{40}/);
-    for (const path of [twins(shown).issue, twins(shown).pull]) {
-      const refused = await get(path, bearer(stranger.token));
-      expect([path, refused.res.status]).toEqual([path, 404]);
-    }
+    const issue = await get(twins(shown).issue, bearer(stranger.token));
+    expectMarkdown(issue.res, `/${owner.handle}/${shown}/issues/1`);
+    expect(issue.text).toContain("It breaks.");
+    expect(issue.text).toContain("Seen it too.");
+    const pull = await get(twins(shown).pull, bearer(stranger.token));
+    expectMarkdown(pull.res, `/${owner.handle}/${shown}/pull/2`);
+    expect(pull.text).toContain("Fixes #1.");
   });
 
   it("signed in with no role, by a token without contents:read: the summary, not a refusal", async () => {

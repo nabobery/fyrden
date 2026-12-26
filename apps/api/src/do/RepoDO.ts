@@ -52,6 +52,7 @@ import {
   oidToHex,
   PackError,
 } from "@fyrden/git-core";
+import { isPublicReader } from "../anonymous/reader.js";
 import { ciEnv } from "../ci/budget.js";
 import { DEPLOYMENT } from "../costs/payer.js";
 import {
@@ -1671,7 +1672,10 @@ export class RepoDO extends MigratingDO {
     directoryOwner?: string,
   ): Promise<{ readonly role: RepoRole } | { readonly publicGen: number } | null> {
     return this.#measured("readerOf", async () => {
-      const role = await this.acl.roleOf(principalId, "read", directoryOwner);
+      // The public reader holds no role: no snapshot is pulled for it.
+      const role = isPublicReader(principalId)
+        ? null
+        : await this.acl.roleOf(principalId, "read", directoryOwner);
       if (role !== null) return { role };
       if (this.#refusesReads()) return null;
       await this.checkEpoch();

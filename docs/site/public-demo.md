@@ -1,24 +1,25 @@
 # Run a public demo instance
 
-A public demo instance is a deployment that people can look at without an account. The administrator makes every account, so visitors cannot sign up. Visitors read the documentation at `/docs`, the summary of public repositories over REST, MCP and `llms.txt`, and clone public repositories. This page deploys one on Workers Free under a custom domain, seeds it with a demo repository and links to it from the landing page.
+A public demo instance is a deployment that people can look at without an account. The administrator makes every account, so visitors cannot sign up. Visitors read the documentation at `/docs` and browse public repositories read-only, in the web UI and over the REST API. This page deploys one on Workers Free under a custom domain, seeds it with a demo repository and links to it from the landing page.
 
 The examples use `demo.example.com` for the instance's hostname. Use a hostname in a zone of your own account, and keep it out of commits (see [Keep the operator's values local](#keep-the-operators-values-local)).
 
 ## What a signed-out visitor gets
 
-With `FYRDEN_ANONYMOUS_READS=on` and `FYRDEN_ANONYMOUS_GIT=on` (see [Public repositories](public-repositories.md#opt-in-anonymous-access-flags)):
+With `FYRDEN_ANONYMOUS_READS=on` and `FYRDEN_ANONYMOUS_GIT` left off (see [Public repositories](public-repositories.md#opt-in-anonymous-access-flags)):
 
 | Surface | A signed-out visitor gets |
 |---|---|
 | `/`, the landing page | The landing page, with an **Open repository** link when `FYRDEN_DEMO_REPOSITORY` is set |
 | `/docs`, `/llms.txt` and the documentation's Markdown twins | Every page |
-| `GET /api/repos/{owner}/{repo}`, MCP `get_repo` | The public repository's summary |
+| The repository's web pages | Read-only browsing of its code, commits, releases, pull requests and issues ([what signed-out visitors can browse](public-repositories.md#what-signed-out-visitors-can-browse-in-the-web-ui)). A commit's changed files, blame, comparisons, Actions runs, raw files and image previews ask the visitor to sign in |
+| REST `GET` of the public reads | The answer a signed-in user with no role gets |
+| MCP | `get_repo` only; other tools answer `401` |
 | `/{owner}/{repo}/llms.txt` and the repository's Markdown twin | The summary only: no commit, files or README |
-| `git clone https://demo.example.com/{owner}/{repo}.git` | The repository |
-| The repository's web pages (`/{owner}/{repo}`, its pull requests and issues) | A redirect to sign in: the web UI asks the API as a signed-in session, which anonymous reads do not serve |
-| Contents, commits, pull requests and issues over REST and MCP | `401` |
+| Issue and pull request Markdown twins | `404` |
+| `git clone https://demo.example.com/{owner}/{repo}.git` | `401`, unless `FYRDEN_ANONYMOUS_GIT=on` |
 
-The **Open repository** link therefore leads a signed-out visitor to the sign-in page. It shows the repository's pages to the administrator and to the users the administrator signs in.
+Signed-out traffic shares one limit of 60 requests per minute per client IP ([Public repositories](public-repositories.md)). The **Open repository** link leads a signed-out visitor straight to the repository's pages.
 
 ## Keep the operator's values local
 
@@ -55,7 +56,6 @@ In `apps/api/wrangler.jsonc`, add the hostname as a Custom Domain, keep the `wor
   "workers_dev": true,
   "vars": {
     "FYRDEN_ANONYMOUS_READS": "on",
-    "FYRDEN_ANONYMOUS_GIT": "on",
     "FYRDEN_OWN_HOSTS": "demo.example.com,api.demo.example.com"
   }
 }
@@ -78,7 +78,7 @@ In `apps/web/wrangler.jsonc`:
 - **`workers_dev: true`** keeps each Worker's `workers.dev` URL, which `routes` would otherwise turn off (verified: [Wrangler configuration](https://developers.cloudflare.com/workers/wrangler/configuration/), `workers_dev`, read 2026-12-26). `fyrden deploy` checks the deployed API through fyrden-api's `workers.dev` URL, and `fyrden upgrade --url` takes fyrden-api's origin.
 - **Routes in `wrangler.jsonc` win.** A deploy replaces routes added in the dashboard with the file's, and variables set in the dashboard with the file's unless `keep_vars` is set (verified: [Source of truth](https://developers.cloudflare.com/workers/wrangler/configuration/#source-of-truth), read 2026-12-26). Set them in the files.
 - **`FYRDEN_OWN_HOSTS`** names the deployment's own hostnames: MCP takes browser requests only from them, and imports refuse them as sources ([Configuration variables](../operations/limits.md#configuration-variables)).
-- **`FYRDEN_ANONYMOUS_GIT`** is optional. A pack costs far more CPU than an API read; leave it off to serve only the summaries.
+- **`FYRDEN_ANONYMOUS_GIT`** stays off here. A pack costs far more CPU than an API read, and Workers Free allows 10 ms of CPU per request. Set it to `on` only if signed-out visitors should clone, and watch the CPU limit.
 
 ## 3. Check that no account holds `docs`
 

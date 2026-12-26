@@ -53,21 +53,37 @@ export async function networkSource(
 }
 
 /** Which of the parents of `repos` the caller may see (its metadata), by id. */
-export async function visibleParents(
+export function visibleParents(
   env: Env,
   auth: Parameters<typeof authorize>[1],
   repos: readonly RepoEntry[],
   metrics?: Metrics,
 ): Promise<Set<string>> {
-  // Parents a token's repository list leaves out are not looked up at all.
-  const ids = [...new Set(repos.flatMap((r) => (r.parentId ? [r.parentId] : [])))].filter(
+  return visibleRepos(
+    env,
+    auth,
+    repos.flatMap((r) => (r.parentId ? [r.parentId] : [])),
+    metrics,
+  );
+}
+
+/** Which of the repositories `ids` the caller may see (its metadata) with its own role, by id. */
+export async function visibleRepos(
+  env: Env,
+  auth: Parameters<typeof authorize>[1],
+  ids: readonly string[],
+  metrics?: Metrics,
+): Promise<Set<string>> {
+  // Repositories a token's repository list leaves out are not looked up at all.
+  const wanted = [...new Set(ids)].filter(
     (id) => auth.repoIds === null || auth.repoIds.includes(id),
   );
-  const parents = await findReposById(env, ids, metrics);
+  if (wanted.length === 0) return new Set();
+  const found = await findReposById(env, wanted, metrics);
   const allowed = await Promise.all(
-    parents.map((parent) => authorize(env, auth, parent, "metadata:read", metrics)),
+    found.map((repo) => authorize(env, auth, repo, "metadata:read", metrics)),
   );
-  return new Set(parents.filter((_, i) => allowed[i]).map((p) => p.id));
+  return new Set(found.filter((_, i) => allowed[i]).map((r) => r.id));
 }
 
 /** How many enabled users starred each of `ids`, in one query (a repository no one starred is absent). */

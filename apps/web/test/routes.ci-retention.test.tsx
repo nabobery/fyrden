@@ -59,9 +59,12 @@ describe("a repository's Actions settings", () => {
       "GET /api/repos/ada/demo": json({ ...repo, permissions: WRITER }),
       [`GET ${REPO_API}`]: json({ status: 404, code: "repo_not_found" }, 404),
     });
-    await expect(
-      retentionLoader({ request: new Request(`${ORIGIN}${path}`), context, params } as never),
-    ).rejects.toMatchObject({ init: { status: 404 } });
+    const request = new Request(`${ORIGIN}${path}`, {
+      headers: { Cookie: "__Host-fyrden_session=s" },
+    });
+    await expect(retentionLoader({ request, context, params } as never)).rejects.toMatchObject({
+      init: { status: 404 },
+    });
   });
 
   it("save the days with PUT and say so", async () => {

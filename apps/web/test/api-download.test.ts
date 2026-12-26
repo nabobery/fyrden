@@ -101,12 +101,12 @@ describe("a download that asks for ASSET_DOWNLOAD", () => {
 
   it("forwards each condition and the range, beside the session", async () => {
     const { call } = await asset(whole, {
-      headers: { ...CONDITIONS, Cookie: "c=1", "X-Other": "no" },
+      headers: { ...CONDITIONS, Cookie: "c=1; __Host-fyrden_session=s", "X-Other": "no" },
     });
     for (const [name, value] of Object.entries(CONDITIONS)) {
       expect(call?.headers.get(name), name).toBe(value);
     }
-    expect(call?.headers.get("Cookie")).toBe("c=1");
+    expect(call?.headers.get("Cookie")).toBe("c=1; __Host-fyrden_session=s");
     expect(call?.headers.get("X-Fyrden-Session")).toBe("1");
     expect(call?.headers.get("X-Other")).toBeNull();
   });

@@ -6,7 +6,7 @@ import Blob, { loader as blob } from "../app/routes/repo.blob.js";
 import { loader as raw } from "../app/routes/repo.raw.js";
 import { dataSuffixRedirect } from "../workers/app.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
-import { renderPage } from "./helpers/render.js";
+import { renderPage, SIGNED_IN } from "./helpers/render.js";
 
 const SHA = "b".repeat(40);
 const COMMIT = "c".repeat(40);
@@ -45,10 +45,14 @@ const file = (text: string, path = "a.ts") => ({
   download_url: `${ORIGIN}/api/repos/ada/demo/raw/${path}?ref=${COMMIT}`,
 });
 
-/** The page at `url`, as the server draws it for `contents`. */
-async function page(url: string, contents: unknown): Promise<string> {
+/** The page at `url`, as the server draws it for `contents` (to `signedIn`, signed in by default). */
+async function page(
+  url: string,
+  contents: unknown,
+  signedIn: typeof SIGNED_IN | null = SIGNED_IN,
+): Promise<string> {
   const { value } = (await open(url, contents)) as { value: unknown };
-  return renderPage(Blob, url, value);
+  return renderPage(Blob, url, value, undefined, signedIn);
 }
 
 const rawButton = /<a class="button" href="([^"]*\/raw\/[^"]*)"/;
@@ -129,6 +133,7 @@ describe("each kind of file", () => {
     expect(await page("/ada/demo/blob/main/a.ts", { ...TOO_LARGE, size: 2_000_000 })).not.toMatch(
       edit,
     );
+    expect(await page("/ada/demo/blob/main/a.ts", file("a\n"), null)).not.toMatch(edit);
   });
 
   it("links Raw with a trailing slash, which a name ending in .data needs", async () => {

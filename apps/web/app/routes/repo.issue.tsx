@@ -18,6 +18,7 @@ import { Pager } from "../components/pager.js";
 import { SubjectHeading } from "../components/pull-header.js";
 import { Author, Stamp, Thread, ThreadEntry } from "../components/pull-timeline.js";
 import { Reactions } from "../components/reactions.js";
+import { SignInPrompt } from "../components/sign-in-prompt.js";
 import { StatusBadge } from "../components/status-badge.js";
 import { SubjectSidebar } from "../components/subject-sidebar.js";
 import {
@@ -28,6 +29,7 @@ import {
   bodyOf,
   checkSession,
   readForm,
+  signInUrl,
 } from "../lib/api.server.js";
 import { utf8Length } from "../lib/continuation.js";
 import type { EditResult, Scope, Written } from "../lib/edits.js";
@@ -133,6 +135,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     viewerHandle: session.state === "signed-in" ? session.user.handle : null,
     // A session check that failed says nothing of who is viewing: the page keeps the last known.
     viewerKnown: session.state !== "unknown",
+    signIn: signInUrl(request),
   };
 }
 
@@ -812,6 +815,9 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
               </Form>
             </section>
           ) : null}
+          {loaderData.viewerKnown && viewer === null && (
+            <SignInPrompt signIn={loaderData.signIn} to="to join this conversation." />
+          )}
           {issue.locked && !mayTalk && <p className="muted">This conversation is locked.</p>}
 
           <UnsentText

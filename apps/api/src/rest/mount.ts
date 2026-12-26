@@ -9,7 +9,7 @@ import {
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { ContentfulStatusCode, StatusCode } from "hono/utils/http-status";
 import { admitAnonymous, anonymousReads, clientIpOf } from "../anonymous/access.js";
-import { ANONYMOUS_HANDLERS } from "../anonymous/operations.js";
+import { ANONYMOUS_HANDLERS, asPublicReader } from "../anonymous/operations.js";
 import { MAX_JSON_BODY_BYTES, readBoundedBody } from "../http/body.js";
 import { NO_STORE, notModified } from "../http/cache.js";
 import { problem, problemResponse } from "../http/problem.js";
@@ -17,6 +17,7 @@ import { type AuthVariables, requireAuth, SESSION_HEADER } from "../middleware/a
 import { bearerChallenge } from "../oauth/resources.js";
 import {
   type AnonymousOpContext,
+  type AnonymousOpHandler,
   executeAnonymousOperation,
   executeOperation,
   type OpContext,
@@ -261,6 +262,20 @@ export function anonymousContext(c: AppContext, clientIp: string): AnonymousOpCo
 }
 
 /**
+ * How REST serves `op` to an anonymous caller: its own anonymous handler,
+ * else, for a `publicRead` operation, its handler as a public reader
+ * (`asPublicReader`); undefined for every other operation.
+ */
+function anonymousHandlerOf(
+  op: OperationDef,
+  handler: OpHandler<OperationDef>,
+): AnonymousOpHandler<OperationDef> | undefined {
+  const own = ANONYMOUS_HANDLERS[op.id];
+  if (own !== undefined) return own;
+  return op.publicRead === true ? asPublicReader(handler) : undefined;
+}
+
+/**
  * An operation an anonymous caller may make, where the deployment serves
  * anonymous reads (`anonymousReads`): a request with no credential at all
  * (no `Authorization`, no session header) and a client address runs it
@@ -269,9 +284,11 @@ export function anonymousContext(c: AppContext, clientIp: string): AnonymousOpCo
  * credential presented, valid or not, is never taken as anonymous.
  */
 const anonymousWhenAllowed =
-  (op: OperationDef): MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> =>
+  (
+    op: OperationDef,
+    handler: AnonymousOpHandler<OperationDef> | undefined,
+  ): MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> =>
   async (c, next) => {
-    const handler = ANONYMOUS_HANDLERS[op.id];
     if (handler === undefined || !anonymousRequest(c)) return next();
     const clientIp = clientIpOf(c);
     if (clientIp === undefined) return next();
@@ -303,10 +320,12 @@ export const anonymousRequest = (c: AppContext) =>
 
 /** An anonymous request's answer is never stored: success, refusal or failure. */
 const anonymousNoStore =
-  (op: OperationDef): MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> =>
+  (
+    handler: AnonymousOpHandler<OperationDef> | undefined,
+  ): MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> =>
   async (c, next) => {
     await next();
-    if (ANONYMOUS_HANDLERS[op.id] !== undefined && anonymousRequest(c))
+    if (handler !== undefined && anonymousRequest(c))
       for (const [name, value] of Object.entries(NO_STORE)) c.res.headers.set(name, value);
   };
 
@@ -330,12 +349,13 @@ export function mountOperation(
   handler: OpHandler<OperationDef>,
 ): void {
   const path = op.path.replace(/\{([a-z_]+)\+\}/g, ":$1{.+}").replace(/\{([a-z_]+)\}/g, ":$1");
+  const anonymous = anonymousHandlerOf(op, handler);
   app.on(
     op.method,
     [API_PREFIX + path, API_V3_PREFIX + path],
     noStoreWhenAsked(op),
-    anonymousNoStore(op),
-    anonymousWhenAllowed(op),
+    anonymousNoStore(anonymous),
+    anonymousWhenAllowed(op, anonymous),
     requireAuth("by-method", "api", gitTransport(op)),
     async (c) => {
       // Before the body or its key are looked at (as the executor would, after them).

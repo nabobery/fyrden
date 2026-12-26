@@ -180,6 +180,7 @@ export const listIssues = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_issues",
     title: "List issues",
@@ -224,6 +225,7 @@ export const getIssue = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_issue",
     title: "Get an issue",
