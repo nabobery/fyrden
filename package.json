@@ -15,6 +15,7 @@
     "test": "turbo run test",
     "test:coverage": "turbo run test:coverage",
     "lint:ci": "biome ci .",
+    "demo:assets": "turbo run assets --filter=@fyrden/demo",
     "hooks": "git config core.hooksPath .githooks"
   },
   "devDependencies": {

@@ -57,16 +57,19 @@ const GENERATED_PAGES: ReadonlyMap<string, string> = new Map([
 const REVIEW_POLICY = /^\.coderabbit\.yaml$|^\.coderabbit\/.+\.md$/;
 
 /**
- * Root prose has no executable consumers in apps/, packages/ or tools/ci/.
- * Generated pages and review policy are selected before this allowlist.
+ * Root prose and the README's images have no executable consumers in apps/,
+ * packages/ or tools/; a package whose turbo.json names one (the web build
+ * bundles the social preview) still runs for it. Generated pages and review
+ * policy are selected before this allowlist.
  */
 const STATIC_ONLY: readonly RegExp[] = [
   /^docs\/.+\.md$/,
+  /^docs\/assets\/[^/]+\.(png|gif|webp|mp4|svg)$/,
   /^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT|AGENTS|CLAUDE|REVIEW)\.md$/,
 ];
 
 /** Inside a workspace package: placed by the files the coverage tasks read. */
-const PACKAGE_SOURCE = /^(?:apps|packages)\/[^/]+\/|^tools\/ci\//;
+const PACKAGE_SOURCE = /^(?:apps|packages)\/[^/]+\/|^tools\/(?:ci|demo)\//;
 
 /**
  * Paths whose consumers the task inputs do not show, so everything runs:

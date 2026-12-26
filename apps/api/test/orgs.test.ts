@@ -71,6 +71,20 @@ describe("organizations", () => {
     expect(await members(org.login, owner.token)).toEqual([`${owner.handle}:admin`]);
   });
 
+  it("get repositories that start with the description they are given", async () => {
+    const owner = await who();
+    const org = await newOrg(owner);
+    const name = uniqueId("described");
+    const res = await api("POST", `/orgs/${org.login}/repos`, owner.token, {
+      name,
+      description: "The organization's widgets",
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ description: "The organization's widgets" });
+    const read = await api("GET", `/repos/${org.login}/${name}`, owner.token);
+    expect(await read.json()).toMatchObject({ description: "The organization's widgets" });
+  });
+
   it("refuse a taken handle, an unknown first owner and a caller who is not an administrator", async () => {
     const owner = await who();
     const org = await newOrg(owner);

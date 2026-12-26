@@ -586,6 +586,8 @@ export type OrgsUpdateOutput = {
 export type ReposCreateInput = {
   /** 1-100 letters, digits, '.', '_' and '-'; not '.' or '..'; must not end in '.git'. Unique per owner, ignoring case. */
   name: string;
+  /** A short description: at most 350 characters on one line, surrounding spaces trimmed; null or an empty string for none. */
+  description?: string | null;
   /** Delete the repository at this time (Unix milliseconds): in the future, at most one year ahead. Every 5 minutes, expired repositories are marked for deletion (a bounded number per run, oldest expiry first) and deleted like any other. */
   expires_at?: number;
 };
@@ -732,7 +734,7 @@ export type ReposUpdateInput = {
   repo: string;
   /** A new name. */
   name?: string;
-  /** A short description; null or an empty string clears it. */
+  /** A short description: at most 350 characters on one line, surrounding spaces trimmed; null or an empty string clears it. */
   description?: string | null;
   /** An existing branch, without the refs/heads/ prefix. */
   default_branch?: string;
@@ -1027,6 +1029,8 @@ export type ReposGenerateInput = {
   owner?: string;
   /** The new repository's name. */
   name: string;
+  /** A short description: at most 350 characters on one line, surrounding spaces trimmed; null or an empty string for none. */
+  description?: string | null;
   /** Delete the repository at this time (Unix milliseconds): in the future, at most one year ahead. Every 5 minutes, expired repositories are marked for deletion (a bounded number per run, oldest expiry first) and deleted like any other. */
   expires_at?: number;
 };
@@ -11998,6 +12002,8 @@ export type OrgsReposCreateInput = {
   org: string;
   /** 1-100 letters, digits, '.', '_' and '-'; not '.' or '..'; must not end in '.git'. Unique per owner, ignoring case. */
   name: string;
+  /** A short description: at most 350 characters on one line, surrounding spaces trimmed; null or an empty string for none. */
+  description?: string | null;
   /** Delete the repository at this time (Unix milliseconds): in the future, at most one year ahead. Every 5 minutes, expired repositories are marked for deletion (a bounded number per run, oldest expiry first) and deleted like any other. */
   expires_at?: number;
 };
@@ -13097,7 +13103,7 @@ export interface Operations {
   "orgs.update": { input: OrgsUpdateInput; output: OrgsUpdateOutput };
   /** Create a repository. Creates an empty private repository owned by the authenticated user. Clone and push it at `/<owner>/<name>.git`. An agent acting for a user under a grant (with `repos:create`) creates it in the user's account; it expires after 7 days unless `expires_at` says otherwise, and each agent has a limit of active repositories of its own. An agent's own token creates none. */
   "repos.create": { input: ReposCreateInput; output: ReposCreateOutput };
-  /** List your repositories. Lists the repositories the authenticated principal owns and its token can see, by name (ignoring case). A repository created a moment ago is listed; its `default_branch` can lag behind a change by a few seconds (use `GET /repos/{owner}/{repo}` for the current one). */
+  /** List your repositories. Lists the repositories the authenticated principal owns and its token can see, by name (ignoring case). A repository created a moment ago is listed; its `default_branch` and `description` can lag behind a change by a few seconds (use `GET /repos/{owner}/{repo}` for the current one). */
   "repos.list": { input: ReposListInput; output: ReposListOutput };
   /** Get a repository. Returns a repository the caller can see. A repository that does not exist and one the caller cannot see both answer 404. */
   "repos.get": { input: ReposGetInput; output: ReposGetOutput };
@@ -13687,7 +13693,7 @@ export interface Operations {
   "orgs.members.list": { input: OrgsMembersListInput; output: OrgsMembersListOutput };
   /** Create an organization repository. Creates an empty private repository owned by an organization. Members may create them; owners administer every repository of the organization, and members can read them. An agent creates them as it creates repositories (acting for a user under a grant, within its owner's rights in the organization, expiring unless `expires_at` says otherwise, within its own limit). */
   "orgs.repos.create": { input: OrgsReposCreateInput; output: OrgsReposCreateOutput };
-  /** List an organization's repositories. Lists an organization's repositories, by name (ignoring case), for its members. A repository created a moment ago is listed; its `default_branch` can lag behind a change by a few seconds. */
+  /** List an organization's repositories. Lists an organization's repositories, by name (ignoring case), for its members. A repository created a moment ago is listed; its `default_branch` and `description` can lag behind a change by a few seconds. */
   "orgs.repos.list": { input: OrgsReposListInput; output: OrgsReposListOutput };
   /** Add a collaborator or change a collaborator's role. Gives a user a role on one repository, at once (no invitation). Administrators of the repository only. */
   "repos.collaborators.set": { input: ReposCollaboratorsSetInput; output: ReposCollaboratorsSetOutput };

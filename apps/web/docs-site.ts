@@ -3,6 +3,7 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import type { Plugin } from "vite";
 import {
+  DOCS_SOURCE_URL,
   type DocPage,
   type DocsNavEntry,
   type DocsSite,
@@ -14,7 +15,7 @@ import { markdownHtml } from "./app/lib/markdown-html.js";
 const REPOSITORY_ROOT = resolve(import.meta.dirname, "../..");
 export const DOCS_ROOT = join(REPOSITORY_ROOT, "docs/site");
 
-export const DOCS_SOURCE_URL = "https://github.com/nabobery/fyrden";
+export { DOCS_SOURCE_URL };
 
 const VIRTUAL_ID = "virtual:fyrden-docs";
 const RESOLVED_ID = `\0${VIRTUAL_ID}`;
@@ -149,6 +150,29 @@ export function renderDoc(source: string, from: string, sources: ReadonlySet<str
     );
 }
 
+const DESCRIPTION_MAX = 160;
+
+/**
+ * The first paragraph with text of a rendered page, as plain text cut at a word to
+ * `DESCRIPTION_MAX` characters. micromark leaves only the four named entities in text.
+ */
+function descriptionOf(html: string): string {
+  const text =
+    [...html.matchAll(/<p>([\s\S]*?)<\/p>/g)]
+      .map(([, inner = ""]) =>
+        textOf(inner)
+          .replace(/&(?:amp|lt|gt|quot);/g, (e) => ENTITIES[e] ?? e)
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .find((t) => t !== "") ?? "";
+  const chars = Array.from(text);
+  if (chars.length <= DESCRIPTION_MAX) return text;
+  const cut = chars.slice(0, DESCRIPTION_MAX - 1).join("");
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "")}…`;
+}
+
 const etagOf = (text: string) =>
   `"${createHash("sha256").update(text).digest("hex").slice(0, 16)}"`;
 
@@ -183,12 +207,14 @@ export function buildSite(sources: readonly DocSource[]): DocsSite {
       throw new Error(`docs/site/${path}: React Router reads /docs/${page} as a data request`);
     if (byPage.has(page)) throw new Error(`docs/site/${path} is a second page at /docs/${page}`);
     byPage.add(page);
+    const html = renderDoc(text, path, paths);
     pages.push({
       source: path,
       page,
       title,
+      description: descriptionOf(html),
       markdown: text,
-      html: renderDoc(text, path, paths),
+      html,
       etag: etagOf(text),
     });
   }

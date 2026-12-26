@@ -43,6 +43,12 @@ frozen public files against the pinned git.
 `git-core` and `domain` run under plain Node on purpose: it proves they do not
 depend on the Workers runtime.
 
+The README's screenshots, demo video and terminal recordings in `docs/assets/`
+come from the same seeded stack the gallery uses. `pnpm demo:assets` rebuilds
+them; it runs only by hand, never in CI. CI runs only `tools/demo`'s unit tests,
+which pin the file names the README links. `tools/demo/README.md` lists what it
+needs and how to rebuild one group at a time.
+
 ### What CI reuses
 
 - **Turbo task results.** The lint, typecheck, dry-run, package coverage and

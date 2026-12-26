@@ -98,6 +98,7 @@ export interface RepoIdentity {
   readonly visibility: RepoRow["visibility"];
   /** Allocated from the directory before the object is created. */
   readonly epochGen: number;
+  readonly description?: string | null;
 }
 
 /**
@@ -358,8 +359,8 @@ export class RepoEvents {
       this.#writeOwner(
         "events.init",
         `INSERT INTO repo_meta (id, repo_id, org_id, owner_gen, epoch_gen, epoch_uuid, created_at,
-           owner_id, name, visibility)
-         VALUES (1, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+           owner_id, name, visibility, description)
+         VALUES (1, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
         this.repoId(),
         identity.ownerId,
         identity.epochGen,
@@ -368,6 +369,7 @@ export class RepoEvents {
         identity.ownerId,
         identity.name,
         identity.visibility,
+        identity.description ?? null,
       );
       this.#emit("repo.created", { actor, actChain: [], data: null }, true);
       // The epoch was just allocated from the directory.

@@ -1,5 +1,6 @@
 import site from "virtual:fyrden-docs";
 import { prefersMarkdown } from "@fyrden/api-contract/markdown-twins";
+import socialPreview from "../../../../docs/assets/social-preview.png";
 import { type DocPage, pageUrl, twinUrl } from "./docs.js";
 import { withoutTrailingSlashes } from "./types.js";
 
@@ -9,6 +10,9 @@ const bySource = new Map(site.pages.map((p) => [p.source, p]));
 const byPage = new Map(site.pages.map((p) => [p.page, p]));
 
 export const DOCS_CACHE = "public, max-age=300";
+
+/** The social preview the docs pages advertise, at `origin`; robots.txt lets crawlers fetch it. */
+export const socialPreviewAt = (origin: string): URL => new URL(socialPreview, origin);
 
 /** The page at `path` under `/docs/` (trailing slashes ignored), else undefined. */
 export function docPageAt(path: string): DocPage | undefined {
@@ -102,12 +106,17 @@ function hashOf(text: string): string {
   return `"${hex(h2)}${hex(h1)}"`;
 }
 
-/** The root `llms.txt`: every page's twin, the README's list first (llmstxt.org's layout). */
-export function llmsText(origin: string): string {
-  const link = (title: string, source: string, summary?: string) =>
-    `- [${title}](${origin}${twinUrl(source)})${summary ? `: ${summary}` : ""}`;
+/**
+ * The pages in llms.txt's order: the index and the README's list under Docs, then each
+ * directory's other pages under its README's title.
+ */
+function listedSections(): readonly {
+  readonly heading: string;
+  readonly pages: readonly DocPage[];
+}[] {
   const listed = new Set(["README.md", ...site.nav.map((n) => n.source)]);
   const index = bySource.get("README.md");
+  const navPages = site.nav.flatMap((n) => bySource.get(n.source) ?? []);
   const sections = new Map<string, DocPage[]>();
   for (const page of site.pages) {
     if (listed.has(page.source)) continue;
@@ -115,29 +124,106 @@ export function llmsText(origin: string): string {
     sections.set(section, [...(sections.get(section) ?? []), page]);
   }
   return [
-    "# Fyrden",
-    "",
-    `> ${site.summary}`,
-    "",
-    `Each repository has its own at \`${origin}/{owner}/{repo}/llms.txt\`.`,
-    "",
-    "## Docs",
-    "",
-    ...(index ? [link(index.title, index.source)] : []),
-    ...site.nav.map((n) => link(n.label, n.source, n.summary)),
-    ...[...sections].flatMap(([section, pages]) => [
+    { heading: "Docs", pages: [...(index ? [index] : []), ...navPages] },
+    ...[...sections].map(([section, pages]) => ({
+      heading: bySource.get(`${section}README.md`)?.title ?? section,
+      pages,
+    })),
+  ];
+}
+
+const preamble = (origin: string) => [
+  "# Fyrden",
+  "",
+  `> ${site.summary}`,
+  "",
+  `Each repository has its own at \`${origin}/{owner}/{repo}/llms.txt\`. Every page in one file: ${origin}/llms-full.txt.`,
+  "",
+];
+
+/** The root `llms.txt`: every page's twin, the README's list first (llmstxt.org's layout). */
+export function llmsText(origin: string): string {
+  const summaries = new Map(site.nav.map((n) => [n.source, n]));
+  const link = (page: DocPage) => {
+    const nav = summaries.get(page.source);
+    const summary = nav?.summary;
+    return `- [${nav?.label ?? page.title}](${origin}${twinUrl(page.source)})${summary ? `: ${summary}` : ""}`;
+  };
+  return [
+    ...preamble(origin),
+    ...listedSections().flatMap(({ heading, pages }, i) => [
+      ...(i === 0 ? [] : [""]),
+      `## ${heading}`,
       "",
-      `## ${bySource.get(`${section}README.md`)?.title ?? section}`,
-      "",
-      ...pages.map((p) => link(p.title, p.source)),
+      ...pages.map(link),
     ]),
     "",
   ].join("\n");
 }
 
+/** The root `llms-full.txt`: every page's Markdown in llms.txt's order, each after its twin's URL. */
+export function llmsFullText(origin: string): string {
+  const pages = listedSections().flatMap((section) => section.pages);
+  return [
+    ...preamble(origin),
+    ...pages.flatMap((page) => [
+      "---",
+      "",
+      `Source: ${origin}${twinUrl(page.source)}`,
+      "",
+      page.markdown.endsWith("\n") ? page.markdown : `${page.markdown}\n`,
+    ]),
+  ].join("\n");
+}
+
+/**
+ * The root `robots.txt`: crawlers may read the landing page, the documentation, its twins,
+ * `llms.txt`, `llms-full.txt`, the sitemap and the pages' social preview, and nothing else. Repositories, accounts, settings, the API and
+ * MCP stay out, whatever a deployment makes public: its operator opens more if they choose.
+ * `/docs$` and `/docs/` rather than `/docs`, which would also match an account named `docsx`.
+ */
+export function robotsText(origin: string): string {
+  return [
+    "User-agent: *",
+    "Allow: /$",
+    "Allow: /docs$",
+    "Allow: /docs/",
+    "Allow: /llms.txt$",
+    "Allow: /llms-full.txt$",
+    "Allow: /sitemap.xml$",
+    `Allow: ${socialPreviewAt(origin).pathname}$`,
+    "Disallow: /",
+    "",
+    `Sitemap: ${origin}/sitemap.xml`,
+    "",
+  ].join("\n");
+}
+
+const xmlEscaped = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.codePointAt(0)};`);
+
+/** The root `sitemap.xml`: every documentation page at `origin` (sitemaps.org's protocol). */
+export function sitemapXml(origin: string): string {
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...site.pages.map(
+      (p) => `  <url><loc>${xmlEscaped(`${origin}${pageUrl(p.page)}`)}</loc></url>`,
+    ),
+    "</urlset>",
+    "",
+  ].join("\n");
+}
+
+const SITE_FILES: Record<string, { type: string; body: (origin: string) => string }> = {
+  "/llms.txt": { type: "text/plain; charset=utf-8", body: llmsText },
+  "/llms-full.txt": { type: "text/plain; charset=utf-8", body: llmsFullText },
+  "/robots.txt": { type: "text/plain; charset=utf-8", body: robotsText },
+  "/sitemap.xml": { type: "application/xml; charset=utf-8", body: sitemapXml },
+};
+
 /**
  * The answer, before React Router, under `/docs` and to
- * the root `llms.txt`: a GET or HEAD for a page's `.md` twin, the list or a
+ * the root `llms.txt`, `llms-full.txt`, `robots.txt` and `sitemap.xml`: a GET or HEAD for a page's `.md` twin, the list or a
  * page asked for as Markdown (`?format=markdown`, or an `Accept` preferring
  * it); 404 for a `.md` that is no published file and for any deeper path
  * that is no page, which a repository's routes would otherwise take
@@ -146,10 +232,11 @@ export function llmsText(origin: string): string {
 export function docsAnswer(request: Request): Response | undefined {
   const read = request.method === "GET" || request.method === "HEAD";
   const url = new URL(request.url);
-  if (url.pathname === "/llms.txt") {
+  const file = Object.hasOwn(SITE_FILES, url.pathname) ? SITE_FILES[url.pathname] : undefined;
+  if (file) {
     if (!read) return undefined;
-    const text = llmsText(url.origin);
-    return answer(request, text, { "Content-Type": "text/plain; charset=utf-8" }, hashOf(text));
+    const text = file.body(url.origin);
+    return answer(request, text, { "Content-Type": file.type }, hashOf(text));
   }
   const raw = underDocs(url.pathname);
   if (raw === undefined) return undefined;

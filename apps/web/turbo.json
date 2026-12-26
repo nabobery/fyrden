@@ -7,7 +7,11 @@
   // the search page's rendered hits with the end-to-end suite's copy of them.
   "tasks": {
     "build": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/site/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/site/**",
+        "$TURBO_ROOT$/docs/assets/social-preview.png"
+      ]
     },
     "typecheck": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/api/src/http/body.ts"]
@@ -18,7 +22,8 @@
         "$TURBO_ROOT$/apps/api/src/http/body.ts",
         "$TURBO_ROOT$/apps/api/test/fixtures/ci-sealed-box/sealed-box.json",
         "$TURBO_ROOT$/tools/ci/e2e/fixtures/search-results.txt",
-        "$TURBO_ROOT$/docs/site/**"
+        "$TURBO_ROOT$/docs/site/**",
+        "$TURBO_ROOT$/docs/assets/social-preview.png"
       ]
     },
     "test:coverage": {
@@ -27,7 +32,8 @@
         "$TURBO_ROOT$/apps/api/src/http/body.ts",
         "$TURBO_ROOT$/apps/api/test/fixtures/ci-sealed-box/sealed-box.json",
         "$TURBO_ROOT$/tools/ci/e2e/fixtures/search-results.txt",
-        "$TURBO_ROOT$/docs/site/**"
+        "$TURBO_ROOT$/docs/site/**",
+        "$TURBO_ROOT$/docs/assets/social-preview.png"
       ]
     }
   }
