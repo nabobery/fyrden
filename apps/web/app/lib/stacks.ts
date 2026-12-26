@@ -1,3 +1,21 @@
+import type { getStackLand, landStack, Output } from "@fyrden/api-contract";
+import type { MergeMethod } from "./merge.js";
+
+export type StackLand = Output<typeof getStackLand>;
+export type LandAnswer = Output<typeof landStack>;
+export type StackPreview = {
+  [K in "plan_digest" | "plan" | "preview" | "readiness" | "reapproval"]: NonNullable<
+    LandAnswer[K]
+  >;
+} & { merge_method: MergeMethod; up_to_pull?: number; opKey: string; viewer: string };
+
+export type LandKeys = { resume: string; abort: string };
+
+export type StackResult =
+  | { preview: StackPreview }
+  | { land: StackLand; landKeys: LandKeys }
+  | { error: string; retry?: Record<string, string | number | boolean> };
+
 export interface StackSummaryLayer {
   readonly number: number;
   readonly title: string;
@@ -20,6 +38,7 @@ export type StackLayerStatus =
   "ready" | "blocked_downstack" | "waiting" | "conflicted" | "draft" | "already_merged" | "closed";
 
 export interface StackReadiness {
+  readonly land: StackLand | null;
   readonly kind: string;
   readonly trunk: string | null;
   readonly checks_included: boolean;
@@ -47,7 +66,7 @@ export function withReadiness(url: URL, asked: boolean): string {
   return search ? `${url.pathname}?${search}` : url.pathname;
 }
 
-const READINESS: Record<StackLayerStatus, string> = {
+export const READINESS: Record<StackLayerStatus, string> = {
   ready: "Ready",
   blocked_downstack: "Blocked below",
   waiting: "Waiting",
@@ -75,7 +94,7 @@ export function layerStatus(
   return { status: "open", label: "Open" };
 }
 
-const PAUSE: Record<string, string> = {
+export const PAUSE: Record<string, string> = {
   stop_on_layer: "stopped as asked",
   head_drift: "head moved",
   base_changed: "retargeted",
