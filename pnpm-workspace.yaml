@@ -16,7 +16,7 @@ catalog:
   # https://developers.cloudflare.com/workers/runtime-apis/web-crypto/).
   "@noble/ciphers": 2.5.0
   "@noble/hashes": 2.5.0
-  "@playwright/test": 1.66.0
+  "@playwright/test": 1.66.1
   "@stryker-mutator/core": 10.1.1
   "@stryker-mutator/vitest-runner": 10.1.1
   # Follows the Node major the repository runs (24: .nvmrc, engines), not the
