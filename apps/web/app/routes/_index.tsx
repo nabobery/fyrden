@@ -8,7 +8,9 @@ import { Pager } from "../components/pager.js";
 import { VisibilityTag } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { apiCall, apiGet, assertSameOrigin, readForm, signedInUser } from "../lib/api.server.js";
+import { cloudflareContext } from "../lib/cloudflare.server.js";
 import { countOf } from "../lib/counts.js";
+import { demoRepositoryOf } from "../lib/demo-repository.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import { when } from "../lib/pulls.js";
 import type { Repo, ReposPage } from "../lib/types.js";
@@ -26,7 +28,14 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const newRepository = url.searchParams.get(NEW_REPOSITORY) === "1";
   url.searchParams.delete(NEW_REPOSITORY);
-  if (!user) return { user: null, repos: [], pages: pageLinks(url, "cursor", null), newRepository };
+  if (!user)
+    return {
+      user: null,
+      repos: [],
+      pages: pageLinks(url, "cursor", null),
+      newRepository,
+      demo: demoRepositoryOf(context.get(cloudflareContext).env),
+    };
   const page = await apiGet<ReposPage>(context, request, `/user/repos?${pageQuery(url, "cursor")}`);
   return {
     user,
@@ -84,7 +93,8 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const refused = useActionData<typeof action>();
   const dialog = useRef<HTMLDialogElement>(null);
   const [openedHere, setOpenedHere] = useState(false);
-  if (!loaderData.user)
+  if (!loaderData.user) {
+    const { demo } = loaderData;
     return (
       <main className="landing">
         <div className="landing-hero">
@@ -108,7 +118,18 @@ export default function Index({ loaderData }: Route.ComponentProps) {
               </li>
             </ul>
             <p className="landing-actions">
-              <a className="button primary landing-sign-in" href="/auth/sign-in?return_to=%2F">
+              {demo && (
+                <a
+                  className="button primary landing-demo"
+                  href={`/${encodeURIComponent(demo.owner)}/${encodeURIComponent(demo.name)}`}
+                >
+                  Open repository
+                </a>
+              )}
+              <a
+                className={`button${demo ? "" : " primary"} landing-sign-in`}
+                href="/auth/sign-in?return_to=%2F"
+              >
                 Sign in
               </a>
             </p>
@@ -116,6 +137,7 @@ export default function Index({ loaderData }: Route.ComponentProps) {
         </div>
       </main>
     );
+  }
   const inline = loaderData.newRepository || (refused !== undefined && !openedHere);
   const openDialog = (event: MouseEvent) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)

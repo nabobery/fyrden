@@ -6,7 +6,11 @@ import { cloudflareContext } from "../../app/lib/cloudflare.server.js";
 
 export const ORIGIN = "https://fyrden.test";
 
-export function fakeApi(answer: (request: Request) => Response | Promise<Response>): {
+/** `vars` are the Worker's variables beside the binding. */
+export function fakeApi(
+  answer: (request: Request) => Response | Promise<Response>,
+  vars: Readonly<Record<string, string>> = {},
+): {
   context: RouterContextProvider;
   calls: Request[];
 } {
@@ -19,7 +23,7 @@ export function fakeApi(answer: (request: Request) => Response | Promise<Respons
     },
   };
   context.set(cloudflareContext, {
-    env: { API } as unknown as Env,
+    env: { ...vars, API } as unknown as Env,
     ctx: {} as ExecutionContext,
   });
   return { context, calls };

@@ -27,7 +27,7 @@ node packages/cli/src/index.ts deploy --plan free   # or --plan paid [--internal
 
 After `deploy` finishes, follow the [Quickstart](quickstart.md) from step 2 to bootstrap the administrator, create users and tokens, and sign in to the web UI (sign in the first time with a full-rights personal access token, then register a passkey for later sign-ins). The OpenAPI schema is served at `$API/api/openapi.json` and the MCP server at `$API/mcp`.
 
-`node packages/cli/src/index.ts --help` lists every `deploy` flag: email delivery, CI runners and their daily allowances, live hints, cost budgets, and more. Pass the same flags on every deploy and upgrade, because they are not persisted between runs. To enable anonymous reads or anonymous git clones for public repositories, see [Public repositories](public-repositories.md#opt-in-anonymous-access-flags).
+`node packages/cli/src/index.ts --help` lists every `deploy` flag: email delivery, CI runners and their daily allowances, live hints, cost budgets, and more. Pass the same flags on every deploy and upgrade, because they are not persisted between runs. To enable anonymous reads or anonymous git clones for public repositories, see [Public repositories](public-repositories.md#opt-in-anonymous-access-flags). To run a deployment that visitors can look at without an account, under a custom domain, see [Run a public demo instance](public-demo.md).
 
 ### Unattended setup
 

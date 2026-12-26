@@ -1885,7 +1885,9 @@ not spent. Counts are approximate and per Cloudflare location (verified:
 ### Anonymous reads
 
 A deployment serves no request without a credential unless its operator
-turns that on. Two settings, each alone (see Configuration variables):
+turns that on (a public demo does, see
+[Run a public demo instance](../site/public-demo.md)). Two settings, each
+alone (see Configuration variables):
 
 - `FYRDEN_ANONYMOUS_READS=on`: a REST `GET` of a public repository's public
   reads (the operations that declare `publicRead`; see
@@ -2102,6 +2104,14 @@ and the default applies.
 | `RELEASE_ASSET_MAX_BYTES` | 2,147,483,648 (2 GiB) | 1 | Largest release asset; never more than 2,000 parts at `GIT_UPLOAD_PART_BYTES` (32 GiB at 16 MiB) |
 | `QUOTA_AGENT_MAX_REPOS` | 100 | 0 | Active repositories one agent may have created acting for users |
 | `AGENT_REPO_TTL_DAYS` | 7 | 1 | Days until a repository an agent creates expires, unless it gives an expiry |
+
+`fyrden-web` takes one variable, set in a `"vars"` object of
+`apps/web/wrangler.jsonc` before `fyrden deploy` (which deploys it as the file
+says):
+
+| Variable | Default | What it controls |
+|---|---|---|
+| `FYRDEN_DEMO_REPOSITORY` | unset | A public repository as `owner/name`: the signed-out landing page links to it (**Open repository**) as its primary action, beside Sign in. Unset, or a value that is not a valid `owner/name` (a reserved owner, an invalid name, another shape), changes nothing. Only the form is checked: a valid name shows the link whether or not the repository exists or is public (see [Run a public demo instance](../site/public-demo.md)) |
 
 `fyrden-api` also needs the secrets `BOOTSTRAP_SECRET`, `SIGNING_KEY`,
 `WEBHOOKS_KEY`, `CI_SECRETS_KEY` (see [CI secrets](ci-secrets.md)) and

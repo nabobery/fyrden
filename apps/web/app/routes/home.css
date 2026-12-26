@@ -71,6 +71,7 @@
   .landing-actions {
     margin: 0;
   }
+  .landing .landing-demo,
   .landing .landing-sign-in {
     display: inline-flex;
     align-items: center;
@@ -78,6 +79,9 @@
     padding: 0 var(--space-6);
     font-size: 1.0625rem;
     font-weight: 700;
+  }
+  .landing .landing-demo {
+    margin: 0 var(--space-3) var(--space-3) 0;
   }
   @media (min-width: 48rem) {
     .landing-copy > * {
