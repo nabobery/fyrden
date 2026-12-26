@@ -70,6 +70,7 @@ async function load({
   land = null,
   latest = null,
   signedIn = true,
+  readinessFails = false,
 }: {
   url?: string;
   push?: boolean;
@@ -77,6 +78,7 @@ async function load({
   land?: unknown;
   latest?: unknown;
   signedIn?: boolean;
+  readinessFails?: boolean;
 } = {}) {
   const stack = { kind: "stack", trunk: "main", layers, checks_included: true, land };
   const { context, calls } = api({
@@ -85,7 +87,8 @@ async function load({
     [`GET ${path}/reviews`]: () => json({ reviews: [], next_cursor: null }),
     "GET /api/repos/ada/demo/issues/7/comments": () => json({ comments: [], next_cursor: null }),
     [`GET ${path}/stack/summary`]: () => json(stack),
-    [`GET ${path}/stack`]: () => json(stack),
+    [`GET ${path}/stack`]: () =>
+      readinessFails ? json({ code: "unavailable" }, 503) : json(stack),
     [`GET ${endpoint}`]: () => json(latest, latest ? 200 : 404),
   });
   const request = new Request(ORIGIN + url, {
@@ -181,6 +184,21 @@ describe("stack landing on the conversation", () => {
       up_to_pull: 7,
       expected_plan_digest: digest,
     });
+  });
+
+  it("keeps an answered preview and its start when the readiness read after it fails", async () => {
+    const dry = await post({ intent: "stack-preview", ...options }, () => json(preview));
+    const html = (await load({ readinessFails: true })).render(dry.result);
+    expect(html).toContain(digest);
+    expect(html).toContain("Land stack");
+    expect(html).toContain("Checks not read");
+  });
+
+  it("offers Resume without a head to confirm when a moved head has no tip", async () => {
+    const tipless = { ...paused, pause: { ...paused.pause, observed_head_sha: null } };
+    const html = (await load({ land: tipless })).render();
+    expect(html).toContain('value="stack-resume"');
+    expect(html).not.toContain("I reviewed and accept this head");
   });
 
   it("never shows a start for an incomplete dry run or when no method is allowed", async () => {

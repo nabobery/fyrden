@@ -189,7 +189,7 @@ function Progress({
       )}
       {active && writer && keys && (
         <>
-          {state === "paused" && (!drift || observed) && (
+          {state === "paused" && (
             <Form
               method="post"
               key={`${land_id}-${land.revision}`}
@@ -262,15 +262,12 @@ export function StackLanding({
   const error = result && "error" in result ? result : null;
   const preview =
     result && "preview" in result && result.preview.viewer === writer ? result.preview : null;
-  const canPreview =
-    writer &&
-    readiness?.state === "read" &&
-    !stack?.land &&
-    shown?.state !== "running" &&
-    shown?.state !== "paused";
-  if (!shown && !error && !canPreview) return null;
+  const idle = writer && !stack?.land && shown?.state !== "running" && shown?.state !== "paused";
+  const canPreview = idle && readiness?.state === "read";
+  const previewShown = idle ? preview : null;
+  if (!shown && !error && !canPreview && !previewShown) return null;
   let announcement = error?.error ?? "";
-  if (preview && canPreview) announcement = previewAnnouncement(preview);
+  if (previewShown) announcement = previewAnnouncement(previewShown);
   if (written && shown)
     announcement = `Land ${shown.state}. Merged ${shown.merged.length} of ${shown.layers.length}.`;
   return (
@@ -314,23 +311,24 @@ export function StackLanding({
           </Form>
         )}
         {!error?.retry &&
-          canPreview &&
-          (preview ? (
+          (previewShown ? (
             <Preview
-              key={preview.opKey}
-              value={preview}
+              key={previewShown.opKey}
+              value={previewShown}
               busy={busy}
-              checks={readiness.body.checks_included}
+              checks={readiness?.state === "read" && readiness.body.checks_included}
             />
           ) : (
-            <Form method="post" preventScrollReset className="action-panel-actions">
-              <input type="hidden" name="viewer" value={writer} />
-              <input type="hidden" name="merge_method" value="merge" />
-              <button type="submit" name="intent" value="stack-preview" disabled={busy}>
-                Preview stack
-              </button>
-              <span className="muted">Review the plan and choose how many layers to merge.</span>
-            </Form>
+            canPreview && (
+              <Form method="post" preventScrollReset className="action-panel-actions">
+                <input type="hidden" name="viewer" value={writer} />
+                <input type="hidden" name="merge_method" value="merge" />
+                <button type="submit" name="intent" value="stack-preview" disabled={busy}>
+                  Preview stack
+                </button>
+                <span className="muted">Review the plan and choose how many layers to merge.</span>
+              </Form>
+            )
           ))}
       </ActionPanel>
     </div>
