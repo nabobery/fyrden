@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { PullStatusReader } from "../src/do/repo/pull-status.js";
 import { REBASE_POLICY } from "../src/do/repo/rebase-replay.js";
@@ -116,7 +116,8 @@ async function drive(number: number): Promise<Land> {
 }
 
 /** Lands are driven only by `drive`: a request plans and stores, nothing more. */
-const pushedDuringRead = (number: number, branchName: string) => {
+/** Runs `act` once, as pull request `number`'s status is first read; returns the undo. */
+const duringRead = (number: number, act: () => Promise<unknown>) => {
   const { read } = PullStatusReader.prototype;
   let armed = true;
   PullStatusReader.prototype.read = async function (
@@ -125,7 +126,7 @@ const pushedDuringRead = (number: number, branchName: string) => {
   ) {
     if (armed && args[0] === number) {
       armed = false;
-      await commitOn(branchName, [{ path: "during.txt", content: "during\n" }], "Push during read");
+      await act();
     }
     return read.apply(this, args);
   };
@@ -133,6 +134,10 @@ const pushedDuringRead = (number: number, branchName: string) => {
     PullStatusReader.prototype.read = read;
   };
 };
+const pushedDuringRead = (number: number, branchName: string) =>
+  duringRead(number, () =>
+    commitOn(branchName, [{ path: "during.txt", content: "during\n" }], "Push during read"),
+  );
 const undriven = () =>
   inRepo(stub(), (r: RepoDO) => {
     r.stackLandPolicy = { ...STACK_LAND_POLICY, requestMs: 0 };
@@ -140,6 +145,9 @@ const undriven = () =>
 
 let base: string;
 beforeEach(async () => {
+  // Every request here comes from one address: the file makes more than the per-address
+  // authentication limit allows in a minute.
+  vi.spyOn(env.RATE_LIMIT_AUTH, "limit").mockResolvedValue({ success: true });
   owner = await user();
   repo = (
     await json<{ id: string; name: string }>(
@@ -1490,6 +1498,37 @@ describe("stack lands started from what was previewed", () => {
     expect((await preview(one)).plan_digest).toBe(torn.plan_digest);
     await undriven();
     expect((await land(one, { expected_plan_digest: torn.plan_digest })).status).toBe(200);
+  });
+
+  it("refuses a start as a changed plan when the layer is merged while the start reads it", async () => {
+    const [one] = await threeLayers();
+    const { plan_digest } = await preview(one, { up_to_pull: one });
+    const restore = duringRead(one, () =>
+      api("PUT", `${path}/pulls/${one}/merge`, owner.token, {}),
+    );
+    try {
+      expect(await land(one, { up_to_pull: one, expected_plan_digest: plan_digest })).toMatchObject(
+        { status: 409, body: { code: "plan_changed" } },
+      );
+    } finally {
+      restore();
+    }
+    await noLand(one);
+  });
+
+  it("refuses a dry run whose stack is retargeted while it reads the layers", async () => {
+    const [one, , three] = await threeLayers();
+    const restore = duringRead(one, () =>
+      api("PATCH", `${path}/pulls/${three}`, owner.token, { base: "main" }),
+    );
+    try {
+      expect(
+        await json(api("POST", `${path}/pulls/${one}/stack/land`, owner.token, { dry_run: true })),
+      ).toMatchObject({ status: 409, body: { code: "plan_changed" } });
+    } finally {
+      restore();
+    }
+    expect((await preview(one)).plan?.above).toBeNull();
   });
 
   it("answers the merge methods the trunk's rules allow, whichever layer is asked", async () => {

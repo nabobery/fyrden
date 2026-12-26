@@ -516,10 +516,14 @@ export class StackLands {
     if (guarded && (await stackLandPlanDigest(identity)) !== input.expectedPlanDigest)
       return PLAN_CHANGED;
     const planned = await this.#plan(found.trunk, found.merged, found.layers, input);
-    if (!planned.ok) return planned;
+    if (!planned.ok) return guarded && this.#movedFrom(preimage, input) ? PLAN_CHANGED : planned;
     const { plan, preview, readiness, state, headVersions } = planned.value;
     if (guarded && !plannedAt(plan, identity)) return PLAN_CHANGED;
-    const digest = await stackLandPlanDigest(atPlannedHeads(identity, plan));
+    const shown = atPlannedHeads(identity, plan);
+    // A dry run's digest must name one stack as it was: a retarget or a layer opened or closed
+    // while its layers were read would pair this order of layers with heads from another.
+    if (state === null && this.#movedFrom(stackLandPlanPreimage(shown), input)) return PLAN_CHANGED;
+    const digest = await stackLandPlanDigest(shown);
     const reapproval = this.deps.approvalsLostOnPush(plan.trunk)
       ? [...plan.layers.slice(1), ...(plan.above ? [plan.above] : [])].map((l) => l.number)
       : [];
@@ -566,11 +570,7 @@ export class StackLands {
     const now = this.deps.git.context.now();
     const { storage } = this.deps.git.context;
     const inserted = storage.transactionSync(() => {
-      if (guarded) {
-        const now = this.#landable(input.number);
-        if (now.kind !== "stack" || stackLandPlanPreimage(planIdentity(now, input)) !== preimage)
-          return "changed" as const;
-      }
+      if (guarded && this.#movedFrom(preimage, input)) return "changed" as const;
       if (numbers.some((n) => this.#rowHolding(n, true))) return "taken" as const;
       if (this.#activeCount() >= this.deps.policy().maxActive) return "busy" as const;
       storage.sql.exec(
@@ -1540,6 +1540,12 @@ export class StackLands {
         "SELECT count(*) AS n FROM stack_lands WHERE state IN ('running', 'paused')",
       )
       .one().n;
+  }
+
+  /** Whether the stack `input` names is no longer the one `preimage` identifies. */
+  #movedFrom(preimage: string, input: StackLandInput): boolean {
+    const now = this.#landable(input.number);
+    return now.kind !== "stack" || stackLandPlanPreimage(planIdentity(now, input)) !== preimage;
   }
 
   #landable(number: number): ReturnType<typeof resolveLandableStack> {
