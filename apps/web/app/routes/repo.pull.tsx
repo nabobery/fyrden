@@ -17,6 +17,7 @@ import {
 } from "../components/pull-timeline.js";
 import { Reactions } from "../components/reactions.js";
 import { ReviewForm } from "../components/review-form.js";
+import { StackLanding } from "../components/stack-landing.js";
 import { StackStrip } from "../components/stack-strip.js";
 import { SubjectSidebar } from "../components/subject-sidebar.js";
 import {
@@ -64,11 +65,14 @@ import { reactionCall } from "../lib/reactions.js";
 import {
   readinessOf,
   STACK_READINESS,
+  type StackLand,
   type StackReadiness,
+  type StackResult,
   type StackSummary,
   shownStack,
   withReadiness,
 } from "../lib/stacks.js";
+import { stackAction } from "../lib/stacks.server.js";
 import { isMetaIntent, META_DONE } from "../lib/subject-meta.js";
 import { metaCall } from "../lib/subject-meta.server.js";
 import { pageUrl } from "../lib/target.js";
@@ -165,7 +169,8 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const open = pull.state === "open";
   const head = encodeURIComponent(pull.head.sha);
   // Each layer's readiness costs what a status read of each does: only when asked for.
-  const judged = open && url.searchParams.get(STACK_READINESS) === "readiness";
+  const requested = url.searchParams.get(STACK_READINESS) === "readiness";
+  const judged = open && requested;
   const [session, [comments, reviews, repo], readiness, stacked, stackJudged, checkRuns, statuses] =
     await Promise.all([
       checkingSession,
@@ -197,6 +202,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       ),
     ]);
   const stack = stacked?.state === "read" ? shownStack(stacked.body) : null;
+  const active = stackJudged?.state === "read" ? stackJudged.body.land : null;
+  const latest =
+    !active && (requested || (stacked?.state === "read" && stacked.body.land))
+      ? await optionalRead(() => apiCall<StackLand>(context, request, "GET", `${api}/stack/land`))
+      : null;
+  const land = active ?? (latest?.state === "read" ? latest.body : null);
   // Readiness is read once, when asked for: paging the timeline does not read it again.
   const browsed = new URL(url);
   browsed.searchParams.delete(STACK_READINESS);
@@ -292,6 +303,8 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     ),
     status,
     stack,
+    land,
+    landKeys: land && { resume: crypto.randomUUID(), abort: crypto.randomUUID() },
     stackReadiness:
       !judged || !stack
         ? null
@@ -339,7 +352,9 @@ async function addComment(
   }
 }
 
-export async function action(args: Route.ActionArgs): Promise<MergeResult> {
+export async function action(
+  args: Route.ActionArgs,
+): Promise<MergeResult | { stack: StackResult }> {
   const { request, context, params } = args;
   assertSameOrigin(request);
   const form = await readForm(request, PULL_FORM_MAX_BYTES);
@@ -368,6 +383,11 @@ export async function action(args: Route.ActionArgs): Promise<MergeResult> {
     );
   }
   switch (intent) {
+    case "stack-preview":
+    case "stack-start":
+    case "stack-resume":
+    case "stack-abort":
+      return { stack: await stackAction(context, request, params, form) };
     case "comment": {
       const body = rawField(form, "body");
       if (!body.trim()) return { error: "Write a comment first." };
@@ -568,7 +588,9 @@ const DONE: Record<string, string> = {
 };
 
 export default function Pull({ loaderData }: Route.ComponentProps) {
-  const result = useActionData<typeof action>();
+  const answer = useActionData<typeof action>();
+  const result = answer && !("stack" in answer) ? answer : undefined;
+  const stackResult = answer && "stack" in answer ? answer.stack : undefined;
   const navigation = useNavigation();
   const busy = navigation.state !== "idle";
   // The viewer as last known: a session that could not be checked keeps it (and the editors).
@@ -641,6 +663,16 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
           readinessLink={stackReadinessLink}
         />
       )}
+      <StackLanding
+        stack={stack}
+        readiness={stackReadiness}
+        link={stackReadinessLink}
+        land={loaderData.land}
+        keys={loaderData.landKeys}
+        writer={push ? loaderData.viewer : null}
+        result={stackResult}
+        busy={busy}
+      />
       {!loaderData.viewerKnown && (
         <p className="muted" role="status">
           Your session could not be checked just now

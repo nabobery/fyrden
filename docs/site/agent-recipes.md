@@ -346,7 +346,7 @@ Approving requires a reviewer whose root identity differs from the pull request 
 
 ### Over MCP
 
-Run steps 1 and 2 as a reviewer other than `ada` (the delegating user). Steps 3 to 5 can run as either the reviewer or `ada`, provided the token has write access with `contents:write` and `pull_requests:write`.
+Run steps 1 and 2 as a reviewer other than `ada` (the delegating user). Either the reviewer or `ada` can run steps 3 to 5. Preview requires repository write access, `contents:write` and `pull_requests:read`. Starting or resuming needs `pull_requests:write` in place of `pull_requests:read`. Include `statuses:read` to count required checks. Aborting needs repository write access and `contents:write`.
 
 1. Read the stack and each layer's `head_sha` and `status` with `get_stack` (using `<PR1>` or `<PR2>` captured when opening the stack):
 
@@ -364,35 +364,39 @@ Run steps 1 and 2 as a reviewer other than `ada` (the delegating user). Steps 3 
 { "owner": "ada", "repo": "app", "pull_number": "<PR2>", "event": "APPROVE", "commit_id": "<LAYER2_SHA>" }
 ```
 
-3. Preview the land plan and check whether any rebased layer will need re-approval (`reapproval`) with `land_stack`:
+3. Preview with `land_stack`. Check that `plan.allowed_methods` includes the chosen method. Inspect `plan.layers` and their heads, the steps in `preview`, `readiness`, and the layers in `reapproval` that may need fresh approvals. Save `plan_digest` as `<DIGEST>`.
 
 ```json
 { "owner": "ada", "repo": "app", "pull_number": "<PR2>", "merge_method": "squash", "dry_run": true }
 ```
 
-4. Start landing the stack with `land_stack`:
+4. Start with `land_stack` using the same options and the reviewed digest. If either call returns `409 plan_changed`, preview again and review the new heads and steps before starting with the new digest and a fresh key. Save the start response’s `land.land_id` as `<LAND_ID>`.
 
 ```json
-{ "owner": "ada", "repo": "app", "pull_number": "<PR2>", "merge_method": "squash", "idempotency_key": "land-widgets-1" }
+{ "owner": "ada", "repo": "app", "pull_number": "<PR2>", "merge_method": "squash", "expected_plan_digest": "<DIGEST>", "idempotency_key": "land-widgets-1" }
 ```
 
-5. Poll `get_stack_land` while `state` is `running`, then handle the final or paused state:
+5. Poll `get_stack_land` while `state` is `running`. It returns the latest land that held this pull request. Stop if its `land_id` differs from the one you saved.
 
 ```json
 { "owner": "ada", "repo": "app", "pull_number": "<PR2>" }
 ```
 
-- `completed`: every requested layer merged into the trunk.
-- `paused`: inspect `pause.reason` and `detail`, fix the cause (for example, have the reviewer approve a rebased layer paused on `layer_not_ready` under `dismiss_stale_reviews_on_push`), then resume with `land_stack`:
+When `state` is `paused`, inspect `pause.reason` and `detail`. For example, a layer may need another approval after a rebase. Fix the cause, then call `land_stack` with the saved ID and the pause’s numeric `revision` (here, `4`).
 
 ```json
-{ "owner": "ada", "repo": "app", "pull_number": "<PR2>", "resume": true, "idempotency_key": "land-widgets-resume-1" }
+{ "owner": "ada", "repo": "app", "pull_number": "<PR2>", "resume": true, "expected_land_id": "<LAND_ID>", "expected_revision": 4, "idempotency_key": "land-widgets-resume-1" }
 ```
 
-Use a new `idempotency_key` for each resume, including a later one that adds `accept_head_sha`. Reuse a key only to retry the same request; the same key with a different request answers `422 idempotency_key_reused`.
+For `head_drift`, review `pause.observed_head_sha` first. Only after accepting that commit, include its SHA as `accept_head_sha` in the resume request. Use a fresh key for each new request and reuse it only to retry that same request.
 
-- `aborted`: the land was stopped; layers already listed in `merged` stay merged.
-- `failed`: the land stopped after repeated unexpected errors; inspect `detail`.
+To stop the land, call `abort_stack_land` with the saved ID. On `409 land_changed`, `land_finished`, or `stale`, read progress again before acting.
+
+```json
+{ "owner": "ada", "repo": "app", "pull_number": "<PR2>", "expected_land_id": "<LAND_ID>", "idempotency_key": "land-widgets-abort-1" }
+```
+
+A `completed` land merged all requested layers. An `aborted` land keeps earlier merges. For `failed`, inspect `detail`.
 
 ### Over REST
 
@@ -414,23 +418,29 @@ curl -sS -X POST "$API/api/repos/ada/app/pulls/$PR2/reviews" \
   -H "Content-Type: application/json" \
   -d "{\"event\": \"APPROVE\", \"commit_id\": \"$SHA2\"}"
 
-# 3. Preview the land plan
-curl -sS -X POST "$API/api/repos/ada/app/pulls/$PR2/stack/land" \
+# 3. Review the dry run before continuing
+URL="$API/api/repos/ada/app/pulls/$PR2/stack/land"
+PREVIEW=$(curl -sS --fail-with-body "$URL" \
   -H "Authorization: Bearer $REVIEWER_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"merge_method": "squash", "dry_run": true}'
+  -d '{"merge_method":"squash","dry_run":true}')
+printf '%s\n' "$PREVIEW" | jq .
 
-# 4. Start the durable land executor
-curl -sS -X POST "$API/api/repos/ada/app/pulls/$PR2/stack/land" \
+# 4. Start only with that digest
+DIGEST=$(printf '%s' "$PREVIEW" | jq -er '.plan_digest') &&
+START=$(curl -sS --fail-with-body "$URL" \
   -H "Authorization: Bearer $REVIEWER_TOKEN" \
   -H "Idempotency-Key: land-widgets-1" \
   -H "Content-Type: application/json" \
-  -d '{"merge_method": "squash"}'
+  -d "$(jq -n --arg d "$DIGEST" '{merge_method:"squash",expected_plan_digest:$d}')") &&
+LAND_ID=$(printf '%s' "$START" | jq -er '.land.land_id')
 
-# 5. Poll while state is "running", then handle completed, paused, aborted, or failed
-curl -sS "$API/api/repos/ada/app/pulls/$PR2/stack/land" \
-  -H "Authorization: Bearer $REVIEWER_TOKEN"
+# 5. Check the saved land while it runs
+curl -sS "$URL" -H "Authorization: Bearer $REVIEWER_TOKEN" | \
+  jq -e --arg id "$LAND_ID" 'select(.land_id == $id)'
 ```
+
+On `409 plan_changed`, repeat step 3 and review the result before starting with the new digest and a fresh key. To resume or abort, pass `$LAND_ID` as `expected_land_id`. See the [REST examples](stacked-pull-requests.md#rest-api) for pause revisions, head confirmation and abort.
 
 You can also inspect and approve individual layers with the CLI (`fyrden pr status "$PR1"`, `FYRDEN_TOKEN="$REVIEWER_TOKEN" fyrden pr review "$PR1" --approve`) before triggering the stack land over REST or MCP.
 
