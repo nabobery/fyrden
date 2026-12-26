@@ -85,6 +85,7 @@ export function landOutput(view: StackLandView): Land {
   const below = land.plan.startsMerged ? 1 : 0;
   return {
     land_id: view.landId,
+    revision: land.revision,
     state: view.state,
     trunk: view.trunk,
     merge_method: view.method,
@@ -218,10 +219,22 @@ async function identitiesFor(
   return { merger, authors, ownerHandle: entry.ownerHandle };
 }
 
+function guardRefusal(input: Input<typeof landStack>): string | null {
+  if (input.expected_plan_digest !== undefined && (input.dry_run || input.resume))
+    return "expected_plan_digest is only for starting a land: not with dry_run or resume.";
+  if (input.expected_land_id !== undefined && !input.resume)
+    return "expected_land_id is only for resuming a land.";
+  if (input.expected_revision !== undefined && input.expected_land_id === undefined)
+    return "expected_revision goes with expected_land_id.";
+  return null;
+}
+
 export async function landStackOperation(
   ctx: OpContext,
   input: Input<typeof landStack>,
 ): Promise<Output<typeof landStack>> {
+  const refused = guardRefusal(input);
+  if (refused) throw new OperationError(422, "invalid_input", refused);
   const entry = await repoFor(ctx, input.owner, input.repo, "contents:write");
   const pulls = input.dry_run ? "pull_requests:read" : "pull_requests:write";
   if (!(await mayRead(ctx, entry, pulls)))
@@ -247,15 +260,25 @@ export async function landStackOperation(
       dryRun: input.dry_run,
       resume: input.resume,
       acceptHeadSha: input.accept_head_sha ?? null,
+      expectedPlanDigest: input.expected_plan_digest ?? null,
+      expectedLandId: input.expected_land_id ?? null,
+      expectedRevision: input.expected_revision ?? null,
       identities,
       checks,
     },
     actorOf(ctx),
   );
   if (!result.ok) throw new OperationError(result.status, result.code, result.error);
-  const { readiness } = result.value;
+  const { readiness, plan } = result.value;
   return {
     dry_run: result.value.dryRun,
+    plan_digest: plan?.digest ?? null,
+    plan: plan && {
+      trunk: plan.trunk,
+      layers: plan.layers.map((l) => ({ number: l.number, head_sha: l.headSha })),
+      above: plan.above && { number: plan.above.number, head_sha: plan.above.headSha },
+      allowed_methods: [...plan.allowedMethods],
+    },
     preview: result.value.preview ? [...result.value.preview] : null,
     readiness: readiness
       ? {
@@ -291,6 +314,7 @@ export async function abortStackLandOperation(
   const result = await ctx.env.REPO.getByName(entry.id).abortStackLand(
     input.pull_number,
     actorOf(ctx),
+    input.expected_land_id ?? null,
   );
   if (!result.ok) throw new OperationError(result.status, result.code, result.error);
   return landOutput(result.value);

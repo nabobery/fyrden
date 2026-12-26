@@ -1,7 +1,9 @@
 import {
   HANDLE_SHAPE,
   MAX_HANDLE_LENGTH,
+  MERGE_METHODS,
   STACK_LAND_ABORT_REASONS,
+  STACK_LAND_PLAN_DIGEST,
   STACK_LAND_STATUSES,
   STACK_LAND_STEPS,
   STACK_LAYER_STATUSES,
@@ -25,6 +27,10 @@ const PullNumber = z.coerce
   .positive()
   .describe("A pull request of the stack (any layer).");
 const Sha = z.string().regex(/^[0-9a-f]{40}$/);
+const LandId = z.string().regex(/^[0-9a-f]{32}$/);
+const ExpectedLandId = LandId.optional().describe(
+  "Act only on this land: 409 `land_changed` when another holds the pull request now, `land_finished` once it has ended.",
+);
 
 const StackLayer = z.object({
   number: z.number().int(),
@@ -47,6 +53,10 @@ const Diagnostic = z.object({
 
 const StackLand = z.object({
   land_id: z.string(),
+  revision: z
+    .number()
+    .int()
+    .describe("Counts the land's steps and pauses: send it back as `expected_revision` to resume."),
   state: z
     .enum(["running", "paused", "completed", "aborted", "failed"])
     .describe("`failed`: it stopped after repeated errors (see `detail`)."),
@@ -219,7 +229,7 @@ export const landStack = defineOperation({
   path: "/repos/{owner}/{repo}/pulls/{pull_number}/stack/land",
   summary: "Land a stack of pull requests",
   description:
-    "Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased the same way, its pauses and resumes too. The land merges only the layers it was asked for: one opened above meanwhile stays on its parent's branch. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`.",
+    "Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased the same way, its pauses and resumes too. The land merges only the layers it was asked for: one opened above meanwhile stays on its parent's branch. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). To land what a dry run answered, send its `plan_digest` as `expected_plan_digest`: the plan is checked again as the land is stored, and 409 `plan_changed` answers a moved head, a retarget or a layer opened or closed since; dry-run again. One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`.",
   input: z.object({
     ...RepoInput,
     pull_number: PullNumber,
@@ -244,9 +254,46 @@ export const landStack = defineOperation({
     accept_head_sha: Sha.optional().describe(
       "With `resume`, for a land paused by a moved head: go on from this head of that layer.",
     ),
+    expected_plan_digest: z
+      .string()
+      .regex(STACK_LAND_PLAN_DIGEST)
+      .optional()
+      .describe(
+        "A dry run's `plan_digest`: start only if the plan is still that one, or answer 409 `plan_changed`. Not with `dry_run` or `resume`.",
+      ),
+    expected_land_id: ExpectedLandId.describe(
+      "With `resume`: resume only this land; 409 `land_changed` when another holds the pull request now, `land_finished` once it has ended.",
+    ),
+    expected_revision: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe(
+        "With `resume` and `expected_land_id`: resume only while the land is at this `revision`, or answer 409 `stale`.",
+      ),
   }),
   output: z.object({
     dry_run: z.boolean(),
+    plan_digest: z
+      .string()
+      .nullable()
+      .describe(
+        "The plan answered, as `expected_plan_digest` takes it: its trunk, layers, their branches and heads, and the options asked. The trunk's tip and readiness are not part of it. Null for a resume.",
+      ),
+    plan: z
+      .object({
+        trunk: z.string(),
+        layers: z
+          .array(z.object({ number: z.number().int(), head_sha: z.string() }))
+          .describe("The layers it merges, bottom first, at the heads planned."),
+        above: z.object({ number: z.number().int(), head_sha: z.string() }).nullable(),
+        allowed_methods: z
+          .array(z.enum(MERGE_METHODS))
+          .describe("The merge methods the trunk's rules allow."),
+      })
+      .nullable()
+      .describe("Null for a resume."),
     preview: z
       .array(z.object({ step: z.enum(STACK_LAND_STEPS), number: z.number().int() }))
       .nullable()
@@ -278,7 +325,7 @@ export const landStack = defineOperation({
     tool: "land_stack",
     title: "Land a stack of pull requests",
     description:
-      "Merge a stack's layers into its trunk bottom first in the background, retargeting and rebasing each layer above onto the trunk; pauses on problems (moved head, conflicts, failed checks) with the reason as data. dry_run previews; resume goes on after a pause; poll get_stack_land.",
+      "Merge a stack's layers into its trunk bottom first in the background, retargeting and rebasing each layer above onto the trunk; pauses on problems (moved head, conflicts, failed checks) with the reason as data. dry_run previews: pass its plan_digest as expected_plan_digest so what was previewed is what lands. resume goes on after a pause (with expected_land_id); poll get_stack_land.",
     readOnly: false,
     destructive: true,
   },
@@ -313,7 +360,7 @@ export const abortStackLand = defineOperation({
   summary: "Abort the land of a pull request's stack",
   description:
     "Fyrden: stops the land under way that holds the pull request. Layers merged so far stay merged; a rebase not published yet is dropped, and no merge, retarget or rebase of the land is made after it. While a rebase merge of the land's current layer is under way, answers 409 `merge_in_progress`: abort again once it ends. Write access.",
-  input: z.object({ ...RepoInput, pull_number: PullNumber }),
+  input: z.object({ ...RepoInput, pull_number: PullNumber, expected_land_id: ExpectedLandId }),
   output: StackLand,
   permission: "contents:write",
   principals: ["user", "agent"],

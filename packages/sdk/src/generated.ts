@@ -4849,6 +4849,8 @@ export type StacksGetOutput = {
   })[];
   land: {
     land_id: string;
+    /** Counts the land's steps and pauses: send it back as `expected_revision` to resume. */
+    revision: number;
     /** `failed`: it stopped after repeated errors (see `detail`). */
     state: "running" | "paused" | "completed" | "aborted" | "failed";
     /** The branch the layers are merged into. */
@@ -4955,11 +4957,34 @@ export type StacksLandInput = {
   resume?: boolean;
   /** With `resume`, for a land paused by a moved head: go on from this head of that layer. */
   accept_head_sha?: string;
+  /** A dry run's `plan_digest`: start only if the plan is still that one, or answer 409 `plan_changed`. Not with `dry_run` or `resume`. */
+  expected_plan_digest?: string;
+  /** With `resume`: resume only this land; 409 `land_changed` when another holds the pull request now, `land_finished` once it has ended. */
+  expected_land_id?: string;
+  /** With `resume` and `expected_land_id`: resume only while the land is at this `revision`, or answer 409 `stale`. */
+  expected_revision?: number;
 };
 
 /** Output of `stacks.land`. */
 export type StacksLandOutput = {
   dry_run: boolean;
+  /** The plan answered, as `expected_plan_digest` takes it: its trunk, layers, their branches and heads, and the options asked. The trunk's tip and readiness are not part of it. Null for a resume. */
+  plan_digest: string | null;
+  /** Null for a resume. */
+  plan: {
+    trunk: string;
+    /** The layers it merges, bottom first, at the heads planned. */
+    layers: {
+      number: number;
+      head_sha: string;
+    }[];
+    above: {
+      number: number;
+      head_sha: string;
+    } | null;
+    /** The merge methods the trunk's rules allow. */
+    allowed_methods: ("merge" | "squash" | "rebase")[];
+  } | null;
   /** Every step the land takes if each succeeds; null for a resume. */
   preview: ({
     step: "verify_head" | "merge_layer" | "retarget_next" | "rebase_next" | "await_checks";
@@ -4979,6 +5004,8 @@ export type StacksLandOutput = {
   /** Null for a dry run. */
   land: {
     land_id: string;
+    /** Counts the land's steps and pauses: send it back as `expected_revision` to resume. */
+    revision: number;
     /** `failed`: it stopped after repeated errors (see `detail`). */
     state: "running" | "paused" | "completed" | "aborted" | "failed";
     /** The branch the layers are merged into. */
@@ -5044,6 +5071,8 @@ export type StacksLandGetInput = {
 /** Output of `stacks.land.get`. */
 export type StacksLandGetOutput = {
   land_id: string;
+  /** Counts the land's steps and pauses: send it back as `expected_revision` to resume. */
+  revision: number;
   /** `failed`: it stopped after repeated errors (see `detail`). */
   state: "running" | "paused" | "completed" | "aborted" | "failed";
   /** The branch the layers are merged into. */
@@ -5103,11 +5132,15 @@ export type StacksLandAbortInput = {
   repo: string;
   /** A pull request of the stack (any layer). */
   pull_number: number;
+  /** Act only on this land: 409 `land_changed` when another holds the pull request now, `land_finished` once it has ended. */
+  expected_land_id?: string;
 };
 
 /** Output of `stacks.land.abort`. */
 export type StacksLandAbortOutput = {
   land_id: string;
+  /** Counts the land's steps and pauses: send it back as `expected_revision` to resume. */
+  revision: number;
   /** `failed`: it stopped after repeated errors (see `detail`). */
   state: "running" | "paused" | "completed" | "aborted" | "failed";
   /** The branch the layers are merged into. */
@@ -13355,7 +13388,7 @@ export interface Operations {
   "stacks.get": { input: StacksGetInput; output: StacksGetOutput };
   /** Get a pull request's stack without readiness. Fyrden: the stack `stacks.get` finds, each layer's title and state only: no layer's readiness is judged (no mergeability, reviews, rules or checks are read), so it costs a lookup of the repository's own records. `land` is the land under way that holds the pull request, if any: its state, the step under way or paused at, the layers merged so far and why it paused. Ask `stacks.get` for readiness. */
   "stacks.summary": { input: StacksSummaryInput; output: StacksSummaryOutput };
-  /** Land a stack of pull requests. Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased the same way, its pauses and resumes too. The land merges only the layers it was asked for: one opened above meanwhile stays on its parent's branch. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`. */
+  /** Land a stack of pull requests. Fyrden: merges a stack's open layers into its trunk, bottom first, one at a time, in the background: each layer is verified (its head, base branch and readiness), merged with `merge_method` at that head into the trunk, then the layer above is retargeted to the trunk and rebased onto it (its own commits replayed, as a rebase merge replays them; the head branch moves only from the head it was planned at) and its required checks awaited before it is verified in turn. A bottom open layer still based on a merged layer's branch is first retargeted and rebased the same way, its pauses and resumes too. The land merges only the layers it was asked for: one opened above meanwhile stays on its parent's branch. Write access, with `pull_requests:write` too (`pull_requests:read` for a dry run); each merge, retarget and rebase is checked as its own request would be, as the caller, and the head branches' rulesets apply. A problem pauses the land with its reason (a moved head, a layer not ready, a refused merge, a rebase that conflicts, failed checks) and nothing past it happens: fix it and send `resume` (with `accept_head_sha` to go on from a moved head). `up_to_pull` stops after merging that layer (the one above is still retargeted and rebased); `stop_on_layer` pauses once before verifying that layer. `dry_run` answers the plan, readiness and steps only (not with `resume`); readiness counts required checks only with `statuses:read`. A layer is retargeted only from the branch it was planned on, and a rebase is published only while the trunk is at the tip it replayed onto (replayed again otherwise). To land what a dry run answered, send its `plan_digest` as `expected_plan_digest`: the plan is checked again as the land is stored, and 409 `plan_changed` answers a moved head, a retarget or a layer opened or closed since; dry-run again. One land at a time holds a layer; a stack with a layer in a fork is refused. Answers the land as this request left it: poll `stacks.land.get`. */
   "stacks.land": { input: StacksLandInput; output: StacksLandOutput };
   /** Get the land of a pull request's stack. Fyrden: the latest land that held the pull request, under way or finished: where it is, why it paused, failed or was aborted, and what it merged. */
   "stacks.land.get": { input: StacksLandGetInput; output: StacksLandGetOutput };

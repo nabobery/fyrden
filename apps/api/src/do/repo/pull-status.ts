@@ -140,6 +140,10 @@ export class PullStatusReader {
    * approvals a rule there asks: one that wants the last push approved, or one
    * that dismisses stale reviews and asks for approvals or the code owners'.
    */
+  allowedMethods(baseRef: string): readonly MergeMethod[] {
+    return this.#asks(baseRef).allowedMethods;
+  }
+
   approvalsLostOnPush(baseRef: string): boolean {
     const asks = this.#asks(baseRef);
     return asks.pullRules.some(
