@@ -1542,7 +1542,6 @@ export class StackLands {
       .one().n;
   }
 
-  /** Whether the stack `input` names is no longer the one `preimage` identifies. */
   #movedFrom(preimage: string, input: StackLandInput): boolean {
     const now = this.#landable(input.number);
     return now.kind !== "stack" || stackLandPlanPreimage(planIdentity(now, input)) !== preimage;
