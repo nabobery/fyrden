@@ -78,8 +78,9 @@ async function scrollToShow(page: Page, selector: string, offset = 120): Promise
 
 /**
  * Records the hero: atlas-bot opens a three-layer stack over MCP, ada reads it and asks for a
- * change, the agent pushes the fix and answers, and ada lands the whole stack. The
- * agent's calls and ada's REST calls are shown in a pane of their own, recorded alongside.
+ * change, the agent pushes the fix and answers, and ada previews and lands the whole stack from
+ * the conversation's Stack landing panel. The agent's calls and each merged layer are shown in a
+ * pane of their own, recorded alongside.
  */
 export async function recordHero(stack: WebStack, work: string): Promise<HeroRecording> {
   const repo = `/repos/${OWNER}/${REPO}`;
@@ -262,39 +263,45 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
     await hold(page, 1_500);
 
     await smoothScroll(page, 0);
-    await say({
-      kind: "human",
-      text: `${OWNER}  POST ${repo}/pulls/${top.number}/stack/land`,
-    });
+    await page.getByRole("link", { name: "Check readiness" }).click();
+    const landing = page.getByRole("region", { name: "Stack landing" });
+    const previewButton = landing.getByRole("button", { name: "Preview stack" });
+    await see(previewButton).toBeVisible();
+    await hold(page, 300);
+    await previewButton.click();
+    const landButton = landing.getByRole("button", { name: "Land stack" });
+    await see(landButton).toBeVisible();
+    await hold(page, 1_500);
+    await landButton.hover();
+    await say({ kind: "human", text: `${OWNER}  lands the stack from #${middle.number}` });
     await offscreen(async () => {
-      await stack.rest("POST", `${repo}/pulls/${top.number}/stack/land`, {
-        merge_method: "merge",
-      });
+      await landButton.click();
+      await see(landing).toContainText(/Land (running|paused|completed)/);
       for (;;) {
         const land = await stack.rest<{ state: string }>(
           "GET",
-          `${repo}/pulls/${top.number}/stack/land`,
+          `${repo}/pulls/${middle.number}/stack/land`,
         );
         if (land.state === "completed") break;
         if (land.state !== "running") throw new Error(`the land stopped: ${land.state}`);
         await hold(page, 200);
       }
+      const refresh = landing.getByRole("link", { name: "Refresh progress" });
+      if (await refresh.isVisible()) await refresh.click();
+      await see(landing.getByText("Land completed", { exact: true })).toBeVisible();
     });
+    await see(landing).toContainText(`Merged ${opened.length} of ${opened.length}`);
+    await hold(page, 200);
     for (const layer of opened) {
       const pull = await offscreen(() =>
         stack.rest<{ merged: boolean }>("GET", `${repo}/pulls/${layer.number}`),
       );
       if (!pull.merged) throw new Error(`#${layer.number} did not merge`);
-      await say({ kind: "result", text: `#${layer.number} merged` }, 500);
+      await say({ kind: "result", text: `#${layer.number} merged into main` }, 300);
     }
-    await page.getByRole("link", { name: "Conversation" }).first().click();
+    await smoothScroll(page, 0);
     await see(page.getByText("Merged", { exact: true }).first()).toBeVisible();
     await hold(page, 1_600);
-    await page.getByRole("link", { name: "Pull requests" }).first().click();
-    await page.getByRole("link", { name: "Closed", exact: true }).click();
-    for (const layer of LAYERS)
-      await see(page.getByRole("link", { name: layer.title })).toBeVisible();
-    await hold(page, 1_800);
     const end = Date.now();
     await actions.dispose();
     const stopped = await Promise.allSettled([browserFrames.stop(), paneFrames.stop()]);
