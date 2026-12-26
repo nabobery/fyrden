@@ -1450,6 +1450,48 @@ describe("stack lands started from what was previewed", () => {
     await noLand(one);
   });
 
+  it("refuses a start as a changed plan once the layer asked for is closed", async () => {
+    const [one, two] = await threeLayers();
+    const { plan_digest } = await preview(two);
+    const closed = await api("PATCH", `${path}/pulls/${two}`, owner.token, { state: "closed" });
+    expect(closed.status).toBe(200);
+    expect(await land(two, { expected_plan_digest: plan_digest })).toMatchObject({
+      status: 409,
+      body: { code: "plan_changed" },
+    });
+    expect(await land(two)).toMatchObject({ status: 422, body: { code: "wrong_state" } });
+    await noLand(one);
+  });
+
+  it("refuses a start as a changed plan once a second layer is opened on one", async () => {
+    const [one] = await threeLayers();
+    const { plan_digest } = await preview(one);
+    await branch("d", (await commitAt("a")).sha);
+    await commitOn("d", [{ path: "d.txt", content: "d\n" }], "Add d");
+    await open("d", "a");
+    expect(await land(one, { expected_plan_digest: plan_digest })).toMatchObject({
+      status: 409,
+      body: { code: "plan_changed" },
+    });
+    expect(await land(one)).toMatchObject({ status: 422, body: { code: "stack_rejected" } });
+    await noLand(one);
+  });
+
+  it("answers a dry run's digest for the heads it shows, a layer pushed while it reads them", async () => {
+    const [one] = await threeLayers();
+    const restore = pushedDuringRead(one, "a");
+    let torn: Previewed;
+    try {
+      torn = await preview(one);
+    } finally {
+      restore();
+    }
+    expect(torn.plan?.layers[0]).toEqual({ number: one, head_sha: (await pull(one)).head.sha });
+    expect((await preview(one)).plan_digest).toBe(torn.plan_digest);
+    await undriven();
+    expect((await land(one, { expected_plan_digest: torn.plan_digest })).status).toBe(200);
+  });
+
   it("answers the merge methods the trunk's rules allow, whichever layer is asked", async () => {
     const [, two] = await threeLayers();
     const made = await api("POST", `${path}/rulesets`, owner.token, {

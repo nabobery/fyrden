@@ -487,7 +487,10 @@ export class StackLands {
           `Land ${active.land_id} already holds pull request ${input.number}.`,
         );
     }
+    const guarded = input.expectedPlanDigest !== null;
     const found = this.#landable(input.number);
+    // A digest names a stack a preview answered, so a refusal now means the stack changed since.
+    if (guarded && found.kind !== "stack" && found.kind !== "not_found") return PLAN_CHANGED;
     switch (found.kind) {
       case "stack":
         break;
@@ -510,13 +513,13 @@ export class StackLands {
     }
     const identity = planIdentity(found, input);
     const preimage = stackLandPlanPreimage(identity);
-    const digest = await stackLandPlanDigest(identity);
-    const guarded = input.expectedPlanDigest !== null;
-    if (guarded && digest !== input.expectedPlanDigest) return PLAN_CHANGED;
+    if (guarded && (await stackLandPlanDigest(identity)) !== input.expectedPlanDigest)
+      return PLAN_CHANGED;
     const planned = await this.#plan(found.trunk, found.merged, found.layers, input);
     if (!planned.ok) return planned;
     const { plan, preview, readiness, state, headVersions } = planned.value;
     if (guarded && !plannedAt(plan, identity)) return PLAN_CHANGED;
+    const digest = await stackLandPlanDigest(atPlannedHeads(identity, plan));
     const reapproval = this.deps.approvalsLostOnPush(plan.trunk)
       ? [...plan.layers.slice(1), ...(plan.above ? [plan.above] : [])].map((l) => l.number)
       : [];
@@ -1657,6 +1660,22 @@ function plannedAt(
   return [...plan.layers, ...(plan.above ? [plan.above] : [])].every(
     (l) => heads.get(l.number) === l.expectedHeadSha,
   );
+}
+
+/** The identity with each layer at the head the plan read for it, which may be newer. */
+function atPlannedHeads(
+  identity: StackLandPlanIdentity,
+  plan: { readonly layers: readonly StackLandLayer[]; readonly above: StackLandLayer | null },
+): StackLandPlanIdentity {
+  const heads = new Map(
+    [...plan.layers, ...(plan.above ? [plan.above] : [])].map(
+      (l) => [l.number, l.expectedHeadSha] as const,
+    ),
+  );
+  return {
+    ...identity,
+    layers: identity.layers.map((l) => ({ ...l, headSha: heads.get(l.number) ?? l.headSha })),
+  };
 }
 
 /** The latest land holding a pull request (active ones only, with `active`). */
