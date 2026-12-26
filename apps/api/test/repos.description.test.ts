@@ -55,7 +55,17 @@ describe("a repository's description when it is created", () => {
   });
 
   it("refuses line breaks and control characters, creating nothing", async () => {
-    for (const text of ["two\nlines", "tab\there", "nul\u0000", "esc\u001b[1m", "c1\u0085"]) {
+    for (const text of [
+      "two\nlines",
+      "tab\there",
+      "nul\u0000",
+      "esc\u001b[1m",
+      "c1\u0085",
+      "line\u2028separator",
+      "paragraph\u2029separator",
+      "trailing line break\n",
+      "\tleading tab",
+    ]) {
       const name = uniqueId("refused");
       const refused = await json<Refusal>(
         api("POST", "/user/repos", owner.token, { name, description: text }),
@@ -111,6 +121,7 @@ describe("a repository's description when it is updated", () => {
       status: 422,
       body: { detail: `description: ${ONE_LINE}` },
     });
+    expect((await update("Trimmed\n")).status).toBe(422);
     expect((await read(made.body.name)).body.description).toBe("Trimmed");
     expect((await update("   ")).body.description).toBeNull();
   });

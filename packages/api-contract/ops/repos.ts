@@ -10,15 +10,20 @@ import { defineOperation } from "../src/op.js";
 
 export { REPO_NAME_PATTERN };
 
-/** Counted in characters (code points), as the repository counts them: a UTF-16 bound first. */
+const ONE_LINE = `at most ${MAX_DESCRIPTION_LENGTH} characters, on one line, with no control characters`;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds.
+const LINE_BREAKING = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/**
+ * Line breaks and control characters are refused wherever they are, before the surrounding
+ * spaces are trimmed; the length is counted in characters (code points), a UTF-16 bound first.
+ */
 const Description = z
   .string()
   .max(MAX_DESCRIPTION_LENGTH * 2)
+  .refine((text) => !LINE_BREAKING.test(text), { message: ONE_LINE, abort: true })
   .trim()
-  .refine(
-    (text) => text === "" || checkText(text, MAX_DESCRIPTION_LENGTH).ok,
-    `at most ${MAX_DESCRIPTION_LENGTH} characters, on one line, with no control characters`,
-  )
+  .refine((text) => text === "" || checkText(text, MAX_DESCRIPTION_LENGTH).ok, ONE_LINE)
   .nullable()
   .optional();
 
