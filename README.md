@@ -18,7 +18,7 @@
 <p align="center">
   <picture>
     <source srcset="docs/assets/hero.webp" type="image/webp" />
-    <img src="docs/assets/hero.gif" alt="Fyrden web interface showing a repository, pull request merge readiness, stacked pull requests, and delegated agent activity" width="900" />
+    <img src="docs/assets/hero.gif" alt="An agent opens a three-layer stacked pull request over MCP, a person asks for a change in review, the agent pushes the fix, and the person previews and lands the stack from the pull request page" width="900" />
   </picture>
 </p>
 
