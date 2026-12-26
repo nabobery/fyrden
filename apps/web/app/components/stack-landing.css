@@ -1,0 +1,23 @@
+@layer components {
+  .stack-landing {
+    margin-top: var(--space-3);
+  }
+  .stack-landing .action-panel-actions {
+    align-items: end;
+  }
+  .stack-landing .action-panel-body {
+    overflow-wrap: anywhere;
+  }
+  .stack-landing select {
+    display: block;
+    max-width: 100%;
+  }
+  .land-layers {
+    padding-inline-start: var(--space-5);
+    line-height: 1.8;
+  }
+  .land-layers code {
+    margin-inline: var(--space-2);
+    color: var(--muted);
+  }
+}

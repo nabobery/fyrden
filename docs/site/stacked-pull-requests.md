@@ -84,7 +84,11 @@ Each layer in `stacks.get` has one of seven readiness states:
 
 Every open pull request in a stack of two or more layers shows a **stack strip** at the top of its conversation page (`#stack`). The strip lists the trunk branch, every layer in bottom-to-top order with a link to each pull request, and the status of any land currently running or paused. Click **Check readiness** (`?stack=readiness#stack`) to evaluate every layer's readiness on demand.
 
-Starting, resuming, and aborting a stack land are not wired to buttons in the web UI yet. Use the REST API or MCP to land a stack.
+With write access, select **Preview stack**. Choose one of the trunk’s allowed merge methods and, optionally, the last layer to merge. Select **Update preview** after changing either option. Review the planned heads, readiness, steps and possible re-approvals. For a partial land, check which layer above the cutoff will be retargeted and rebased.
+
+Select **Land stack** to start that plan. If the stack changed, select **Preview stack** again and review the new plan. **Refresh progress** shows the current step, merged layers and any pause reason. If the land excludes the pull request you started from, the page opens a layer it holds.
+
+After fixing a pause, select **Resume**. If the head moved, review the observed SHA and check the confirmation box first. **Abort** stops the displayed land and keeps layers already merged.
 
 ### REST API
 
@@ -102,55 +106,66 @@ curl -sS "$API/api/repos/ada/app/pulls/2/stack" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-2. **Preview the land with a dry run.** `dry_run: true` returns the planned `preview` steps, `readiness`, and `reapproval` (layers whose approvals may stop counting after rebasing under `dismiss_stale_reviews_on_push` or `require_last_push_approval`):
+2. **Preview the land.** Choose a `merge_method` and optionally set `up_to_pull` (the last layer to merge) or `stop_on_layer` (pause once before verifying that layer). This example uses `jq` to reuse the exact options.
 
 ```sh
-curl -sS -X POST "$API/api/repos/ada/app/pulls/2/stack/land" \
+URL="$API/api/repos/ada/app/pulls/2/stack/land"
+OPTIONS='{"merge_method":"squash"}'
+PREVIEW=$(curl -sS --fail-with-body "$URL" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"merge_method": "squash", "dry_run": true}'
+  -d "$(printf '%s' "$OPTIONS" | jq '. + {dry_run: true}')")
+printf '%s\n' "$PREVIEW" | jq .
 ```
 
-3. **Start the durable land.** Pass `merge_method` (`merge`, `squash`, or `rebase`), an optional `up_to_pull` to stop after a specific layer, an optional `stop_on_layer` to pause before verifying that layer, and an `Idempotency-Key` header:
+Review `plan.layers` and their head SHAs, `plan.above`, the `preview` steps, `readiness`, and `reapproval` (layers whose approvals may stop counting after a rebase). Check that `plan.allowed_methods` includes your method. If you change any option, preview again.
+
+3. **Start the reviewed plan.** Send the same options with the returned `plan_digest` as `expected_plan_digest`. The digest covers the trunk name, the layers the land touches, their branches and heads, and your options. The trunk tip and readiness can still change. Fyrden checks them as the land runs.
 
 ```sh
-curl -sS -X POST "$API/api/repos/ada/app/pulls/2/stack/land" \
+DIGEST=$(printf '%s' "$PREVIEW" | jq -er '.plan_digest') &&
+START=$(curl -sS --fail-with-body "$URL" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Idempotency-Key: land-stack-2-1" \
   -H "Content-Type: application/json" \
-  -d '{"merge_method": "squash"}'
+  -d "$(printf '%s' "$OPTIONS" | jq --arg d "$DIGEST" '. + {expected_plan_digest: $d}')") &&
+LAND_ID=$(printf '%s' "$START" | jq -er '.land.land_id')
 ```
 
-4. **Poll progress** until `state` reaches `completed`, `paused`, `aborted`, or `failed`:
+A moved head, a retarget, or a layer opening or closing can change the plan. On `409 plan_changed` during preview or start, repeat the dry run, review the new plan, and use the new digest and a fresh key to start. Reuse a key only to retry the same request.
+
+4. **Check progress.** Repeat this read while `state` is `running`. The endpoint returns the latest land to hold this pull request. For a partial land, use a number from `land.pulls` in the start response. Check the ID before acting.
 
 ```sh
-curl -sS "$API/api/repos/ada/app/pulls/2/stack/land" \
-  -H "Authorization: Bearer $TOKEN"
+LAND=$(curl -sS --fail-with-body "$URL" -H "Authorization: Bearer $TOKEN")
+printf '%s\n' "$LAND" | jq -e --arg id "$LAND_ID" 'select(.land_id == $id)'
 ```
 
-5. **Resume a paused land** after fixing the cause. Send `resume: true` without `accept_head_sha` first; `accept_head_sha` is valid only when the land is paused on `head_drift`:
+5. **Resume a paused land** after fixing the cause. Pass the original ID and the revision of the pause you inspected. For a pause other than `head_drift`, use the following request.
 
 ```sh
-curl -sS -X POST "$API/api/repos/ada/app/pulls/2/stack/land" \
+RESUME=$(printf '%s' "$LAND" | jq -ce --arg id "$LAND_ID" '
+  select(.land_id == $id and .state == "paused" and .pause.reason != "head_drift")
+  | {resume:true, expected_land_id:$id, expected_revision:.revision}') &&
+curl -sS "$URL" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Idempotency-Key: land-stack-2-resume-1" \
-  -H "Content-Type: application/json" \
-  -d '{"resume": true}'
+  -H "Content-Type: application/json" -d "$RESUME"
 ```
 
-When you fix a pause by pushing new commits to a layer's branch (such as after `rebase_conflicted`), resuming without `accept_head_sha` causes the executor to pause with `reason: "head_drift"` and report the new commit in `pause.observed_head_sha`. Verify that SHA, then resume again with `"accept_head_sha": "<observed_head_sha>"`.
+If you pushed a fix, the land can pause again with `head_drift`. Read the new pause and review `pause.observed_head_sha`. Only if you accept that head, send `resume: true` with `expected_land_id`, the new `expected_revision`, and that SHA as `accept_head_sha`. Use a fresh key for each new resume.
 
-Send each resume with a new `Idempotency-Key` (for example `land-stack-2-resume-2` for the one with `accept_head_sha`). Reuse a key only to retry the same request: an identical request with the same key replays the first answer without resuming, and a different request with the same key answers `422 idempotency_key_reused`.
-
-6. **Abort an active land.** Layers already merged stay merged, and any unpublished rebase is dropped:
+6. **Abort the named land** to stop further work. Merged layers stay merged and any unpublished rebase is dropped.
 
 ```sh
-curl -sS -X POST "$API/api/repos/ada/app/pulls/2/stack/land/abort" \
+curl -sS "$URL/abort" \
   -H "Authorization: Bearer $TOKEN" \
-  -H "Idempotency-Key: land-stack-2-abort-1"
+  -H "Idempotency-Key: land-stack-2-abort-1" \
+  -H "Content-Type: application/json" \
+  -d "$(jq -n --arg id "$LAND_ID" '{expected_land_id:$id}')"
 ```
 
-If a rebase merge of the current layer is mid-flight, abort returns `409 merge_in_progress`; send the abort again once that merge finishes.
+On `409 land_changed`, `land_finished`, or `stale`, read progress again before deciding what to do. If a rebase merge is in progress, abort returns `409 merge_in_progress`. Check again after the merge and use a fresh key if you still need to abort.
 
 ### MCP
 
@@ -168,7 +183,7 @@ See [Review and land a stack](agent-recipes.md#review-and-land-a-stack) for a wo
 
 ### CLI
 
-You can create stack layers with `fyrden pr create --base <parent> --head <child>`, inspect single pull requests with `fyrden pr status <n>`, and approve layers with `fyrden pr review <n> --approve`. Dedicated `fyrden` CLI commands for inspecting and landing stacks are not built yet; use the REST API or MCP for stack-level operations.
+You can create stack layers with `fyrden pr create --base <parent> --head <child>`, inspect single pull requests with `fyrden pr status <n>`, and approve layers with `fyrden pr review <n> --approve`. Dedicated `fyrden` CLI commands for inspecting and landing stacks are not built yet; use the web app, REST API or MCP for stack-level operations.
 
 ## How the durable land executor works
 
