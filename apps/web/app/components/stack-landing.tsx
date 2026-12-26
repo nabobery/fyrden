@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Form, Link } from "react-router";
 import { METHOD_LABEL } from "../lib/merge.js";
 import {
   type AskedReadiness,
+  type LandKeys,
   PAUSE,
   READINESS,
   type StackLand,
@@ -28,7 +29,11 @@ function Preview({ value, busy, checks }: { value: StackPreview; busy: boolean; 
   const [changed, setChanged] = useState(false);
   const allowed = plan.allowed_methods.includes(merge_method);
   if (!plan.allowed_methods.length)
-    return <Message tone="warning">No merge method is allowed on this trunk.</Message>;
+    return (
+      <Message tone="warning" announce={false}>
+        No merge method is allowed on this trunk.
+      </Message>
+    );
   return (
     <Form method="post" preventScrollReset>
       <input type="hidden" name="viewer" value={value.viewer} />
@@ -71,10 +76,10 @@ function Preview({ value, busy, checks }: { value: StackPreview; busy: boolean; 
         </button>
       </div>
       {changed || !allowed ? (
-        <p role="status">Update the preview to review these options before landing.</p>
+        <p>Update the preview to review these options before landing.</p>
       ) : (
         <>
-          <p role="status">
+          <p>
             Planned merges into <BranchName name={plan.trunk} />, bottom first
           </p>
           <ol className="land-layers">
@@ -129,8 +134,6 @@ function Preview({ value, busy, checks }: { value: StackPreview; busy: boolean; 
   );
 }
 
-type Keys = { resume: string; abort: string };
-
 function Progress({
   land,
   writer,
@@ -140,7 +143,7 @@ function Progress({
 }: {
   land: StackLand;
   writer: string | null;
-  keys: Keys | null;
+  keys: LandKeys | null;
   busy: boolean;
   link: string;
 }) {
@@ -156,7 +159,7 @@ function Progress({
   );
   return (
     <>
-      <p role="status">
+      <p>
         <strong>Land {state}</strong> on <BranchName name={land.trunk} />
         {current && ` · ${steps[current.step]} #${current.number}`}
         {pause && ` · ${PAUSE[pause.reason]}`}
@@ -169,7 +172,11 @@ function Progress({
         Merged {merged.length} of {land.layers.length}
         {merged.length > 0 && ` · ${merged.map((l) => `#${l.number}`).join(", ")}`}
       </p>
-      {land.detail && <Message tone="warning">{land.detail.message}</Message>}
+      {land.detail && (
+        <Message tone="warning" announce={false}>
+          {land.detail.message}
+        </Message>
+      )}
       {observed && (
         <p>
           Observed head of #{pause?.number} <code>{observed}</code>
@@ -220,6 +227,13 @@ function Progress({
   );
 }
 
+function previewAnnouncement({ plan, merge_method }: StackPreview): string {
+  if (!plan.allowed_methods.length) return "No merge method is allowed on this trunk.";
+  if (!plan.allowed_methods.includes(merge_method))
+    return "Choose an allowed method and update the preview.";
+  return `Preview updated for ${plan.trunk}. ${plan.layers.length} to merge.`;
+}
+
 export function StackLanding({
   stack,
   readiness,
@@ -234,12 +248,17 @@ export function StackLanding({
   readiness: AskedReadiness | null;
   link: string;
   land: StackLand | null;
-  keys: Keys | null;
+  keys: LandKeys | null;
   writer: string | null;
   result: StackResult | undefined;
   busy: boolean;
 }) {
-  const shown = land ?? (result && "land" in result ? result.land : null);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (result) panel.current?.focus();
+  }, [result]);
+  const written = result && "land" in result ? result : null;
+  const shown = land ?? written?.land;
   const error = result && "error" in result ? result : null;
   const preview =
     result && "preview" in result && result.preview.viewer === writer ? result.preview : null;
@@ -250,15 +269,36 @@ export function StackLanding({
     shown?.state !== "running" &&
     shown?.state !== "paused";
   if (!shown && !error && !canPreview) return null;
+  let announcement = error?.error ?? "";
+  if (preview && canPreview) announcement = previewAnnouncement(preview);
+  if (written && shown)
+    announcement = `Land ${shown.state}. Merged ${shown.merged.length} of ${shown.layers.length}.`;
   return (
     <div id={stack ? undefined : "stack"}>
-      <ActionPanel title="Stack landing" titleId="stack-landing" className="stack-landing">
-        {error && <Message tone="error">{error.error}</Message>}
+      <ActionPanel
+        focusRef={panel}
+        title="Stack landing"
+        titleId="stack-landing"
+        className="stack-landing"
+      >
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label="Stack landing status"
+          className="visually-hidden"
+        >
+          {!busy && announcement}
+        </div>
+        {error && (
+          <Message tone="error" announce={false}>
+            {error.error}
+          </Message>
+        )}
         {shown && (
           <Progress
             land={shown}
             writer={error?.retry ? null : writer}
-            keys={keys}
+            keys={keys ?? written?.landKeys ?? null}
             busy={busy}
             link={link}
           />

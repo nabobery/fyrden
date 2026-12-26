@@ -64,12 +64,14 @@ async function post(fields: Record<string, string>, reply = () => json({ land: p
 }
 
 async function load({
+  url = page,
   push = true,
   merged = false,
   land = null,
   latest = null,
   signedIn = true,
 }: {
+  url?: string;
   push?: boolean;
   merged?: boolean;
   land?: unknown;
@@ -86,12 +88,12 @@ async function load({
     [`GET ${path}/stack`]: () => json(stack),
     [`GET ${endpoint}`]: () => json(latest, latest ? 200 : 404),
   });
-  const request = new Request(ORIGIN + page, {
+  const request = new Request(ORIGIN + url, {
     headers: signedIn ? { Cookie: "__Host-fyrden_session=s" } : {},
   });
   const data = await loader({ context, params, request } as never);
   return {
-    render: (result?: unknown) => renderPage(Pull, page, data, result),
+    render: (result?: unknown) => renderPage(Pull, url, data, result),
     calls: calls.map(pathOf),
   };
 }
@@ -108,7 +110,7 @@ describe("stack landing on the conversation", () => {
   });
 
   it("keeps progress after the pull merges, binding resume to the pause and abort to the land", async () => {
-    const { render, calls } = await load({ merged: true, latest: paused });
+    const { render, calls } = await load({ url: "/ada/demo/pull/7", merged: true, latest: paused });
     expect(calls).toContain(`GET ${endpoint}`);
     const html = render();
     expect(html).toContain(observed);
@@ -121,6 +123,40 @@ describe("stack landing on the conversation", () => {
     const running = (await load({ land: { ...paused, state: "running", pause: null } })).render();
     expect(running).not.toContain("stack-resume");
     expect(running).toContain("stack-abort");
+  });
+
+  it("issues distinct keys on every load and falls back to fresh action keys after a failed read", async () => {
+    const keysOf = (html: string) =>
+      Array.from(html.matchAll(/name="op_key" value="([^"]+)"/g), (match) => match[1]);
+    const first = keysOf((await load({ land: paused })).render());
+    const next = keysOf((await load({ land: paused })).render());
+    const { result } = await post(resume);
+    const fallback = (await load({ merged: true })).render(result);
+    expect(fallback).toContain("stack-resume");
+    expect(fallback).toContain("stack-abort");
+    const keys = [first, next, keysOf(fallback)];
+    for (const pair of keys) expect(pair).toHaveLength(2);
+    expect(new Set([key, ...keys.flat()]).size).toBe(7);
+  });
+
+  it("keeps standing land details out of the live region", async () => {
+    const html = (
+      await load({ land: { ...paused, detail: { message: "Approval required." } } })
+    ).render();
+    expect(html).toContain('data-tone="warning">Approval required.');
+    expect(html).toMatch(/aria-label="Stack landing status"[^>]*><\/div>/);
+  });
+
+  it("shows viewer refusals in the stack panel without submitting", async () => {
+    const { render } = await load();
+    for (const intent of ["stack-preview", "stack-start", "stack-resume", "stack-abort"]) {
+      const { result, sent } = await post({ intent, viewer: "someone-else" });
+      expect(sent).toBeUndefined();
+      expect(result).toMatchObject({ stack: { error: expect.stringContaining("someone else") } });
+      const html = render(result);
+      const panel = html.slice(html.indexOf('id="stack-landing"')).split("</section>")[0];
+      expect(panel).toContain("someone else");
+    }
   });
 
   it("previews only, then starts the same partial plan with its digest and form key", async () => {
@@ -200,6 +236,45 @@ describe("stack landing on the conversation", () => {
     const abort = await post({ intent: "stack-abort", expected_land_id: id }, () => json(paused));
     expect(pathOf(abort.sent)).toBe(`POST ${endpoint}/abort`);
     expect(abort.body).toEqual({ expected_land_id: id });
+  });
+
+  it("restores controls when the API cannot replay a key", async () => {
+    const detail = "Check the outcome, then use a new key.";
+    const { result } = await post(start, () =>
+      json({ code: "idempotent_outcome_unknown", detail }, 409),
+    );
+    const html = (await load()).render(result);
+    expect(html).toContain(detail);
+    expect(html).not.toContain("Retry same request");
+    expect(html).toContain("Preview stack");
+    const active = (await load({ land: paused })).render(result);
+    expect(active).toContain("stack-resume");
+    expect(active).toContain("stack-abort");
+    expect(active).not.toContain(key);
+  });
+
+  it("shows maintenance detail and resubmits the rendered retry with its key and confirmed head", async () => {
+    const detail = "The read model is under maintenance.";
+    const attempt = await post(
+      { ...resume, observed_head_sha: observed, accept_head_sha: observed },
+      () => json({ code: "read_model_maintenance", detail }, 503),
+    );
+    const html = (await load({ land: paused })).render(attempt.result);
+    expect(html).toContain(detail);
+    expect(html).not.toContain("outcome is uncertain");
+    const form = html
+      .split("<form")
+      .find((f) => f.split("</form>")[0]?.includes("Retry same request"));
+    const fields = Object.fromEntries(
+      Array.from((form ?? "").matchAll(/name="([^"]+)" value="([^"]*)"/g), ([, name, value]) => [
+        name,
+        value,
+      ]),
+    );
+    const retry = await post({ viewer: "", op_key: "", ...fields });
+    expect(retry.sent?.headers.get("Idempotency-Key")).toBe(key);
+    expect(retry.body).toEqual(attempt.body);
+    expect(retry.result).toMatchObject({ stack: { land: paused } });
   });
 
   it("keeps the original key and digest after an uncertain write", async () => {

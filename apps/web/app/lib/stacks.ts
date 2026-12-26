@@ -9,9 +9,11 @@ export type StackPreview = {
   >;
 } & { merge_method: MergeMethod; up_to_pull?: number; opKey: string; viewer: string };
 
+export type LandKeys = { resume: string; abort: string };
+
 export type StackResult =
   | { preview: StackPreview }
-  | { land: StackLand }
+  | { land: StackLand; landKeys: LandKeys }
   | { error: string; retry?: Record<string, string | number | boolean> };
 
 export interface StackSummaryLayer {

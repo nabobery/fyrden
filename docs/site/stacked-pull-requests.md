@@ -153,7 +153,7 @@ curl -sS "$URL" \
   -H "Content-Type: application/json" -d "$RESUME"
 ```
 
-If you pushed a fix, the land can pause again with `head_drift`. Read the new pause and review `pause.observed_head_sha`. Only if you accept that head, send `resume: true` with `expected_land_id`, the new `expected_revision`, and that SHA as `accept_head_sha`. Use a fresh key for each new resume.
+If you pushed a fix, the land can pause again with `head_drift`. Read the new pause and review `pause.observed_head_sha`. Only if you accept that head, send `resume: true` with `expected_land_id`, the new `expected_revision`, and that SHA as `accept_head_sha`. Use a fresh key for each new resume. If the revision changed, resume returns `409 stale`. Read the land again and inspect the current pause before resuming.
 
 6. **Abort the named land** to stop further work. Merged layers stay merged and any unpublished rebase is dropped.
 
@@ -165,7 +165,7 @@ curl -sS "$URL/abort" \
   -d "$(jq -n --arg id "$LAND_ID" '{expected_land_id:$id}')"
 ```
 
-On `409 land_changed`, `land_finished`, or `stale`, read progress again before deciding what to do. If a rebase merge is in progress, abort returns `409 merge_in_progress`. Check again after the merge and use a fresh key if you still need to abort.
+On `409 land_changed` or `land_finished`, read progress again before deciding what to do. If a rebase merge is in progress, abort returns `409 merge_in_progress`. Check again after the merge and use a fresh key if you still need to abort.
 
 ### MCP
 

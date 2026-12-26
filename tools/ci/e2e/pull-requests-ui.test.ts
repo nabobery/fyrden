@@ -20,6 +20,7 @@ import {
   crowdedLabelChips,
   holdRoute,
   LAYOUT_LABELS,
+  reload,
   rgbOf,
   route,
   see,
@@ -1925,16 +1926,23 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       title: "Next layer",
       head: "stack-top",
       base: "stack-base",
+      draft: true,
     });
     await visit(page, `${stack.origin}/${handle}/${name}/pull/${top.number}`);
     await page.getByRole("link", { name: "Check readiness" }).click();
     const panel = page.getByRole("region", { name: "Stack landing" });
+    const status = panel.getByRole("status", { name: "Stack landing status" });
+    await see(status).toBeEmpty();
     await panel.getByRole("button", { name: "Preview stack" }).click();
     await see(panel).toContainText(await headOf(top.number));
+    await see(panel).toBeFocused();
+    await see(status).toContainText("Preview updated");
     const start = panel.getByRole("button", { name: "Land stack" });
     await pushFile("stack-top", "changed.txt");
     await start.click();
-    await see(panel.getByRole("alert")).toContainText("The stack changed.");
+    await see(status).toContainText("The stack changed.");
+    await see(panel.locator(".message")).toContainText("The stack changed.");
+    await see(panel).toBeFocused();
     await see(start).toHaveCount(0);
     await panel.getByRole("button", { name: "Preview stack" }).click();
     await see(panel).toContainText(await headOf(top.number));
@@ -1963,7 +1971,28 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     expect(progress).toMatchObject({ merge_method: "squash", layers: [bottom.number] });
     await accessible(page, "stack progress");
     await panel.getByRole("button", { name: "Abort" }).click();
-    await see(panel).toContainText("Land aborted");
+    await see(panel.getByText("Land aborted", { exact: true })).toBeVisible();
+
+    await panel.getByRole("button", { name: "Preview stack" }).click();
+    await start.click();
+    await see(panel.getByText("Land paused", { exact: true })).toBeVisible();
+    await see(panel).toContainText(`Verify head #${bottom.number}`);
+    const plain = `${stack.origin}/${handle}/${name}/pull/${bottom.number}`;
+    await visit(page, plain);
+    await page.getByRole("button", { name: "Ready for review" }).click();
+    await see(visiblePullState(page)).toHaveText("Open");
+    await see(page.getByText("No conflicts with the base branch.")).toBeVisible({
+      timeout: 30_000,
+    });
+    await panel.getByRole("button", { name: "Resume" }).click();
+    await see(visiblePullState(page)).toHaveText("Merged", { timeout: 30_000 });
+    await see(panel).toBeFocused();
+    await see(panel).toContainText(`Merged 1 of 2 · #${bottom.number}`);
+    await see(page).toHaveURL(plain);
+    await reload(page);
+    await see(panel).toContainText(`Merged 1 of 2 · #${bottom.number}`);
+    await see(panel.getByRole("button", { name: "Abort" })).toBeVisible();
+    await see(status).toBeEmpty();
   });
 
   it("never had a script, style or image refused by the policy on any page", () => {

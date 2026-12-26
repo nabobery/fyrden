@@ -6,10 +6,15 @@ import { MERGE_METHODS } from "./merge.js";
 import { positiveId } from "./pages.js";
 import { field, problemCode, problemDetail, pullPage } from "./pulls.js";
 import { type PullParams, pullApiOf } from "./pulls.server.js";
-import type { LandAnswer, StackLand, StackResult } from "./stacks.js";
+import type { LandAnswer, LandKeys, StackLand, StackResult } from "./stacks.js";
 
+const UNCERTAIN = "The outcome is uncertain. Check progress or retry the same request.";
 const changed = "The stack changed. Preview it again before landing.";
 const reload = "Reload the page to check the latest land before trying again.";
+
+export function freshLandKeys(): LandKeys {
+  return { resume: crypto.randomUUID(), abort: crypto.randomUUID() };
+}
 
 function refusal(problem: unknown): StackResult {
   return {
@@ -101,9 +106,10 @@ export async function stackAction(
     },
   );
   if (!sent.ok) {
-    if (!sent.retryWithKey) return refusal(sent.problem);
+    if (!sent.retryWithKey || problemCode(sent.problem) === "idempotent_outcome_unknown")
+      return refusal(sent.problem);
     return {
-      error: "The outcome is uncertain. Check progress or retry the same request.",
+      error: sent.outcomeUnknown ? UNCERTAIN : problemDetail(sent.problem, UNCERTAIN),
       retry: {
         ...body,
         intent,
@@ -117,5 +123,5 @@ export async function stackAction(
   const first = land.layers[0];
   if (first && !land.pulls.includes(Number(params.number)))
     throw redirect(`${pullPage(params.owner, params.repo, first)}?stack=readiness#stack`);
-  return { land };
+  return { land, landKeys: freshLandKeys() };
 }

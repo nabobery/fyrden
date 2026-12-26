@@ -1,12 +1,14 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import "./action-panel.css";
 
 export function ActionPanel({
+  focusRef,
   titleId,
   title,
   className,
   children,
 }: {
+  focusRef?: Ref<HTMLElement>;
   titleId: string;
   title: ReactNode;
   className?: string;
@@ -14,6 +16,8 @@ export function ActionPanel({
 }) {
   return (
     <section
+      ref={focusRef}
+      tabIndex={focusRef ? -1 : undefined}
       className={className ? `action-panel ${className}` : "action-panel"}
       aria-labelledby={titleId}
     >

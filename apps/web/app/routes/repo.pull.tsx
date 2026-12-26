@@ -72,7 +72,7 @@ import {
   shownStack,
   withReadiness,
 } from "../lib/stacks.js";
-import { stackAction } from "../lib/stacks.server.js";
+import { freshLandKeys, stackAction } from "../lib/stacks.server.js";
 import { isMetaIntent, META_DONE } from "../lib/subject-meta.js";
 import { metaCall } from "../lib/subject-meta.server.js";
 import { pageUrl } from "../lib/target.js";
@@ -171,42 +171,52 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   // Each layer's readiness costs what a status read of each does: only when asked for.
   const requested = url.searchParams.get(STACK_READINESS) === "readiness";
   const judged = open && requested;
-  const [session, [comments, reviews, repo], readiness, stacked, stackJudged, checkRuns, statuses] =
-    await Promise.all([
-      checkingSession,
-      independent,
-      open
-        ? optionalRead(() => apiCall<PullStatus>(context, request, "GET", `${api}/status`))
-        : null,
-      open
-        ? optionalRead(() => apiCall<StackSummary>(context, request, "GET", `${api}/stack/summary`))
-        : null,
-      judged
-        ? optionalRead(() => apiCall<StackReadiness>(context, request, "GET", `${api}/stack`))
-        : null,
-      optionalRead(() =>
-        apiCall<CheckRunsPage>(
-          context,
-          request,
-          "GET",
-          `${repoApi}/commits/${head}/check-runs?per_page=100`,
-        ),
+  const readLand = () =>
+    optionalRead(() => apiCall<StackLand>(context, request, "GET", `${api}/stack/land`));
+  const [
+    session,
+    [comments, reviews, repo],
+    readiness,
+    stacked,
+    stackJudged,
+    mergedLand,
+    checkRuns,
+    statuses,
+  ] = await Promise.all([
+    checkingSession,
+    independent,
+    open ? optionalRead(() => apiCall<PullStatus>(context, request, "GET", `${api}/status`)) : null,
+    open
+      ? optionalRead(() => apiCall<StackSummary>(context, request, "GET", `${api}/stack/summary`))
+      : null,
+    judged
+      ? optionalRead(() => apiCall<StackReadiness>(context, request, "GET", `${api}/stack`))
+      : null,
+    pull.merged ? readLand() : null,
+    optionalRead(() =>
+      apiCall<CheckRunsPage>(
+        context,
+        request,
+        "GET",
+        `${repoApi}/commits/${head}/check-runs?per_page=100`,
       ),
-      optionalRead(() =>
-        apiCall<CombinedStatus>(
-          context,
-          request,
-          "GET",
-          `${repoApi}/commits/${head}/status?per_page=100`,
-        ),
+    ),
+    optionalRead(() =>
+      apiCall<CombinedStatus>(
+        context,
+        request,
+        "GET",
+        `${repoApi}/commits/${head}/status?per_page=100`,
       ),
-    ]);
+    ),
+  ]);
   const stack = stacked?.state === "read" ? shownStack(stacked.body) : null;
   const active = stackJudged?.state === "read" ? stackJudged.body.land : null;
   const latest =
-    !active && (requested || (stacked?.state === "read" && stacked.body.land))
-      ? await optionalRead(() => apiCall<StackLand>(context, request, "GET", `${api}/stack/land`))
-      : null;
+    mergedLand ??
+    (!active && (requested || (stacked?.state === "read" && stacked.body.land))
+      ? await readLand()
+      : null);
   const land = active ?? (latest?.state === "read" ? latest.body : null);
   // Readiness is read once, when asked for: paging the timeline does not read it again.
   const browsed = new URL(url);
@@ -304,7 +314,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     status,
     stack,
     land,
-    landKeys: land && { resume: crypto.randomUUID(), abort: crypto.randomUUID() },
+    landKeys: land && freshLandKeys(),
     stackReadiness:
       !judged || !stack
         ? null
@@ -358,12 +368,21 @@ export async function action(
   const { request, context, params } = args;
   assertSameOrigin(request);
   const form = await readForm(request, PULL_FORM_MAX_BYTES);
+  const intent = field(form, "intent");
   const refused = await viewerRefusal(context, request, form);
+  switch (intent) {
+    case "stack-preview":
+    case "stack-start":
+    case "stack-resume":
+    case "stack-abort":
+      return {
+        stack: refused ? { error: refused } : await stackAction(context, request, params, form),
+      };
+  }
   if (refused) return { error: refused };
   const api = pullApiOf(params);
   const patch = (body: Record<string, unknown>, intent: string, fallback: string) =>
     send(context, request, "PATCH", api, body, intent, fallback);
-  const intent = field(form, "intent");
   // Labels, assignees, the milestone and the lock, through its number as an issue's are.
   if (isMetaIntent(intent) && intent !== "delete-issue") {
     const call = metaCall(
@@ -383,11 +402,6 @@ export async function action(
     );
   }
   switch (intent) {
-    case "stack-preview":
-    case "stack-start":
-    case "stack-resume":
-    case "stack-abort":
-      return { stack: await stackAction(context, request, params, form) };
     case "comment": {
       const body = rawField(form, "body");
       if (!body.trim()) return { error: "Write a comment first." };

@@ -388,9 +388,9 @@ When `state` is `paused`, inspect `pause.reason` and `detail`. For example, a la
 { "owner": "ada", "repo": "app", "pull_number": "<PR2>", "resume": true, "expected_land_id": "<LAND_ID>", "expected_revision": 4, "idempotency_key": "land-widgets-resume-1" }
 ```
 
-For `head_drift`, review `pause.observed_head_sha` first. Only after accepting that commit, include its SHA as `accept_head_sha` in the resume request. Use a fresh key for each new request and reuse it only to retry that same request.
+For `head_drift`, review `pause.observed_head_sha` first. Only after accepting that commit, include its SHA as `accept_head_sha` in the resume request. If the pause revision changed, resume returns `409 stale`. Read the land again and inspect the current pause before resuming. Use a fresh key for each new request and reuse it only to retry that same request.
 
-To stop the land, call `abort_stack_land` with the saved ID. On `409 land_changed`, `land_finished`, or `stale`, read progress again before acting.
+To stop the land, call `abort_stack_land` with the saved ID. If abort returns `409 merge_in_progress`, wait for the rebase merge to finish and check progress before trying again with a fresh key. For either resume or abort, read progress again on `409 land_changed` or `land_finished`.
 
 ```json
 { "owner": "ada", "repo": "app", "pull_number": "<PR2>", "expected_land_id": "<LAND_ID>", "idempotency_key": "land-widgets-abort-1" }
