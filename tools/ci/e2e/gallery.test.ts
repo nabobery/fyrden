@@ -11,7 +11,7 @@ import { access, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { BrowserContextOptions, Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { highlighted, pullFilesDrawn, settle, stackShown } from "./gallery-drawn.js";
+import { highlighted, pullFilesDrawn, repoHomeDrawn, settle, stackShown } from "./gallery-drawn.js";
 import {
   type Atlas,
   BLOB_PATH,
@@ -92,7 +92,7 @@ const SCREENS: readonly Screen[] = [
     title: () => IN_REPO,
     signedIn: true,
     forcedColors: true,
-    drawn: highlighted,
+    drawn: repoHomeDrawn,
   },
   {
     name: "blob",

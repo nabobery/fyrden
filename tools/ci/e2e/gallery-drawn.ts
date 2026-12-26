@@ -1,6 +1,7 @@
 // When a page of the seeded `ada/atlas` is drawn enough to capture: what the screenshot
 // gallery and the README's screenshots (tools/demo) wait for.
 import type { Locator, Page } from "@playwright/test";
+import { REPO_DESCRIPTION } from "./gallery-fixture.js";
 import { FILE_VIEW_SETTLED_MS, see } from "./web-stack.js";
 
 const highlightedDiffs = (page: Page, within: Page | Locator = page) =>
@@ -10,6 +11,12 @@ const highlightedDiffs = (page: Page, within: Page | Locator = page) =>
 
 export const highlighted = (page: Page) =>
   see(page.locator(".markdown pre > code span").first()).toBeAttached();
+
+/** The repository home: its README highlighted and its seeded description in the About box. */
+export async function repoHomeDrawn(page: Page): Promise<void> {
+  await see(page.getByText(REPO_DESCRIPTION, { exact: true })).toBeVisible();
+  await highlighted(page);
+}
 
 export const stackShown = (page: Page) =>
   see(page.getByRole("navigation", { name: "Stack" })).toBeVisible();

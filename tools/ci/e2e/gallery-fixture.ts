@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { createDpopKey, exchangeToken } from "@fyrden/sdk";
+import { createDpopKey, exchangeToken, type InputOf } from "@fyrden/sdk";
 import { eventually, mcpClient } from "./forge.js";
 import type { WebStack } from "./web-stack.js";
 
@@ -108,14 +108,16 @@ export interface PushedAtlas {
   ): Promise<void>;
 }
 
+export const REPO_DESCRIPTION = "A small map-tile service for demos";
+
 /**
  * Creates and pushes `ada/atlas`, the same commits on every run, and opens a pull request.
  */
 export async function pushAtlas(stack: WebStack): Promise<PushedAtlas> {
   await stack.rest("POST", "/user/repos", {
     name: REPO,
-    description: "A small map-tile service for demos",
-  });
+    description: REPO_DESCRIPTION,
+  } satisfies InputOf<"repos.create">);
   const { token: gitToken } = await stack.rest<{ token: string }>("POST", "/user/git-tokens", {});
   const remote = `http://x-access-token:${gitToken}@127.0.0.1:${stack.port}/${OWNER}/${REPO}.git`;
   const work = join(stack.scratch, "atlas");

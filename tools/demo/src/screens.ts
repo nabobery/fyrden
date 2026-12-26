@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { highlighted, pullFilesDrawn, stackShown } from "../../ci/e2e/gallery-drawn.js";
+import { pullFilesDrawn, repoHomeDrawn, stackShown } from "../../ci/e2e/gallery-drawn.js";
 import { type Atlas, OPEN_PULL_TITLE, OWNER, REPO } from "../../ci/e2e/gallery-fixture.js";
 import { see } from "../../ci/e2e/web-stack.js";
 import type { ScreenshotName } from "./contract.js";
@@ -26,7 +26,7 @@ export const SCREENS: readonly Screen[] = [
     signedIn: true,
     path: () => R,
     title: () => IN_REPO,
-    drawn: highlighted,
+    drawn: repoHomeDrawn,
     maxHeight: 1500,
   },
   {

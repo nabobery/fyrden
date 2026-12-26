@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { OWNER, REPO } from "../../ci/e2e/gallery-fixture.js";
+import { OWNER, REPO, REPO_DESCRIPTION } from "../../ci/e2e/gallery-fixture.js";
 import { see, visit, type WebStack } from "../../ci/e2e/web-stack.js";
 import { agentSession, listToolNames, toolCountFor } from "../terminal/agent.ts";
 import { type PaneLine, paneHtml, paneSay, stage } from "./stage.js";
@@ -190,7 +190,7 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
       paneHtml(`${AGENT} · MCP`, `delegated by ${OWNER} · ${SCOPES.join(" ")} · ${OWNER}/${REPO}`),
     );
     await visit(page, `${stack.origin}/${OWNER}/${REPO}`);
-    await see(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+    await see(page.getByText(REPO_DESCRIPTION, { exact: true })).toBeVisible();
 
     const browserFrames = await capture(page, join(work, "browser"), {
       width: width * scale,
