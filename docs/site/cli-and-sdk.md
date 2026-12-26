@@ -40,6 +40,7 @@ Which host and token a command uses:
 | `fyrden issue` | `list`, `view`, `create`, `edit`, `close`, `reopen`, `comment` |
 | `fyrden ci` | `list`, `view`, `cancel`, `rerun`, `logs` |
 | `fyrden auth` | `login`, `status`, `logout`, `hosts` |
+| `fyrden skills` | `install` (writes the bundled `SKILL.md` to `~/.claude/skills/fyrden` or `--dir`) |
 
 `fyrden <group> --help` lists the group's subcommands, and `fyrden <group> <subcommand> --help` shows that subcommand's usage and flags. Every subcommand takes:
 

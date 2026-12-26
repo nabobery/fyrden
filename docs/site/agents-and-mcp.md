@@ -149,4 +149,9 @@ To follow the activity feed, call `sync_feed` and pass its `head_cursor` as `sin
 
 Where an operator has turned live hints on, a caller with its own token can also use `subscriptions/listen` on its feed URI to be told when to read again. Delegated tokens are not offered this and poll instead. See [Live hints](../operations/limits.md#live-hints-off-unless-turned-on).
 
-The MCP server's limits, including measured `tools/list` sizes per credential, are in [MCP server](../operations/limits.md#mcp-server).
+The MCP server's limits, including measured `tools/list` sizes per credential, are in [MCP server](../operations/limits.md#mcp-server). For deployments that opt in to unauthenticated `get_repo` calls on public repositories, see [Public repositories](public-repositories.md#what-anonymous-users-can-and-cannot-do).
+
+## Recipes and agent skill
+
+- [Agent recipes](agent-recipes.md) walks through least-privilege grants, opening a stacked pull request, compare-and-set issue claiming and landing a stack over MCP and REST.
+- Run `fyrden skills install` to install Fyrden's bundled `SKILL.md` for coding agents; see [CLI and SDK](cli-and-sdk.md).

@@ -9,14 +9,15 @@ Fyrden is in early development. There is no 1.0 release, and breaking changes ar
 ## What is built
 
 - Git over HTTPS (smart HTTP, protocol v2 for fetch and clone), including shallow clones and a chunked upload path for large pushes. See [Git access](git-access.md).
-- Repositories, forks, organizations, teams and collaborator roles. See [Repositories](repositories.md).
+- Repositories, forks, organizations, teams, collaborator roles and public or private visibility with opt-in anonymous reads and clones. See [Repositories](repositories.md) and [Public repositories](public-repositories.md).
 - Rulesets that protect branches and tags at push time and at merge time.
-- Pull requests with code review, line comments, suggestions, conflict resolution in the browser or through the API, and merge, squash and rebase merges. See [Pull requests and reviews](pull-requests.md).
+- Pull requests with code review, a merge readiness card (`pulls.status.get`), line comments, suggestions, structured conflict data and browser conflict resolution, and merge, squash and rebase merges. See [Pull requests and reviews](pull-requests.md).
+- Stacked pull requests with `stacks.*` operations, a durable background land executor and a stack strip in the web UI. See [Stacked pull requests](stacked-pull-requests.md).
 - Issues, labels, milestones, releases, webhooks, issue and repository search, and an activity feed.
 - CI that runs GitHub Actions workflow files on self-hosted runners. See [what it accepts](../ci/compatibility.md) and [Self-hosted runners](../ci/runners.md).
-- Agents with their own tokens, delegation grants from users, and an MCP server. See [Agents and MCP](agents-and-mcp.md).
+- Agents with their own tokens, delegation grants from users, an MCP server (`2026-07-28`), per-repository `llms.txt` and Markdown twins, and a versioned `SKILL.md` installed via `fyrden skills install`. See [Agents and MCP](agents-and-mcp.md) and [Agent recipes](agent-recipes.md).
 - A REST API described by an OpenAPI document at `/api/openapi.json`, a TypeScript SDK and a command-line client. See [CLI and SDK](cli-and-sdk.md).
-- A web UI. People sign in with a personal access token the first time, then add a passkey.
+- A web UI with built-in documentation served at `/docs`. People sign in with a personal access token the first time, then add a passkey.
 
 ## What is not built
 

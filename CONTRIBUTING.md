@@ -37,6 +37,26 @@ There is no CLA.
 4. Open a pull request that explains what changed and why. CI must be green and
    a maintainer must approve it.
 
+## Where to start
+
+New contributors can start with issues labelled `good first issue` or
+`help wanted` on GitHub, or pick a self-contained area:
+
+- **Documentation (`docs/site/`):** improve guides, fix broken or outdated
+  examples, and keep pages aligned with `main`. Run
+  `pnpm --filter @fyrden/web exec vitest run test/docs.test.ts` to verify links
+  and headings.
+- **User CLI (`packages/cli/src/commands/`):** add flags or subcommands backed
+  by existing `@fyrden/sdk` operations (for example, stack commands).
+- **Web UI (`apps/web/app/`):** polish existing routes and accessibility,
+  covered by component tests in `apps/web/test/`.
+- **Core Git and domain logic (`packages/git-core/`, `packages/domain/`):**
+  pure TypeScript packages with fast unit tests and no Cloudflare imports;
+  write a failing test first as `AGENTS.md` requires.
+
+Before opening a pull request for a new feature, open an issue or comment on an
+existing one so maintainers can confirm the scope.
+
 ## Development setup
 
 - Node 24 (see `.nvmrc`) and pnpm 12 (`corepack enable`; the exact version is pinned in `package.json`).
