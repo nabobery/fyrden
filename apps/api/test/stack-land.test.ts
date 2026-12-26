@@ -1531,6 +1531,36 @@ describe("stack lands started from what was previewed", () => {
     expect((await preview(one)).plan?.above).toBeNull();
   });
 
+  it("refuses a dry run as a changed plan when the layer it lands up to merges as it is read", async () => {
+    const [one] = await threeLayers();
+    const restore = duringRead(one, () =>
+      api("PUT", `${path}/pulls/${one}/merge`, owner.token, {}),
+    );
+    try {
+      expect(await land(one, { up_to_pull: one, dry_run: true })).toMatchObject({
+        status: 409,
+        body: { code: "plan_changed" },
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("answers a dry run at the heads it read when a layer is pushed after it is read", async () => {
+    const [one] = await threeLayers();
+    const read = (await pull(one)).head.sha;
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackHooks.afterStatusRead = async (number) => {
+        if (number !== one) return;
+        r.stackHooks = {};
+        await commitOn("a", [{ path: "after.txt", content: "after\n" }], "Push after the read");
+      };
+    });
+    const previewed = await preview(one);
+    expect(previewed.plan?.layers[0]).toEqual({ number: one, head_sha: read });
+    expect((await pull(one)).head.sha).not.toBe(read);
+  });
+
   it("answers the merge methods the trunk's rules allow, whichever layer is asked", async () => {
     const [, two] = await threeLayers();
     const made = await api("POST", `${path}/rulesets`, owner.token, {

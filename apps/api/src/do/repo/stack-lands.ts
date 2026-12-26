@@ -516,14 +516,18 @@ export class StackLands {
     if (guarded && (await stackLandPlanDigest(identity)) !== input.expectedPlanDigest)
       return PLAN_CHANGED;
     const planned = await this.#plan(found.trunk, found.merged, found.layers, input);
-    if (!planned.ok) return guarded && this.#movedFrom(preimage, input) ? PLAN_CHANGED : planned;
+    // A dry run answers one stack's layout: a retarget or a layer opened or closed while its
+    // layers were read would pair this order of layers with heads from another. A push alone
+    // does not, so its plan stands with the heads and readiness read together.
+    const reshaped = () => this.#movedFrom(layoutPreimage(identity), input, layoutPreimage);
+    if (!planned.ok) {
+      const moved = guarded ? this.#movedFrom(preimage, input) : input.dryRun && reshaped();
+      return moved ? PLAN_CHANGED : planned;
+    }
     const { plan, preview, readiness, state, headVersions } = planned.value;
     if (guarded && !plannedAt(plan, identity)) return PLAN_CHANGED;
-    const shown = atPlannedHeads(identity, plan);
-    // A dry run's digest must name one stack as it was: a retarget or a layer opened or closed
-    // while its layers were read would pair this order of layers with heads from another.
-    if (state === null && this.#movedFrom(stackLandPlanPreimage(shown), input)) return PLAN_CHANGED;
-    const digest = await stackLandPlanDigest(shown);
+    if (state === null && reshaped()) return PLAN_CHANGED;
+    const digest = await stackLandPlanDigest(atPlannedHeads(identity, plan));
     const reapproval = this.deps.approvalsLostOnPush(plan.trunk)
       ? [...plan.layers.slice(1), ...(plan.above ? [plan.above] : [])].map((l) => l.number)
       : [];
@@ -1542,9 +1546,13 @@ export class StackLands {
       .one().n;
   }
 
-  #movedFrom(preimage: string, input: StackLandInput): boolean {
+  #movedFrom(
+    expected: string,
+    input: StackLandInput,
+    preimageOf: (identity: StackLandPlanIdentity) => string = stackLandPlanPreimage,
+  ): boolean {
     const now = this.#landable(input.number);
-    return now.kind !== "stack" || stackLandPlanPreimage(planIdentity(now, input)) !== preimage;
+    return now.kind !== "stack" || preimageOf(planIdentity(now, input)) !== expected;
   }
 
   #landable(number: number): ReturnType<typeof resolveLandableStack> {
@@ -1665,6 +1673,13 @@ function plannedAt(
   return [...plan.layers, ...(plan.above ? [plan.above] : [])].every(
     (l) => heads.get(l.number) === l.expectedHeadSha,
   );
+}
+
+function layoutPreimage(identity: StackLandPlanIdentity): string {
+  return stackLandPlanPreimage({
+    ...identity,
+    layers: identity.layers.map((l) => ({ ...l, headSha: "" })),
+  });
 }
 
 /** The identity with each layer at the head the plan read for it, which may be newer. */
