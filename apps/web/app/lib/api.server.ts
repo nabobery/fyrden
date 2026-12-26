@@ -7,7 +7,8 @@ import { pageUrl } from "./target.js";
  * fyrden-api's REST API as the web UI's server calls it: through the
  * service binding, as the signed-in user (the browser's session cookie,
  * with the header that marks a session credential; no cross-site page can
- * send that header).
+ * send that header), or, for a browser without the session cookie, with no
+ * credential (an anonymous read, where the deployment serves them).
  */
 
 export interface ApiResult<T> {
@@ -27,11 +28,12 @@ function binding(context: Readonly<RouterContextProvider>): Fetcher {
   return context.get(cloudflareContext).env.API as unknown as Fetcher;
 }
 
-/** The headers every call carries: the session, and the client's address (for rate limits). */
+/** The headers every call carries: the session when there is one, and the client's address (for rate limits). */
 function forwarded(request: Request): Headers {
-  const headers = new Headers({ "X-Fyrden-Session": "1", Accept: "application/json" });
+  const headers = new Headers({ Accept: "application/json" });
   const cookie = request.headers.get("Cookie");
   if (cookie) headers.set("Cookie", cookie);
+  if (sessionCookieHeader(request) !== null) headers.set("X-Fyrden-Session", "1");
   const client = request.headers.get("CF-Connecting-IP");
   if (client) headers.set("CF-Connecting-IP", client);
   return headers;
@@ -238,12 +240,27 @@ export async function apiGet<T>(
 
 /** A call's body when it succeeded; signed out, a redirect to sign in; else its status. */
 export function bodyOf<T>(result: ApiResult<T>, request: Request): T {
-  if (result.status === 401) throw redirect(signInUrl(request));
+  if (asksToSignIn(result, request)) throw redirect(signInUrl(request));
   if (result.status >= 400) {
     const problem = result.body as unknown as Problem | null;
     throw data(problem?.detail ?? "Not found", { status: result.status });
   }
   return result.body;
+}
+
+/**
+ * Whether `result` sends the visitor to sign in: a 401, or, for a browser
+ * without the session cookie, the API's 404 for a repository it does not
+ * show (a private one and a missing one alike), as it was before anonymous
+ * reads showed signed-out visitors public repositories.
+ */
+export function asksToSignIn(result: ApiResult<unknown>, request: Request): boolean {
+  if (result.status === 401) return true;
+  return (
+    result.status === 404 &&
+    sessionCookieHeader(request) === null &&
+    (result.body as Problem | null)?.code === "repo_not_found"
+  );
 }
 
 export interface SessionUser {

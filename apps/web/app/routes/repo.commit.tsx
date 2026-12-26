@@ -55,10 +55,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
               : { state: "refused", detail: "The branch moved while this page loaded: reload it." }
           : listed.status === 422 && problemCode(listed.body) === "invalid_cursor"
             ? { state: "stale-cursor" }
-            : {
-                state: "refused",
-                detail: problemDetail(listed.body, "The changes can't be listed."),
-              };
+            : listed.status === 401
+              ? { state: "refused", detail: "Sign in to see this commit's changes." }
+              : {
+                  state: "refused",
+                  detail: problemDetail(listed.body, "The changes can't be listed."),
+                };
   return {
     repo,
     commit: shown,

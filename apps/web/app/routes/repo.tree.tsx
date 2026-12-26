@@ -4,6 +4,7 @@ import { FileFinder } from "../components/file-finder.js";
 import { Listing } from "../components/listing.js";
 import { branchOf, RefSwitcher } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
+import { useViewer } from "../components/run-ui.js";
 import { apiCall, bodyOf, type Problem } from "../lib/api.server.js";
 import { readRefChoices } from "../lib/refs.server.js";
 import { readRepoHeading } from "../lib/repo-heading.server.js";
@@ -57,6 +58,7 @@ export default function Tree({ loaderData }: Route.ComponentProps) {
     `/${owner}/${repo}/tree/${encodeURIComponent(name)}${path ? `/${encodePath(path)}` : ""}`;
   const here = treeAt(ref);
   const branch = branchOf(ref, refs, heading.defaultBranch);
+  const viewer = useViewer();
   return (
     <main>
       <RepoHeader repo={heading} active="code" />
@@ -74,7 +76,7 @@ export default function Tree({ loaderData }: Route.ComponentProps) {
         </div>
         <div className="code-toolbar-actions">
           <FileFinder owner={owner} repo={repo} gitRef={ref} />
-          {branch !== null && (
+          {branch !== null && viewer !== null && (
             <Link
               className="button"
               to={`/${owner}/${repo}/edit/${encodeURIComponent(branch)}/${encodePath(path)}?new=1`}

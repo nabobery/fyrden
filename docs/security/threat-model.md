@@ -61,15 +61,24 @@ flowchart LR
 ### Anonymous reads
 
 By default every operation, git request and MCP call needs a credential. A
-self-hosted deployment may serve public repositories to clients with none
-(`FYRDEN_ANONYMOUS_READS` for one repository's summary through the API,
-`FYRDEN_ANONYMOUS_GIT` for git fetch and clone; the summary also as MCP's
-`get_repo`, alone in an anonymous `tools/list`; see
+deployment may serve public repositories to clients with none
+(`FYRDEN_ANONYMOUS_READS` for the public reads through the REST API, which
+the web UI uses for signed-out visitors, `FYRDEN_ANONYMOUS_GIT` for git
+fetch and clone; the summary also as MCP's `get_repo`, alone in an
+anonymous `tools/list`; see
 [Anonymous reads](../operations/limits.md#anonymous-reads)). An anonymous
-caller is its own kind of caller (`OpCaller`), never a made-up token: it
-reaches only the handlers written for it, and no check meant for a token
-runs on its behalf. A request with any credential, valid or not, is never
-anonymous. The client address's limit comes before any storage read; the
+caller is its own kind of caller (`OpCaller`). The repository summary has a
+handler written for it. Every other anonymous read is a `publicRead`
+operation's own handler run as a public reader (`asPublicReader`): a
+credential record whose id names no principal, so it holds no role
+anywhere, with read scopes only, so no write is ever authorized for it. The
+handler's own checks decide what it sees, and the executor lets an answer
+out, a refusal included, only when the handler admitted the repository as a
+public read that still stands; any other outcome, an error before admission
+included, answers as a missing repository. Opening an operation to
+anonymous callers is therefore the decision to mark it `publicRead`, which
+also opens it to signed-in callers with no role. A request with any
+credential, valid or not, is never anonymous. The client address's limit comes before any storage read; the
 repository object decides, per request, whether the repository is public,
 so making it private refuses anonymous callers at once whatever the
 directory cache holds. A git fetch read only because the repository is
@@ -79,8 +88,10 @@ it reads the refs and packs and after negotiation. Private and missing
 repositories answer alike, also when the object cannot answer. Anonymous
 answers are `no-store`. The Markdown twins and `llms.txt` (see
 [Markdown twins](../operations/limits.md#markdown-twins-and-llmstxt)) show
-an anonymous caller, and a signed-in one with no role, only what anonymous
-`repos.get` shows, and nothing of issues or pull requests. Anonymous reads
+an anonymous caller only what anonymous `repos.get` shows, and nothing of
+issues or pull requests; a signed-in one with no role also gets the issue
+and pull request twins of a public repository, since their operations are
+public reads. Anonymous reads
 are billed to the owner the object names at admission. The limit counts per Cloudflare location,
 so it is no cap on the deployment's spend.
 

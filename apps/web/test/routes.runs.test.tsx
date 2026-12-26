@@ -52,7 +52,7 @@ const base = {
 
 const load = (context: unknown, path: string, params: Record<string, string> = {}) =>
   actionsLoader({
-    request: new Request(`${ORIGIN}${path}`),
+    request: new Request(`${ORIGIN}${path}`, { headers: { Cookie: "__Host-fyrden_session=s" } }),
     context,
     params: { owner: "acme", repo: "web", ...params },
   } as never);

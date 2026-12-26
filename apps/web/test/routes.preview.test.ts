@@ -16,7 +16,9 @@ const URL_PATH = "/ada/demo/preview/main/a.png/";
 
 function get(answer: () => Response, path = URL_PATH) {
   const { context, calls } = fakeApi(answer);
-  const request = new Request(`${ORIGIN}${path}`, { headers: { Cookie: "s=viewer" } });
+  const request = new Request(`${ORIGIN}${path}`, {
+    headers: { Cookie: "__Host-fyrden_session=s" },
+  });
   const response = loader({
     request,
     context,
@@ -66,7 +68,7 @@ describe("an image's bytes", () => {
     const call = calls[0];
     expect(new URL(call?.url ?? "").pathname).toBe("/api/repos/ada/demo/raw/a.jpg");
     expect(new URL(call?.url ?? "").searchParams.get("ref")).toBe("main");
-    expect(call?.headers.get("Cookie")).toBe("s=viewer");
+    expect(call?.headers.get("Cookie")).toBe("__Host-fyrden_session=s");
     expect(call?.headers.get("X-Fyrden-Session")).toBe("1");
   });
 

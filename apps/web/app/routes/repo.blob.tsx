@@ -8,7 +8,8 @@ import { GoToLine, NumberedFile } from "../components/file-view.js";
 import { Markdown } from "../components/markdown.js";
 import { branchOf, RefSwitcher } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
-import { apiCall, bodyOf, type Problem } from "../lib/api.server.js";
+import { useViewer } from "../components/run-ui.js";
+import { apiCall, asksToSignIn, bodyOf, type Problem, signInUrl } from "../lib/api.server.js";
 import { countOf } from "../lib/counts.js";
 import { type FileState, fileState, gotoTarget, rawBytesUrl } from "../lib/file-view.js";
 import { dirOf } from "../lib/markdown-place.js";
@@ -79,6 +80,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     "GET",
     `${base}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`,
   );
+  if (asksToSignIn(answer, request)) throw redirect(signInUrl(request));
   const readHeading = () => readRepoHeading(context, request, params.owner, params.repo);
   // A commit that deleted a file links here from its history, so this page leads back to it.
   if (answer.status === 404) {
@@ -159,6 +161,7 @@ const MESSAGES: Partial<Record<FileState["state"], string>> = {
 };
 
 export default function Blob({ loaderData }: Route.ComponentProps) {
+  const viewer = useViewer();
   if (loaderData.kind === "missing") {
     const { heading, refs, owner, repo, ref, path } = loaderData;
     const history = `/${owner}/${repo}/commits/${encodeURIComponent(ref)}/${encodePath(path)}`;
@@ -258,6 +261,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
             </a>
           )}
           {branch !== null &&
+            viewer !== null &&
             (file.state === "text" || file.state === "markdown" || file.state === "empty") && (
               <Link
                 className="button"

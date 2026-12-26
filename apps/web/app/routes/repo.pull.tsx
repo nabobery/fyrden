@@ -17,6 +17,7 @@ import {
 } from "../components/pull-timeline.js";
 import { Reactions } from "../components/reactions.js";
 import { ReviewForm } from "../components/review-form.js";
+import { SignInPrompt } from "../components/sign-in-prompt.js";
 import { StackStrip } from "../components/stack-strip.js";
 import { SubjectSidebar } from "../components/subject-sidebar.js";
 import {
@@ -26,6 +27,7 @@ import {
   bodyOf,
   checkSession,
   readForm,
+  signInUrl,
 } from "../lib/api.server.js";
 import type { CheckRunsPage, CombinedStatus } from "../lib/checks.js";
 import { optionalRead } from "../lib/checks.server.js";
@@ -273,6 +275,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     viewer: session.state === "signed-in" ? session.user.id : null,
     viewerHandle: session.state === "signed-in" ? session.user.handle : null,
     viewerKnown: session.state !== "unknown",
+    signIn: signInUrl(request),
     body: pull.body,
     timeline: inOrder(items),
     commentPages: fromPermalink(
@@ -736,6 +739,9 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
             <MergeOutcome pull={pull} />
           )}
 
+          {loaderData.viewerKnown && viewer === null && (
+            <SignInPrompt signIn={loaderData.signIn} to="to join this conversation." />
+          )}
           {writable && (converse || showState) && (
             <section className="composer" aria-labelledby="composer-title">
               <h2 id="composer-title" className="composer-title">
