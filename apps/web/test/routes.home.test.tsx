@@ -62,6 +62,19 @@ describe("a new repository", () => {
     });
   });
 
+  it("creates the repository with its description in one request", async () => {
+    const { context, calls } = fakeApi(() =>
+      json({ owner: "ada", name: "demo", description: "A demo" }, 201),
+    );
+    const request = formPost("/", { name: " demo ", description: " A demo " });
+    const answer = (await action({ request, context, params: {} } as never)) as Response;
+    expect(answer.headers.get("Location")).toBe("/ada/demo");
+    const sent = await Promise.all(
+      calls.map(async (call) => [call.method, new URL(call.url).pathname, await call.json()]),
+    );
+    expect(sent).toEqual([["POST", "/api/user/repos", { name: "demo", description: "A demo" }]]);
+  });
+
   it("asks for repositories without ?new=1, and keeps it out of the page links", async () => {
     const { context, calls } = fakeApi((request) => {
       const path = new URL(request.url).pathname;

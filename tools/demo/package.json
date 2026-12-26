@@ -1,0 +1,25 @@
+{
+  "name": "@fyrden/demo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Rebuilds the README's images, demo video and terminal recordings in docs/assets from the seeded demo stack.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "assets": "vitest run -c vitest.assets.config.ts",
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "devDependencies": {
+    "@fyrden/ci-tools": "workspace:*",
+    "@fyrden/sdk": "workspace:*",
+    "@modelcontextprotocol/client": "catalog:",
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "@vitest/coverage-istanbul": "catalog:",
+    "sharp": "0.35.5",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

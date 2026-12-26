@@ -43,13 +43,10 @@ export async function action({ request, context }: Route.ActionArgs) {
   const description = String(form.get("description") ?? "").trim();
   const made = await apiCall<Repo & { detail?: string }>(context, request, "POST", "/user/repos", {
     name,
+    ...(description && { description }),
   });
   if (made.status !== 201)
     return { error: made.body.detail ?? "The repository was not created.", name, description };
-  if (description)
-    await apiCall(context, request, "PATCH", `/repos/${made.body.owner}/${made.body.name}`, {
-      description,
-    });
   return redirect(`/${made.body.owner}/${made.body.name}`);
 }
 

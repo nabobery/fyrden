@@ -64,6 +64,7 @@ export async function generateRepoOperation(
   const identity = await commitIdentityOf(ctx);
   const created = await createRepository(env, made.owner, input.name, {
     ...made,
+    description: input.description,
     requestId: ctx.requestId,
     metrics,
     templateId: template.id,

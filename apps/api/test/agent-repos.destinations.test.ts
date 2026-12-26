@@ -235,6 +235,9 @@ describe("repositories agents create across accounts", () => {
     expect(
       await generateFrom(ownTemplate, agent.delegated, { owner: owner.handle.toUpperCase() }),
     ).toMatchObject({ status: 201, body: { owner: owner.handle } });
+    expect(
+      await generateFrom(ownTemplate, agent.delegated, { description: " From the template " }),
+    ).toMatchObject({ status: 201, body: { description: "From the template" } });
   });
 
   it("stay within the agent's owner's rights in the user's own account too", async () => {

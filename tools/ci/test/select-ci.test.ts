@@ -62,6 +62,10 @@ const workspace: PackageReads[] = [
   },
   { name: "@fyrden/cli", reads: ["packages/cli/src/index.ts"] },
   {
+    name: "@fyrden/demo",
+    reads: ["tools/demo/src/screens.ts", "tools/demo/test/contract.test.ts"],
+  },
+  {
     name: "@fyrden/domain",
     reads: [...source.domain, "packages/domain/test/ci/cron.test.ts"],
   },
@@ -79,6 +83,7 @@ const workspace: PackageReads[] = [
     reads: [
       ...source.web,
       "apps/web/test/home.test.tsx",
+      "docs/assets/social-preview.png",
       "apps/api/src/http/body.ts",
       "apps/api/test/fixtures/ci-sealed-box/sealed-box.json",
       ...source.adapters,
@@ -122,6 +127,33 @@ describe("selectCi", () => {
     const selection = select({ paths: ["docs/testing.md", "docs/operations/ci.md"] });
     expect(selection).toMatchObject(NO_JOBS);
     expect(selection.reason).toMatch(/documentation only/);
+  });
+
+  it("runs the demo's own tests alone for a change to the demo pipeline", () => {
+    const selection = select({ paths: ["tools/demo/src/screens.ts"] });
+    expect(selection).toMatchObject({ ...NO_JOBS, coveragePackages: ["@fyrden/demo"] });
+  });
+
+  it("runs static checks alone for the README's images, which no test reads", () => {
+    const selection = select({
+      paths: [
+        "docs/assets/hero.gif",
+        "docs/assets/screenshot-docs-dark.png",
+        "docs/assets/logo.svg",
+      ],
+    });
+    expect(selection).toMatchObject(NO_JOBS);
+  });
+
+  it("runs the web package's jobs for the social preview its build bundles", () => {
+    const selection = select({ paths: ["docs/assets/social-preview.png"] });
+    expect(selection).toMatchObject({ coveragePackages: ["@fyrden/web"], e2e: true, api: false });
+  });
+
+  it("runs every job when an asset is deleted", () => {
+    expectEverything(
+      select({ paths: ["docs/assets/hero.gif"], deletedPaths: ["docs/assets/hero.gif"] }),
+    );
   });
 
   it.each([
@@ -287,7 +319,7 @@ describe("selectCi", () => {
     const selection = select({ paths: ["packages/domain/src/index.ts"] });
     expect(selection).toMatchObject({ ...ALL_JOBS, shuffleAdapters: true });
     expect(selection.coveragePackages).toEqual(
-      names.filter((name) => !["@fyrden/api", "@fyrden/cli"].includes(name)),
+      names.filter((name) => !["@fyrden/api", "@fyrden/cli", "@fyrden/demo"].includes(name)),
     );
   });
 
