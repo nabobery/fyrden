@@ -12,7 +12,11 @@ const FILLER = 100;
 interface World {
   readonly users: Set<string>;
   readonly description: string;
-  readonly collaborators: Set<string>;
+  visibility: "public" | "private";
+  /** Whether the default branch has a commit. */
+  readonly committed: boolean;
+  /** Each collaborator's role, by handle. */
+  readonly collaborators: Map<string, string>;
 }
 
 const json = (body: unknown, status = 200) =>
@@ -58,7 +62,7 @@ function fakeApi(world: World) {
     if (route === `GET /repos/${DEMO.org}/${DEMO.repo}`)
       return json({
         description: world.description,
-        visibility: "public",
+        visibility: world.visibility,
         default_branch: "main",
       });
     if (route === `GET /repos/${DEMO.org}/${DEMO.repo}/collaborators`)
@@ -66,17 +70,23 @@ function fakeApi(world: World) {
         url,
         "collaborators",
         fillers((i) => ({ id: `usr_f${i}`, login: `filler-${i}`, permission: "pull" })),
-        [...world.collaborators].map((login) => ({
+        [...world.collaborators].map(([login, permission]) => ({
           id: `usr_${login}`,
           login,
-          permission: "push",
+          permission,
         })),
       );
     const collaborator = path.match(/^\/repos\/demo\/atlas\/collaborators\/([^/]+)$/);
     if (method === "PUT" && collaborator?.[1] !== undefined) {
-      world.collaborators.add(collaborator[1]);
+      world.collaborators.set(collaborator[1], body.permission);
       return new Response(null, { status: 204 });
     }
+    if (route === "PUT /repos/demo/atlas/visibility") {
+      world.visibility = body.visibility;
+      return json({ visibility: body.visibility });
+    }
+    if (route === "GET /repos/demo/atlas/branches/main" && !world.committed)
+      return json({ code: "branch_not_found", detail: "No branch main." }, 404);
     if (method === "GET" && /^\/repos\/demo\/atlas\/contents\//.test(path))
       return json({ type: "file" });
     if (method === "GET" && /^\/repos\/demo\/atlas\/branches\//.test(path))
@@ -130,7 +140,12 @@ const seeded = (world: World, reuseUsers = false) => {
 const demoMade = (): World => ({
   users: new Set([DEMO.author, DEMO.reviewer]),
   description: REPO_DESCRIPTION,
-  collaborators: new Set([DEMO.author, DEMO.reviewer]),
+  visibility: "public",
+  committed: true,
+  collaborators: new Map([
+    [DEMO.author, "push"],
+    [DEMO.reviewer, "push"],
+  ]),
 });
 
 describe("the demo seed", () => {
@@ -154,8 +169,35 @@ describe("the demo seed", () => {
     expect(writes).toEqual([]);
   });
 
+  it("refuses a private demo/atlas with commits, even with the demo's description", async () => {
+    const { run, writes } = seeded({ ...demoMade(), visibility: "private" });
+    await expect(run).rejects.toThrow(/demo\/atlas is private and has commits/);
+    expect(writes).toEqual([]);
+  });
+
+  it("goes on with the empty private demo/atlas a stopped run left behind", async () => {
+    const world: World = { ...demoMade(), visibility: "private", committed: false };
+    const { run, writes } = seeded(world);
+    await expect(run).resolves.toMatchObject({ issue: FILLER + 4 });
+    expect(writes).toContain("PUT /repos/demo/atlas/visibility");
+    expect(world.visibility).toBe("public");
+  });
+
+  it("refuses an existing user whose role on demo/atlas the seed did not give", async () => {
+    const world = {
+      ...demoMade(),
+      collaborators: new Map([
+        [DEMO.author, "push"],
+        [DEMO.reviewer, "pull"],
+      ]),
+    };
+    const { run, writes } = seeded(world);
+    await expect(run).rejects.toThrow(/the user bo exists .* FYRDEN_DEMO_REUSE_USERS=1/);
+    expect(writes).toEqual(["POST /admin/users", "POST /admin/users"]);
+  });
+
   it("refuses an existing user with no role on demo/atlas unless told to reuse it", async () => {
-    const world = { ...demoMade(), collaborators: new Set([DEMO.author]) };
+    const world = { ...demoMade(), collaborators: new Map([[DEMO.author, "push"]]) };
     const { run, writes } = seeded(world);
     await expect(run).rejects.toThrow(/the user bo exists .* FYRDEN_DEMO_REUSE_USERS=1/);
     expect(writes).toEqual(["POST /admin/users", "POST /admin/users"]);

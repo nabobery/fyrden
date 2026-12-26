@@ -127,9 +127,9 @@ read -rs ADMIN_TOKEN && export ADMIN_TOKEN
 
 The seed uses fixed names: the users `ada` and `bo`, and the organization and repository `demo/atlas`. On an existing deployment, accounts may already hold those names. The seed refuses to take them over:
 
-- **`demo/atlas`** is used only when its description is the one the seed gives it (`A small map-tile service for demos`). Any other `demo/atlas` stops the seed before it changes the repository's visibility or access, because the seed would make it public and give `ada` and `bo` push access.
+- **`demo/atlas`** is used only when its description is the one the seed gives it (`A small map-tile service for demos`), and, if it is private, only while it has no commits. The seed makes the repository public before its first commit, so a stopped run can leave only an empty private one. Any other `demo/atlas` stops the seed before it changes the repository's visibility or access, because the seed would make it public and give `ada` and `bo` push access.
 - **`demo`** is used only when the administrator owns it.
-- **`ada` and `bo`** are used when they exist and already hold a role on `demo/atlas`. An existing account without one stops the seed, because the seed would give it push access. A run that stopped after creating the users and before giving them access leaves them in that state. If both accounts are the demo's, run again with `FYRDEN_DEMO_REUSE_USERS=1`.
+- **`ada` and `bo`** are used when they exist and already hold the `push` role on `demo/atlas`, the role the seed gives them. An existing account with no role, or any other role, stops the seed, because the seed would set its role to `push`. A run that stopped after creating the users and before giving them access leaves them in that state. If both accounts are the demo's, run again with `FYRDEN_DEMO_REUSE_USERS=1`.
 
 ```sh
 FYRDEN_URL="$DEMO" FYRDEN_ADMIN_TOKEN="$ADMIN_TOKEN" pnpm demo:seed

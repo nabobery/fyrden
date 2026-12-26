@@ -119,6 +119,19 @@ export async function seedDemo({
         `${full} exists and is not the demo's (its description is not "${REPO_DESCRIPTION}"): ` +
           "the seed would make it public and grant push on it. Rename or delete it first",
       );
+    else if (
+      repository.visibility !== "public" &&
+      (await orNull(
+        admin.call("repos.branches.get", { ...at, branch: repository.default_branch }),
+      )) !== null
+    )
+      // The seed makes the repository public before its first commit: a private one with commits
+      // is not one a stopped run left behind.
+      throw new Error(
+        `${full} is private and has commits, so it is not one a stopped seed left behind: ` +
+          "the seed would make it public. Rename or delete it first, or make it public yourself " +
+          "if it is the demo's",
+      );
     else log(`repository ${full} exists`);
 
     const collaborator = (handle: string) =>
@@ -132,13 +145,15 @@ export async function seedDemo({
         log(`created user ${handle}`);
       } catch (error) {
         if (!taken(error)) throw error;
-        if ((await collaborator(handle)) !== undefined) log(`user ${handle} exists`);
+        // The seed grants exactly push: any other role was given by someone else.
+        if ((await collaborator(handle))?.permission === "push") log(`user ${handle} exists`);
         else if (reuseUsers) log(`user ${handle} exists: reusing it (FYRDEN_DEMO_REUSE_USERS=1)`);
         else
           throw new Error(
-            `the user ${handle} exists and holds no role on ${full}, so it may be someone's ` +
-              `account: the seed would grant it push. If it is the demo's (a run that stopped ` +
-              `after making it), run again with FYRDEN_DEMO_REUSE_USERS=1`,
+            `the user ${handle} exists and does not hold the push role the seed gives it on ` +
+              `${full}, so it may be someone's account: the seed would set its role to push. If ` +
+              `it is the demo's (a run that stopped after making it), run again with ` +
+              `FYRDEN_DEMO_REUSE_USERS=1`,
           );
       }
     }
