@@ -1,9 +1,11 @@
 // Fills an instance with the public demo through its public API, as its administrator: `atlas`
 // in an organization the administrator owns, a three-layer stack of pull requests with a review
 // and an agent's comment, and an issue. Each step first reads what is there, so a second run
-// changes nothing and a run that stopped part way goes on from where it stopped. Node runs this
-// directly (`pnpm demo:seed`), so it imports with `.ts` extensions and uses only erasable syntax.
-import { createDpopKey, exchangeToken, FyrdenClient, FyrdenError } from "@fyrden/sdk";
+// changes nothing and a run that stopped part way goes on from where it stopped. It refuses an
+// `atlas` it did not make, and an `ada` or `bo` that holds no role on `atlas`, rather than publish
+// or grant push to someone's account. Node runs this directly (`pnpm demo:seed`), so it imports
+// with `.ts` extensions and uses only erasable syntax.
+import { createDpopKey, type DpopKey, exchangeToken, FyrdenClient, FyrdenError } from "@fyrden/sdk";
 import { ISSUE, MAIN_COMMITS, REPO_DESCRIPTION } from "../../ci/e2e/atlas-content.ts";
 import { ASK, LAYERS } from "../src/atlas-stack.ts";
 
@@ -24,6 +26,13 @@ export interface SeedOptions {
   /** An instance administrator's personal access token. Never logged. */
   readonly adminToken: string;
   readonly log: (line: string) => void;
+  /**
+   * Reuse an existing `ada` or `bo` that holds no role on the demo repository
+   * (`FYRDEN_DEMO_REUSE_USERS=1`): the seed grants it push. Without it the seed refuses.
+   */
+  readonly reuseUsers?: boolean;
+  /** Defaults to the global `fetch`. */
+  readonly fetch?: typeof fetch;
 }
 
 export interface Seeded {
@@ -35,6 +44,11 @@ export interface Seeded {
 const notFound = (error: unknown) => error instanceof FyrdenError && error.status === 404;
 const taken = (error: unknown) =>
   error instanceof FyrdenError && error.status === 409 && error.code === "handle_taken";
+
+async function firstOf<T>(items: AsyncIterable<T>, matches: (item: T) => boolean) {
+  for await (const item of items) if (matches(item)) return item;
+  return undefined;
+}
 
 async function orNull<T>(read: Promise<T>): Promise<T | null> {
   try {
@@ -48,9 +62,17 @@ async function orNull<T>(read: Promise<T>): Promise<T | null> {
 /** A user's client on a token for this run only: minted when first needed, revoked at the end. */
 type Actor = () => Promise<FyrdenClient>;
 
-export async function seedDemo({ origin, adminToken, log }: SeedOptions): Promise<Seeded> {
+export async function seedDemo({
+  origin,
+  adminToken,
+  log,
+  reuseUsers = false,
+  fetch,
+}: SeedOptions): Promise<Seeded> {
   const baseUrl = `${origin}/api`;
-  const admin = new FyrdenClient({ baseUrl, token: adminToken });
+  const client = (token: string, dpop?: DpopKey) =>
+    new FyrdenClient({ baseUrl, token, ...(dpop && { dpop }), ...(fetch && { fetch }) });
+  const admin = client(adminToken);
   const { org, repo, author, reviewer, agent } = DEMO;
   const full = `${org}/${repo}`;
   const at = { owner: org, repo };
@@ -63,18 +85,12 @@ export async function seedDemo({ origin, adminToken, log }: SeedOptions): Promis
   log(`seeding ${origin} as the administrator ${adminHandle}`);
 
   try {
-    for (const handle of [author, reviewer]) {
-      try {
-        await admin.call("admin.users.create", { handle });
-        log(`created user ${handle}`);
-      } catch (error) {
-        if (!taken(error)) throw error;
-        log(`user ${handle} exists`);
-      }
+    let owned: { login: string; role: string } | undefined;
+    for (let page = 1; owned === undefined; page++) {
+      const orgs = await admin.call("users.orgs.list", { per_page: 100, page });
+      owned = orgs.find((o) => o.login.toLowerCase() === org);
+      if (orgs.length < 100) break;
     }
-
-    const orgs = await admin.call("users.orgs.list", { per_page: 100 });
-    const owned = orgs.find((o) => o.login.toLowerCase() === org);
     if (owned === undefined) {
       try {
         await admin.call("admin.orgs.create", { login: org, admin: adminHandle });
@@ -98,35 +114,64 @@ export async function seedDemo({ origin, adminToken, log }: SeedOptions): Promis
         description: REPO_DESCRIPTION,
       });
       log(`created repository ${full}`);
-    } else log(`repository ${full} exists`);
+    } else if (repository.description !== REPO_DESCRIPTION)
+      throw new Error(
+        `${full} exists and is not the demo's (its description is not "${REPO_DESCRIPTION}"): ` +
+          "the seed would make it public and grant push on it. Rename or delete it first",
+      );
+    else log(`repository ${full} exists`);
+
+    const collaborator = (handle: string) =>
+      firstOf(
+        admin.paginate("repos.collaborators.list", { ...at, per_page: 100 }),
+        (c) => c.login.toLowerCase() === handle,
+      );
+    for (const handle of [author, reviewer]) {
+      try {
+        await admin.call("admin.users.create", { handle });
+        log(`created user ${handle}`);
+      } catch (error) {
+        if (!taken(error)) throw error;
+        if ((await collaborator(handle)) !== undefined) log(`user ${handle} exists`);
+        else if (reuseUsers) log(`user ${handle} exists: reusing it (FYRDEN_DEMO_REUSE_USERS=1)`);
+        else
+          throw new Error(
+            `the user ${handle} exists and holds no role on ${full}, so it may be someone's ` +
+              `account: the seed would grant it push. If it is the demo's (a run that stopped ` +
+              `after making it), run again with FYRDEN_DEMO_REUSE_USERS=1`,
+          );
+      }
+    }
+
     if (repository.visibility !== "public") {
       await admin.call("repos.visibility.set", { ...at, visibility: "public" });
       log(`made ${full} public`);
     }
 
-    for (const handle of [author, reviewer])
+    const ids = new Map<string, string>();
+    for (const handle of [author, reviewer]) {
       await admin.call("repos.collaborators.set", { ...at, username: handle, permission: "push" });
-    const { collaborators } = await admin.call("repos.collaborators.list", {
-      ...at,
-      per_page: 100,
-    });
-    const idOf = (handle: string) => {
-      const found = collaborators.find((c) => c.login.toLowerCase() === handle);
+      const found = await collaborator(handle);
       if (found === undefined) throw new Error(`${handle} is not listed as a collaborator`);
-      return found.id;
+      ids.set(handle, found.id);
+    }
+    const idOf = (handle: string) => {
+      const id = ids.get(handle);
+      if (id === undefined) throw new Error(`${handle} is not listed as a collaborator`);
+      return id;
     };
 
     const actor = (handle: string): Actor => {
-      let client: Promise<FyrdenClient> | undefined;
+      let signedIn: Promise<FyrdenClient> | undefined;
       return () => {
-        client ??= admin
+        signedIn ??= admin
           .call("admin.tokens.create", { user_id: idOf(handle), expires_in_days: 1 })
           .then((created) => {
-            const own = new FyrdenClient({ baseUrl, token: created.token });
+            const own = client(created.token);
             cleanups.push(() => own.call("users.tokens.revoke", { token_id: created.id }));
             return own;
           });
-        return client;
+        return signedIn;
       };
     };
     const ada = actor(author);
@@ -156,11 +201,6 @@ export async function seedDemo({ origin, adminToken, log }: SeedOptions): Promis
       log(`committed "${message}" to ${main}`);
     }
 
-    const { pull_requests: pulls } = await admin.call("pulls.list", {
-      ...at,
-      state: "all",
-      per_page: 100,
-    });
     let base = main;
     const stack: { number: number; head: string }[] = [];
     for (const layer of LAYERS) {
@@ -179,7 +219,10 @@ export async function seedDemo({ origin, adminToken, log }: SeedOptions): Promis
         await commit(layer.branch, layer.files, layer.title);
         log(`committed "${layer.title}" to ${layer.branch}`);
       }
-      let pull = pulls.find((p) => p.head.ref === layer.branch);
+      let pull = await firstOf(
+        admin.paginate("pulls.list", { ...at, state: "all", per_page: 100 }),
+        (p) => p.head.ref === layer.branch,
+      );
       if (pull === undefined) {
         pull = await (await ada()).call("pulls.create", {
           ...at,
@@ -196,12 +239,11 @@ export async function seedDemo({ origin, adminToken, log }: SeedOptions): Promis
 
     const middle = stack[1];
     if (middle === undefined) throw new Error("the stack has fewer than two layers");
-    const { reviews } = await admin.call("pulls.reviews.list", {
-      ...at,
-      pull_number: middle.number,
-      per_page: 100,
-    });
-    if (!reviews.some((r) => r.user.login?.toLowerCase() === reviewer)) {
+    const review = await firstOf(
+      admin.paginate("pulls.reviews.list", { ...at, pull_number: middle.number, per_page: 100 }),
+      (r) => r.user.login?.toLowerCase() === reviewer,
+    );
+    if (review === undefined) {
       const head = await tipOf(middle.head);
       if (head === null) throw new Error(`${middle.head} is gone`);
       await (await bo()).call("pulls.reviews.create", {
@@ -214,23 +256,19 @@ export async function seedDemo({ origin, adminToken, log }: SeedOptions): Promis
       log(`${reviewer} asked for changes on #${middle.number}`);
     } else log(`${reviewer}'s review of #${middle.number} exists`);
 
-    const { comments } = await admin.call("issues.comments.list", {
-      ...at,
-      issue_number: middle.number,
-      per_page: 100,
-    });
-    if (!comments.some((c) => c.performed_via_agent_actors.some((a) => a.login === agent))) {
+    const comment = await firstOf(
+      admin.paginate("issues.comments.list", { ...at, issue_number: middle.number, per_page: 100 }),
+      (c) => c.performed_via_agent_actors.some((a) => a.login === agent),
+    );
+    if (comment === undefined) {
       await agentComment(ada, middle.number);
       log(`${agent} commented on #${middle.number}`);
     } else log(`${agent}'s comment on #${middle.number} exists`);
 
-    const { issues } = await admin.call("issues.list", {
-      ...at,
-      state: "all",
-      type: "issues",
-      per_page: 100,
-    });
-    let issue = issues.find((i) => i.title === ISSUE.title);
+    let issue = await firstOf(
+      admin.paginate("issues.list", { ...at, state: "all", type: "issues", per_page: 100 }),
+      (i) => i.title === ISSUE.title,
+    );
     if (issue === undefined) {
       issue = await (await bo()).call("issues.create", {
         ...at,
@@ -251,31 +289,32 @@ export async function seedDemo({ origin, adminToken, log }: SeedOptions): Promis
 
   /** The agent's comment, made with a token delegated to it under a grant of `owner`'s. */
   async function agentComment(owner: Actor, pullNumber: number) {
-    const client = await owner();
+    const own = await owner();
     try {
-      await client.call("agents.create", { handle: agent, display_name: "Atlas bot" });
+      await own.call("agents.create", { handle: agent, display_name: "Atlas bot" });
     } catch (error) {
       if (!taken(error)) throw error;
     }
-    const minted = await client.call("agents.tokens.create", { agent, expires_in_days: 1 });
-    cleanups.push(() => client.call("agents.tokens.revoke", { agent, token_id: minted.id }));
-    const grant = await client.call("grants.create", {
+    const minted = await own.call("agents.tokens.create", { agent, expires_in_days: 1 });
+    cleanups.push(() => own.call("agents.tokens.revoke", { agent, token_id: minted.id }));
+    const grant = await own.call("grants.create", {
       agent,
       scopes: ["metadata:read", "pull_requests:write"],
       repositories: [full],
       expires_in_days: 1,
     });
-    cleanups.push(() => client.call("grants.revoke", { grant_id: grant.id }));
+    cleanups.push(() => own.call("grants.revoke", { grant_id: grant.id }));
     const key = await createDpopKey();
     const delegated = await exchangeToken(
       origin,
       { subjectToken: minted.token, grantId: grant.id },
-      { dpop: key, signal: AbortSignal.timeout(30_000) },
+      { dpop: key, signal: AbortSignal.timeout(30_000), ...(fetch && { fetch }) },
     );
-    await new FyrdenClient({ baseUrl, token: delegated.access_token, dpop: key }).call(
-      "issues.comments.create",
-      { ...at, issue_number: pullNumber, body: AGENT_COMMENT },
-    );
+    await client(delegated.access_token, key).call("issues.comments.create", {
+      ...at,
+      issue_number: pullNumber,
+      body: AGENT_COMMENT,
+    });
   }
 }
 

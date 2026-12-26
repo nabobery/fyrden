@@ -82,14 +82,14 @@ In `apps/web/wrangler.jsonc`:
 
 ## 3. Check that no account holds `docs`
 
-`/docs` is the documentation, and `docs` is a reserved handle: no new user, organization or agent can take it. An account named `docs` made before the handle was reserved keeps its handle, but fyrden-web answers `/docs/...` before any repository page, so that account's web pages become unreachable ([The documentation](../operations/limits.md#the-documentation)). A fresh deployment has no accounts, so this check matters only when you turn an existing deployment into a demo. Before you deploy, run in `apps/api`:
+`/docs` is the documentation, and `docs` is a reserved handle: no new user, organization or agent can take it. An account named `docs` made before the handle was reserved keeps its handle, but fyrden-web answers `/docs/...` before any repository page, so that account's web pages become unreachable ([The documentation](../operations/limits.md#the-documentation)). A fresh deployment has no accounts, so this check matters only when you turn an existing deployment into a demo. Before you deploy, run from the repository root:
 
 ```sh
-npx wrangler d1 execute fyrden-directory --remote \
-  --command "SELECT id, type, handle FROM principals WHERE lower(handle) = 'docs'"
+(cd apps/api && npx wrangler d1 execute fyrden-directory --remote \
+  --command "SELECT id, type, handle FROM principals WHERE lower(handle) = 'docs'")
 ```
 
-No rows means nothing to do. If a row comes back, transfer that account's repositories to another account first (`POST /api/repos/{owner}/{repo}/transfer`).
+No rows means nothing to do. If a row comes back, transfer that account's repositories to another account first (`POST /api/repos/{owner}/{repo}/transfer`). A transfer deletes the repository's Actions secrets and variables and its deployment environments ([Repository transfer](../operations/limits.md#repository-transfer), the "Deleted" row). Before you transfer, keep their values somewhere safe, and set them again under the new owner afterwards.
 
 ## 4. Deploy
 
@@ -103,17 +103,33 @@ Keep the bootstrap secret that `deploy` prints. With `--plan free`, CI runners s
 
 ## 5. Bootstrap the administrator
 
+Paste the bootstrap secret at the `read` prompt, so it stays out of your shell history:
+
 ```sh
 DEMO=https://demo.example.com
-ADMIN_TOKEN=$(curl -sS -X POST "$DEMO/v0/admin/bootstrap" \
+read -rs BOOTSTRAP_SECRET && export BOOTSTRAP_SECRET
+ADMIN_TOKEN=$(curl -fsS -X POST "$DEMO/v0/admin/bootstrap" \
   -H "X-Fyrden-Bootstrap-Secret: $BOOTSTRAP_SECRET" \
   -H "Content-Type: application/json" \
   -d '{"handle": "admin"}' | jq -r .token)
 ```
 
-The token lasts 30 days and is shown only this once ([Quickstart](quickstart.md#2-create-the-first-admin)). Sign in to the web UI with it, then register a passkey.
+`-f` makes `curl` fail on a refusal, so `ADMIN_TOKEN` is never set to `null`. The token lasts 30 days and is shown only this once ([Quickstart](quickstart.md#2-create-the-first-admin)). Sign in to the web UI with it, then register a passkey.
+
+An existing deployment already has its administrator, and bootstrap answers `409 already_bootstrapped`. Skip it and set `ADMIN_TOKEN` to an instance administrator's personal access token instead, the same way:
+
+```sh
+DEMO=https://demo.example.com
+read -rs ADMIN_TOKEN && export ADMIN_TOKEN
+```
 
 ## 6. Seed the demo
+
+The seed uses fixed names: the users `ada` and `bo`, and the organization and repository `demo/atlas`. On an existing deployment, accounts may already hold those names. The seed refuses to take them over:
+
+- **`demo/atlas`** is used only when its description is the one the seed gives it (`A small map-tile service for demos`). Any other `demo/atlas` stops the seed before it changes the repository's visibility or access, because the seed would make it public and give `ada` and `bo` push access.
+- **`demo`** is used only when the administrator owns it.
+- **`ada` and `bo`** are used when they exist and already hold a role on `demo/atlas`. An existing account without one stops the seed, because the seed would give it push access. A run that stopped after creating the users and before giving them access leaves them in that state. If both accounts are the demo's, run again with `FYRDEN_DEMO_REUSE_USERS=1`.
 
 ```sh
 FYRDEN_URL="$DEMO" FYRDEN_ADMIN_TOKEN="$ADMIN_TOKEN" pnpm demo:seed
@@ -127,11 +143,11 @@ The command (`tools/demo/seed/`) fills the instance through its public API as th
 - `bo`'s review asking for changes on the middle pull request, and a comment there by `ada`'s agent `atlas-bot`, made with a token delegated under a grant;
 - an issue opened by `bo`.
 
-Each step first reads what is there. A second run adds nothing, and a run that stopped part way goes on from where it stopped. The command never prints a token. The tokens and the grant it makes for `ada`, `bo` and `atlas-bot` last a day, and it revokes them before it exits.
+Each step first reads what is there. A second run adds nothing, and a run that stopped part way goes on from where it stopped. The command never prints a token. The tokens and the grant it makes for `ada`, `bo` and `atlas-bot` last a day, and it tries to revoke them before it exits. A revocation that fails does not stop the run: the command prints `WARN a credential this run made was not revoked` and goes on. If you see that line, look for what is still active: `ada`'s and `bo`'s tokens, `atlas-bot`'s tokens and `ada`'s grant to it. Revoke them as their owner, as the seed does: mint a short token for that user (`POST /api/admin/users/{user_id}/tokens`), list and revoke with it, then revoke that token too. Anything you leave expires within a day.
 
 ## 7. Link the landing page to the repository
 
-`FYRDEN_DEMO_REPOSITORY` on fyrden-web names a public repository as `owner/name`. When it is set, the signed-out landing page shows **Open repository** as its primary action, with **Sign in** beside it. When it is unset, or does not name a repository, the landing page is unchanged. Set it as in step 2, then deploy again. See [What a signed-out visitor gets](#what-a-signed-out-visitor-gets) for where the link leads today.
+`FYRDEN_DEMO_REPOSITORY` on fyrden-web names a public repository as `owner/name`. When it is set to a valid `owner/name`, the signed-out landing page shows **Open repository** as its primary action, with **Sign in** beside it. When it is unset, or not a valid `owner/name` (a reserved owner, an invalid name, another shape), the landing page is unchanged. The page checks only the value's form: it does not check that the repository exists or is public, so a valid name for a missing repository still shows the link. Set it as in step 2, then deploy again. See [What a signed-out visitor gets](#what-a-signed-out-visitor-gets) for where the link leads today.
 
 ## Workers Free limits that matter for a demo
 

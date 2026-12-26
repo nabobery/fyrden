@@ -7,7 +7,8 @@ export interface DemoRepository {
 
 /**
  * The public repository the signed-out landing links to: the operator's `FYRDEN_DEMO_REPOSITORY`
- * (`owner/name`) on fyrden-web, or null when it is unset or names no repository.
+ * (`owner/name`) on fyrden-web, or null when it is unset or not a valid `owner/name`. Only the
+ * form is checked, not that the repository exists or is public.
  */
 export function demoRepositoryOf(env: object): DemoRepository | null {
   const value = (env as { FYRDEN_DEMO_REPOSITORY?: unknown }).FYRDEN_DEMO_REPOSITORY;

@@ -2103,7 +2103,7 @@ says):
 
 | Variable | Default | What it controls |
 |---|---|---|
-| `FYRDEN_DEMO_REPOSITORY` | unset | A public repository as `owner/name`: the signed-out landing page links to it (**Open repository**) as its primary action, beside Sign in. Unset, or a value that names no repository (a reserved owner, an invalid name, another shape), changes nothing (see [Run a public demo instance](../site/public-demo.md)) |
+| `FYRDEN_DEMO_REPOSITORY` | unset | A public repository as `owner/name`: the signed-out landing page links to it (**Open repository**) as its primary action, beside Sign in. Unset, or a value that is not a valid `owner/name` (a reserved owner, an invalid name, another shape), changes nothing. Only the form is checked: a valid name shows the link whether or not the repository exists or is public (see [Run a public demo instance](../site/public-demo.md)) |
 
 `fyrden-api` also needs the secrets `BOOTSTRAP_SECRET`, `SIGNING_KEY`,
 `WEBHOOKS_KEY`, `CI_SECRETS_KEY` (see [CI secrets](ci-secrets.md)) and
