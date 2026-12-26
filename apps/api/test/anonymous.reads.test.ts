@@ -1,7 +1,7 @@
 // Anonymous reads of public repositories, where a self-hosted deployment
-// turns them on: `FYRDEN_ANONYMOUS_READS` for one repository's summary
-// through the API, `FYRDEN_ANONYMOUS_GIT` for git fetch and clone, apart.
-// Off, a request with no credential is answered as it always was.
+// turns them on: `FYRDEN_ANONYMOUS_READS` for the public reads through the
+// REST API, `FYRDEN_ANONYMOUS_GIT` for git fetch and clone, apart. Off, a
+// request with no credential is answered as it always was.
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { MemoryWaitTimeoutError } from "@fyrden/adapters-cloudflare/git";
@@ -717,7 +717,12 @@ describe("anonymous reads", () => {
   });
 });
 
-/** The reads of pull requests and issues a public repository lets anyone make. */
+/**
+ * The reads of pull requests and issues a public repository lets anyone
+ * make. None of their answers carries an email; commit reads are not among
+ * them on purpose: a commit's git identities (emails, in `verification.payload`
+ * too) are part of the repository's history and are shown as recorded.
+ */
 const SUBJECT_READS: readonly { readonly op: string; readonly path: string }[] = [
   { op: "pulls.list", path: "pulls" },
   { op: "pulls.get", path: "pulls/1" },

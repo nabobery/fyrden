@@ -44,7 +44,12 @@ export const PullRequest = z.object({
     .string()
     .nullable()
     .describe(
-      "Fyrden: the repository the head branch is in (a fork in the same network); null for this one.",
+      "Fyrden: the repository the head branch is in (a fork in the same network); null for this one, and for a fork the caller may not see.",
+    ),
+  head_is_fork: z
+    .boolean()
+    .describe(
+      "Fyrden: whether the head branch is in another repository of the network (a fork), whether or not the caller may see it.",
     ),
   mergeable: z
     .boolean()

@@ -97,8 +97,8 @@ export async function listReviewCommentsOperation(
   ctx: OpContext,
   input: Input<typeof listReviewComments>,
 ): Promise<Output<typeof listReviewComments>> {
-  const after = input.after ?? afterOf(input.cursor);
   const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
+  const after = input.after ?? afterOf(input.cursor);
   const listed = await repo(ctx, entry, "listReviewComments").listReviewComments(
     input.pull_number,
     after,

@@ -3841,8 +3841,10 @@ export type PullsListOutput = {
     number: number;
     state: "open" | "closed";
     merged: boolean;
-    /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one. */
+    /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one, and for a fork the caller may not see. */
     head_repo_id: string | null;
+    /** Fyrden: whether the head branch is in another repository of the network (a fork), whether or not the caller may see it. */
+    head_is_fork: boolean;
     /** Whether the head merges into the base branch's tip without conflicts; null while it is worked out (in the background, after each change of either) and once closed. Rulesets are not part of it: they are checked when merging. */
     mergeable: boolean | null;
     /** `clean`: no conflicts (rulesets are checked when merging); `dirty`: conflicts; `draft`; `unknown`: not known, for the reason `mergeable_reason` gives. */
@@ -4003,8 +4005,10 @@ export type PullsCreateOutput = {
   number: number;
   state: "open" | "closed";
   merged: boolean;
-  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one. */
+  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one, and for a fork the caller may not see. */
   head_repo_id: string | null;
+  /** Fyrden: whether the head branch is in another repository of the network (a fork), whether or not the caller may see it. */
+  head_is_fork: boolean;
   /** Whether the head merges into the base branch's tip without conflicts; null while it is worked out (in the background, after each change of either) and once closed. Rulesets are not part of it: they are checked when merging. */
   mergeable: boolean | null;
   /** `clean`: no conflicts (rulesets are checked when merging); `dirty`: conflicts; `draft`; `unknown`: not known, for the reason `mergeable_reason` gives. */
@@ -4152,8 +4156,10 @@ export type PullsGetOutput = {
   number: number;
   state: "open" | "closed";
   merged: boolean;
-  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one. */
+  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one, and for a fork the caller may not see. */
   head_repo_id: string | null;
+  /** Fyrden: whether the head branch is in another repository of the network (a fork), whether or not the caller may see it. */
+  head_is_fork: boolean;
   /** Whether the head merges into the base branch's tip without conflicts; null while it is worked out (in the background, after each change of either) and once closed. Rulesets are not part of it: they are checked when merging. */
   mergeable: boolean | null;
   /** `clean`: no conflicts (rulesets are checked when merging); `dirty`: conflicts; `draft`; `unknown`: not known, for the reason `mergeable_reason` gives. */
@@ -4313,8 +4319,10 @@ export type PullsUpdateOutput = {
   number: number;
   state: "open" | "closed";
   merged: boolean;
-  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one. */
+  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one, and for a fork the caller may not see. */
   head_repo_id: string | null;
+  /** Fyrden: whether the head branch is in another repository of the network (a fork), whether or not the caller may see it. */
+  head_is_fork: boolean;
   /** Whether the head merges into the base branch's tip without conflicts; null while it is worked out (in the background, after each change of either) and once closed. Rulesets are not part of it: they are checked when merging. */
   mergeable: boolean | null;
   /** `clean`: no conflicts (rulesets are checked when merging); `dirty`: conflicts; `draft`; `unknown`: not known, for the reason `mergeable_reason` gives. */
@@ -4781,12 +4789,14 @@ export type PullsCommitsListOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -4801,7 +4811,7 @@ export type PullsCommitsListOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };
@@ -5663,12 +5673,14 @@ export type PullsSuggestionsApplyOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -5683,7 +5695,7 @@ export type PullsSuggestionsApplyOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };
@@ -5941,8 +5953,10 @@ export type PullsRequestedReviewersAddOutput = {
   number: number;
   state: "open" | "closed";
   merged: boolean;
-  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one. */
+  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one, and for a fork the caller may not see. */
   head_repo_id: string | null;
+  /** Fyrden: whether the head branch is in another repository of the network (a fork), whether or not the caller may see it. */
+  head_is_fork: boolean;
   /** Whether the head merges into the base branch's tip without conflicts; null while it is worked out (in the background, after each change of either) and once closed. Rulesets are not part of it: they are checked when merging. */
   mergeable: boolean | null;
   /** `clean`: no conflicts (rulesets are checked when merging); `dirty`: conflicts; `draft`; `unknown`: not known, for the reason `mergeable_reason` gives. */
@@ -6095,8 +6109,10 @@ export type PullsRequestedReviewersAddTeamsOutput = {
   number: number;
   state: "open" | "closed";
   merged: boolean;
-  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one. */
+  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one, and for a fork the caller may not see. */
   head_repo_id: string | null;
+  /** Fyrden: whether the head branch is in another repository of the network (a fork), whether or not the caller may see it. */
+  head_is_fork: boolean;
   /** Whether the head merges into the base branch's tip without conflicts; null while it is worked out (in the background, after each change of either) and once closed. Rulesets are not part of it: they are checked when merging. */
   mergeable: boolean | null;
   /** `clean`: no conflicts (rulesets are checked when merging); `dirty`: conflicts; `draft`; `unknown`: not known, for the reason `mergeable_reason` gives. */
@@ -6252,8 +6268,10 @@ export type PullsRequestedReviewersRemoveOutput = {
   number: number;
   state: "open" | "closed";
   merged: boolean;
-  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one. */
+  /** Fyrden: the repository the head branch is in (a fork in the same network); null for this one, and for a fork the caller may not see. */
   head_repo_id: string | null;
+  /** Fyrden: whether the head branch is in another repository of the network (a fork), whether or not the caller may see it. */
+  head_is_fork: boolean;
   /** Whether the head merges into the base branch's tip without conflicts; null while it is worked out (in the background, after each change of either) and once closed. Rulesets are not part of it: they are checked when merging. */
   mergeable: boolean | null;
   /** `clean`: no conflicts (rulesets are checked when merging); `dirty`: conflicts; `draft`; `unknown`: not known, for the reason `mergeable_reason` gives. */
@@ -9953,12 +9971,14 @@ export type ReposBranchesGetOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -9973,7 +9993,7 @@ export type ReposBranchesGetOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };
@@ -10037,12 +10057,14 @@ export type ReposCommitsListOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -10057,7 +10079,7 @@ export type ReposCommitsListOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };
@@ -10092,6 +10114,7 @@ export type StatusesListOutput = {
     state: "pending" | "success" | "failure" | "error";
     context: string;
     description: string | null;
+    /** The link its publisher set, as it set it. On a public repository anyone may read it, signed out too where the deployment serves anonymous reads, so a publisher never puts a secret, a token-bearing or pre-signed URL, or an internal address in it or in the description. */
     target_url: string | null;
     created_at: number;
     /** A status never changes: its creation time. */
@@ -10131,6 +10154,7 @@ export type StatusesCombinedOutput = {
     state: "pending" | "success" | "failure" | "error";
     context: string;
     description: string | null;
+    /** The link its publisher set, as it set it. On a public repository anyone may read it, signed out too where the deployment serves anonymous reads, so a publisher never puts a secret, a token-bearing or pre-signed URL, or an internal address in it or in the description. */
     target_url: string | null;
     created_at: number;
     /** A status never changes: its creation time. */
@@ -10183,8 +10207,9 @@ export type ChecksRunsListOutput = {
       /** The job within the run; null for a workflow file that could not run, and for a name a re-run settled without a job of that name. */
       job_id: number | null;
     } | null;
+    /** A link to the check's details. On a public repository anyone may read it, signed out too where the deployment serves anonymous reads: whatever produces a check never puts a secret, a credential-bearing or pre-signed URL, or an internal address in it. */
     details_url: string | null;
-    /** Why the check ended as it did. A workflow file that could not run lists its first errors, each with the file's path, line and column and the error's code, and counts the rest; it quotes none of the workflow's text, and the run lists every error with its message. Null for any other check. */
+    /** Why the check ended as it did. A workflow file that could not run lists its first errors, each with the file's path, line and column and the error's code, and counts the rest; it quotes none of the workflow's text, and the run lists every error with its message. Null for any other check. On a public repository anyone may read it, signed out too where the deployment serves anonymous reads: whatever produces a check never puts a secret, a raw log, or an internal or pre-signed URL in it. */
     output: {
       title: string;
       /** Markdown, at most 65535 characters. */
@@ -10259,12 +10284,14 @@ export type ReposCommitsGetOutput = {
     message: string;
     author: {
       name: string;
+      /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
       email: string;
       /** ISO 8601, UTC. */
       date: string;
     };
     committer: {
       name: string;
+      /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
       email: string;
       /** ISO 8601, UTC. */
       date: string;
@@ -10279,7 +10306,7 @@ export type ReposCommitsGetOutput = {
       reason: string;
       /** The armored signature. */
       signature: string | null;
-      /** What the signature covers: the commit without it. */
+      /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
       payload: string | null;
       verified_at: string | null;
     };
@@ -10359,12 +10386,14 @@ export type ReposCompareOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -10379,7 +10408,7 @@ export type ReposCompareOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };
@@ -10396,12 +10425,14 @@ export type ReposCompareOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -10416,7 +10447,7 @@ export type ReposCompareOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };
@@ -10433,12 +10464,14 @@ export type ReposCompareOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -10453,7 +10486,7 @@ export type ReposCompareOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };
@@ -10474,7 +10507,7 @@ export type StatusesCreateInput = {
   /** The commit. */
   sha: string;
   state: "pending" | "success" | "failure" | "error";
-  /** A link to the status's details (absolute http or https). */
+  /** A link to the status's details (absolute http or https). On a public repository anyone may read it, signed out too where the deployment serves anonymous reads: never a secret, a token-bearing or pre-signed URL, or an internal address. */
   target_url?: string | null;
   /** A short description, at most 140 characters. */
   description?: string | null;
@@ -10488,6 +10521,7 @@ export type StatusesCreateOutput = {
   state: "pending" | "success" | "failure" | "error";
   context: string;
   description: string | null;
+  /** The link its publisher set, as it set it. On a public repository anyone may read it, signed out too where the deployment serves anonymous reads, so a publisher never puts a secret, a token-bearing or pre-signed URL, or an internal address in it or in the description. */
   target_url: string | null;
   created_at: number;
   /** A status never changes: its creation time. */
@@ -11732,12 +11766,14 @@ export type ReposContentsPutOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -11752,7 +11788,7 @@ export type ReposContentsPutOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };
@@ -11795,12 +11831,14 @@ export type ReposContentsDeleteOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -11815,7 +11853,7 @@ export type ReposContentsDeleteOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };
@@ -11868,12 +11906,14 @@ export type ReposFileCommitsCreateOutput = {
       message: string;
       author: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
       };
       committer: {
         name: string;
+        /** The git identity's email, as the commit records it: part of the repository's history, so on a public repository anyone who may read commits reads it. */
         email: string;
         /** ISO 8601, UTC. */
         date: string;
@@ -11888,7 +11928,7 @@ export type ReposFileCommitsCreateOutput = {
         reason: string;
         /** The armored signature. */
         signature: string | null;
-        /** What the signature covers: the commit without it. */
+        /** What the signature covers: the commit without it, its author and committer lines (emails too) included. */
         payload: string | null;
         verified_at: string | null;
       };

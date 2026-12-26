@@ -20,6 +20,7 @@ import {
   MAX_REQUESTED_REVIEWERS,
   MAX_TEAM_REVIEWERS,
 } from "@fyrden/domain";
+import { viewerOf } from "../anonymous/reader.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { decodeBytesCursor, decodeCursor, encodeBytesCursor, encodeCursor } from "../ops/cursor.js";
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
@@ -29,11 +30,36 @@ import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
 import { changedFile } from "./browse.js";
 import { authorize, findReposById, networkReposOf, type RepoEntry } from "./directory.js";
 import { commitIdentityFor, commitIdentityOf } from "./file-writes.js";
+import { visibleRepos } from "./output.js";
 import { pullOutput } from "./shapes.js";
 import { tokenKinds } from "./subjects.js";
 
 /** The kinds the caller reads in `entry` (its token's limits; both take the same role). */
 export const readable = (ctx: OpContext, entry: RepoEntry) => tokenKinds(ctx, entry, "read");
+
+/**
+ * Pull requests as the caller may see them: `head_repo_id` null for a
+ * fork it may not see with its own role (as a repository's `parent_id`,
+ * `visibleParents`); `head_is_fork` still says the head is in one.
+ */
+export async function withVisibleHeads<T extends { readonly head_repo_id: string | null }>(
+  ctx: OpContext,
+  pulls: readonly T[],
+): Promise<T[]> {
+  const heads = pulls.flatMap((p) => (p.head_repo_id === null ? [] : [p.head_repo_id]));
+  const visible =
+    heads.length === 0
+      ? new Set<string>()
+      : await visibleRepos(ctx.env, ctx.auth, heads, ctx.metrics);
+  return pulls.map((p) =>
+    p.head_repo_id === null || visible.has(p.head_repo_id) ? p : { ...p, head_repo_id: null },
+  );
+}
+
+export const withVisibleHead = async <T extends { readonly head_repo_id: string | null }>(
+  ctx: OpContext,
+  pull: T,
+): Promise<T> => (await withVisibleHeads(ctx, [pull]))[0] ?? pull;
 
 /** The caller as the repository object records it. */
 export function actorOf(ctx: OpContext): RefActor {
@@ -239,8 +265,8 @@ export async function listPullsOperation(
   input: Input<typeof listPulls>,
 ): Promise<Output<typeof listPulls>> {
   // The cursor is the last pull request's number.
-  const after = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
   const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
+  const after = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
   ctx.metrics.count("do.request", { class: "RepoDO", method: "listPulls" });
   const pulls = await ctx.env.REPO.getByName(entry.id).listPulls(
     input.state,
@@ -256,7 +282,7 @@ export async function listPullsOperation(
     actorGrowth,
   );
   return withActors<Output<typeof listPulls>>(ctx, {
-    pull_requests: page.shown,
+    pull_requests: await withVisibleHeads(ctx, page.shown),
     next_cursor: page.more && page.last ? encodeCursor(String(page.last.number)) : null,
   });
 }
@@ -269,11 +295,14 @@ export async function getPullOperation(
   ctx.metrics.count("do.request", { class: "RepoDO", method: "getPull" });
   const pull = await ctx.env.REPO.getByName(entry.id).getPull(
     input.pull_number,
-    ctx.auth.principalId,
+    viewerOf(ctx.auth),
   );
   if (pull === null) throw repoNotFound(entry);
   if (!pull) throw pullNotFound(input.pull_number);
-  return withActors<Output<typeof getPull>>(ctx, pullOutput(pull, readable(ctx, entry)));
+  return withActors<Output<typeof getPull>>(
+    ctx,
+    await withVisibleHead(ctx, pullOutput(pull, readable(ctx, entry))),
+  );
 }
 
 /** The `pulls.required_checks.get` operation (Fyrden's). */
@@ -344,7 +373,7 @@ export async function createPullOperation(
   if (!result.ok) throw failure(entry, result.code, "number" in result ? result.number : undefined);
   return withActorsAfterWrite<Output<typeof createPull>>(
     ctx,
-    pullOutput(result.record, readable(ctx, entry)),
+    await withVisibleHead(ctx, pullOutput(result.record, readable(ctx, entry))),
   );
 }
 
@@ -423,7 +452,7 @@ export async function updatePullOperation(
     throw failure(entry, result.code, "number" in result ? result.number : input.pull_number);
   return withActorsAfterWrite<Output<typeof updatePull>>(
     ctx,
-    pullOutput(result.record, readable(ctx, entry)),
+    await withVisibleHead(ctx, pullOutput(result.record, readable(ctx, entry))),
   );
 }
 
@@ -486,8 +515,8 @@ export async function listPullFilesOperation(
   ctx: OpContext,
   input: Input<typeof listPullFiles>,
 ): Promise<Output<typeof listPullFiles>> {
-  const from = decodeListingCursor(input.cursor);
   const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
+  const from = decodeListingCursor(input.cursor);
   ctx.metrics.count("do.request", { class: "RepoDO", method: "listPullFiles" });
   const result = await ctx.env.REPO.getByName(entry.id).listPullFiles(
     input.pull_number,
@@ -509,8 +538,8 @@ export async function listPullCommitsOperation(
   ctx: OpContext,
   input: Input<typeof listPullCommits>,
 ): Promise<Output<typeof listPullCommits>> {
-  const from = decodeListingCursor(input.cursor);
   const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
+  const from = decodeListingCursor(input.cursor);
   ctx.metrics.count("do.request", { class: "RepoDO", method: "listPullCommits" });
   const result = await ctx.env.REPO.getByName(entry.id).listPullCommits(
     input.pull_number,

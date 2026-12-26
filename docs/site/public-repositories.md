@@ -37,6 +37,20 @@ When a repository is `public`, any signed-in user (within their token's scopes) 
 - Issues: `issues.list`, `issues.get`, `issues.comments.list` (also a pull request's conversation)
 - Git fetch and clone over HTTPS (`git-upload-pack`, protocol v2)
 
+This is a change of the read boundary. Before, a public repository's pull requests, issues, comments, reviews, commit statuses and CI checks needed a collaborator role. Now any signed-in user can read them on a public repository, whether or not the deployment sets `FYRDEN_ANONYMOUS_READS`; that flag only decides whether callers with no credential can too.
+
+### What these answers carry
+
+Everything below is visible to anyone who can read the repository, so treat it as public on a public repository:
+
+- **Users** appear as id, login and type. None of the pull request, issue, review, comment, status or check answers carries an email.
+- **Commits** (`repos.commits.list`, `repos.commits.get`, and a branch's commit) carry each commit's git author and committer, emails included, as the repository's history records them; so does `verification.payload`, the signed text. Anyone who clones the repository reads the same. The web UI shows names and dates and does not send the emails to the browser.
+- **Forks:** a pull request's `head_repo_id` is the fork its head branch is in only when the caller may see that fork with their own role; otherwise it is `null`. `head_is_fork` says whether the head is in a fork either way.
+- **Check runs:** `output` (title and summary) and `details_url` are shown as the check's producer wrote them.
+- **Commit statuses:** `description` and `target_url` are shown as the status's publisher set them, and `creator` names the publisher by principal id.
+
+Whatever publishes a status or a check on a public repository must never put a secret, a raw log, or an internal, credential-bearing or pre-signed URL in these fields.
+
 Everything else still requires an explicit collaborator role (`pull` or higher): the files a commit changed (`repos.commits.files.list`), comparisons (`repos.compare*`), blame (`repos.blame.get`), `repos.paths.list`, archives, a pull request's commits, conflicts, required checks, requested reviewers and code owners, a stack's readiness (`stacks.get`), single comments and reviews, labels, milestones, references, reactions lists, raw file downloads, release asset downloads, CI runs and logs, and all writes. On a `private` repository, callers without a role get the same answer as for a repository that does not exist: HTTP `404` over REST, and over MCP an `isError` tool result carrying that `404` problem.
 
 ## Opt-in anonymous access flags
@@ -91,7 +105,8 @@ Each page makes several API requests, and each one counts against the per-addres
 Key security behaviors for anonymous traffic:
 
 - **Credentials always take precedence.** Any request with an `Authorization` header or session header is authenticated as normal; an invalid token always answers `401` and never falls back to anonymous access.
-- **Public reads only.** An anonymous REST request reaches only the public reads listed above. Its answer, including a refusal, goes out only after the repository object has confirmed the repository is public and still is when the answer is ready; otherwise it answers as a missing repository. Anonymous callers hold no role and no write permission.
+- **Public reads only.** An anonymous REST request reaches only the public reads listed above. Its answer, including a refusal, goes out only after the repository object has confirmed the repository is public and still is when the answer is ready; otherwise it answers as a missing repository. Anonymous callers hold no role and no write permission, and their answers mark no reactions as their own.
+- **Input errors stay input errors.** A stale cursor or an unsupported filter on a public repository answers `422`, anonymously too. On a private or missing repository it answers `404` like every other request, so a `422` never shows that a private repository exists.
 - **Client IP required.** A request without `CF-Connecting-IP` is never served anonymously.
 - **No caching.** Every anonymous response carries `Cache-Control: no-store`.
 - **No existence leaks.** Private and missing repositories return identical responses on every protocol:

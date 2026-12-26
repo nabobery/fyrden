@@ -1,6 +1,4 @@
-import type { TokenRecord } from "@fyrden/adapters-cloudflare/auth";
 import type { getRepo, OperationDef } from "@fyrden/api-contract";
-import type { RepoPermission } from "@fyrden/domain";
 import { publicDetailsOf } from "../anonymous/access.js";
 import { chargeRepositoryOwner } from "../costs/payer.js";
 import {
@@ -12,6 +10,7 @@ import {
 import { defaultBranchOf, resolveRepo } from "../repos/directory.js";
 import { repoOutput, starCounts } from "../repos/output.js";
 import { PublicReads } from "../repos/public-reads.js";
+import { publicReader } from "./reader.js";
 
 /**
  * `repos.get` for an anonymous caller, while the repository's object has it
@@ -66,42 +65,6 @@ export const ANONYMOUS_HANDLERS: Readonly<Record<string, AnonymousOpHandler<Oper
     typeof getRepo
   > as AnonymousOpHandler<OperationDef>,
 };
-
-const PUBLIC_READER_SCOPES: readonly RepoPermission[] = [
-  "metadata:read",
-  "contents:read",
-  "issues:read",
-  "pull_requests:read",
-  "statuses:read",
-];
-
-/**
- * Security: whom an anonymous public read runs as. Its id names no
- * principal, so it holds no role on any repository and `authorize` lets it
- * read one only as a public read (`PublicReads`); its scopes allow reads
- * alone, so no write is ever authorized for it.
- */
-function publicReader(): TokenRecord {
-  return {
-    id: "anonymous",
-    type: "pat",
-    principalId: "anonymous",
-    principalType: "user",
-    principalHandle: null,
-    isInstanceAdmin: false,
-    lifecycleGen: 0,
-    scopes: [...PUBLIC_READER_SCOPES],
-    repoIds: null,
-    expiresAt: Number.MAX_SAFE_INTEGER,
-    lastUsedAt: null,
-    act: [],
-    grantId: null,
-    ceilingIds: [],
-    audience: null,
-    dpopJkt: null,
-    requiresDpop: false,
-  };
-}
 
 /**
  * A `publicRead` operation's own handler, for an anonymous caller: run as

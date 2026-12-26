@@ -12,6 +12,7 @@ import {
   type RepoPermission,
   type RepoRole,
 } from "@fyrden/domain";
+import { isPublicReader } from "../anonymous/reader.js";
 import { AUTHORITY_HOLDS, authorityParams, type CallerAuthority } from "../auth/authority.js";
 import { chargeRepositoryOwner } from "../costs/payer.js";
 import { OperationError } from "../ops/execute.js";
@@ -1198,7 +1199,7 @@ export async function ownListable(
  * its object has the visibility now (never a cached entry's), and the
  * repository joins `publicRead` at its object's count of visibility changes
  * (see `PublicReads`). An anonymous read comes here as the public reader
- * (`asPublicReader`), which holds no role, so only this way.
+ * (`asPublicReader`), whose role is never looked up, so only this way.
  */
 export async function authorize(
   env: Env,
@@ -1240,6 +1241,7 @@ async function roleOf(
   purpose: "read" | "write",
   metrics?: Metrics,
 ): Promise<RepoRole | null> {
+  if (isPublicReader(principalId)) return null;
   // Only from an answer that names the owner for sure; else the repository object decides.
   if (currentOwner.has(repo) && principalId === repo.ownerId) return "admin";
   metrics?.count("do.request", { class: "RepoDO", method: "roleOf" });
