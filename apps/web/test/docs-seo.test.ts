@@ -213,7 +213,7 @@ function allowedBy(robots: string, path: string): boolean {
 describe("robots.txt", () => {
   const robots = robotsText(ORIGINS[0]);
 
-  it("lets crawlers read the docs, their twins, llms.txt and the landing page", () => {
+  it("lets crawlers read the docs, their twins, llms.txt, llms-full.txt and the landing page", () => {
     expect(robots).toMatch(/^User-agent: \*$/m);
     for (const path of [
       "/",
@@ -224,6 +224,7 @@ describe("robots.txt", () => {
       "/docs/decisions/0024-license",
       "/docs/README.md",
       "/llms.txt",
+      "/llms-full.txt",
       "/sitemap.xml",
     ])
       expect([path, allowedBy(robots, path)]).toEqual([path, true]);

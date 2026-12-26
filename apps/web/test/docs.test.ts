@@ -415,6 +415,30 @@ describe("the Markdown twins and llms.txt", () => {
     expect(text).toContain(
       `- [Quickstart](${ORIGIN}/docs/quickstart.md): deploy, create the first admin and user, push a repository.`,
     );
+    expect(text).toContain(`${ORIGIN}/llms-full.txt`);
+  });
+
+  it("put every page in llms-full.txt, in llms.txt's order, each after its twin's URL", async () => {
+    const res = await fetchWeb(ask("/llms-full.txt"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=300");
+    expect(res.headers.get("ETag")).toMatch(/^"[0-9a-f]{16}"$/);
+    const text = await res.text();
+    expect(text).toMatch(/^# Fyrden\n\n> Public documentation for Fyrden/);
+    const listed = [
+      ...(await (await fetchWeb(ask("/llms.txt"))).text()).matchAll(
+        /\]\((https:\/\/fyrden\.test\/docs\/[^)]+\.md)\)/g,
+      ),
+    ].map((m) => m[1]);
+    const sources = [...text.matchAll(/^Source: (\S+)$/gm)].map((m) => m[1]);
+    expect(sources).toEqual(listed);
+    for (const source of await markdownUnder(DOCS_ROOT)) {
+      const markdown = await readFile(join(DOCS_ROOT, source), "utf8");
+      expect(text).toContain(`Source: ${ORIGIN}/docs/${source}\n\n${markdown}`);
+    }
+    const head = await fetchWeb(ask("/llms-full.txt", {}, "HEAD"));
+    expect([head.status, await head.text()]).toEqual([200, ""]);
   });
 });
 
