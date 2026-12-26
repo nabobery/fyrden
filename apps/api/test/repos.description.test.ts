@@ -122,6 +122,7 @@ describe("a repository's description when it is updated", () => {
       body: { detail: `description: ${ONE_LINE}` },
     });
     expect((await update("Trimmed\n")).status).toBe(422);
+    expect((await update("\n")).status).toBe(422);
     expect((await read(made.body.name)).body.description).toBe("Trimmed");
     expect((await update("   ")).body.description).toBeNull();
   });
