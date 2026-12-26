@@ -35,11 +35,13 @@ The demo (`src/hero.ts`) is fully scripted. An agent opens a three-layer stack
 over MCP. A person reads its conversation and asks for a change in a review.
 The agent pushes the fix and answers. The person then checks the stack's
 readiness, previews the land in the pull request's Stack landing panel and
-lands it; the panel shows the layers merging into `main`, bottom first, until
-all three are merged. The left pane lists the agent's MCP calls as they are
-made, and each layer as it merges. Time spent waiting on the stack is cut from
-the video (`src/timeline.ts`). The pointer moves between actions instead of
-jumping (Playwright's `screencast.showActions`).
+lands it. The preview lists the three layers in the order they merge into
+`main`, bottom first. After the land, the panel shows it completed with all
+three merged, and the left pane then lists each merged layer in that order.
+The left pane also lists the agent's MCP calls as they are made. Time spent
+waiting on the stack and on the Stack landing panel's requests is cut from the
+video (`src/timeline.ts`). The pointer moves between actions instead of jumping
+(Playwright's `screencast.showActions`).
 
 The MCP recording runs `terminal/mcp-session.ts`, which uses the official MCP
 client. It makes no claim to be any particular agent product.

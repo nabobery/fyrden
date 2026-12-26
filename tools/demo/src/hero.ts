@@ -263,14 +263,21 @@ export async function recordHero(stack: WebStack, work: string): Promise<HeroRec
     await hold(page, 1_500);
 
     await smoothScroll(page, 0);
-    await page.getByRole("link", { name: "Check readiness" }).click();
+    const checkReadiness = page.getByRole("link", { name: "Check readiness" });
     const landing = page.getByRole("region", { name: "Stack landing" });
     const previewButton = landing.getByRole("button", { name: "Preview stack" });
-    await see(previewButton).toBeVisible();
-    await hold(page, 300);
-    await previewButton.click();
     const landButton = landing.getByRole("button", { name: "Land stack" });
-    await see(landButton).toBeVisible();
+    await checkReadiness.hover();
+    await offscreen(async () => {
+      await checkReadiness.click();
+      await see(previewButton).toBeVisible();
+    });
+    await hold(page, 300);
+    await previewButton.hover();
+    await offscreen(async () => {
+      await previewButton.click();
+      await see(landButton).toBeVisible();
+    });
     await hold(page, 1_500);
     await landButton.hover();
     await say({ kind: "human", text: `${OWNER}  lands the stack from #${middle.number}` });
