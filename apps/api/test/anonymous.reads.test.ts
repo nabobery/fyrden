@@ -7,9 +7,11 @@ import { env } from "cloudflare:workers";
 import { MemoryWaitTimeoutError } from "@fyrden/adapters-cloudflare/git";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { asPublicReader } from "../src/anonymous/operations.js";
 import { createApp } from "../src/app.js";
 import { lsRefsHooks } from "../src/git/advertise.js";
 import { fetchPlanHooks } from "../src/git/fetch/plan.js";
+import type { AnonymousOpContext } from "../src/ops/execute.js";
 import { forgetResolved, resolveRepo } from "../src/repos/directory.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { basic } from "./helpers/git-http.js";
@@ -228,7 +230,7 @@ describe("anonymous reads", () => {
     expect(git.res.headers.get("WWW-Authenticate")).toBe('Basic realm="Fyrden"');
   });
 
-  it("lets anyone read a public repository's summary, not to be stored, and nothing more", async () => {
+  it("lets anyone read a public repository's summary and public reads, not to be stored, and nothing more", async () => {
     const { res } = await getRepo(shown, READS);
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
@@ -238,9 +240,15 @@ describe("anonymous reads", () => {
       source_id: null,
       permissions: { admin: false, maintain: false, push: false, triage: false, pull: true },
     });
-    for (const path of ["contents/a.txt", "branches/main", "collaborators"]) {
+    for (const [path, status] of [
+      ["contents/a.txt", 200],
+      ["branches/main", 200],
+      ["collaborators", 401],
+      ["compare/main...main", 401],
+      ["actions/runs", 401],
+    ] as const) {
       const other = await call(`/api/repos/${owner.handle}/${shown}/${path}`, anonymous(), READS);
-      expect([path, other.res.status]).toEqual([path, 401]);
+      expect([path, other.res.status]).toEqual([path, status]);
     }
     expect((await lsRefs(shown, READS)).res.status).toBe(401);
   });
@@ -706,5 +714,221 @@ describe("anonymous reads", () => {
       { ...READS, ...GIT },
     );
     expect([res.res.status, res.res.headers.get("Cache-Control")]).toEqual([401, "no-store"]);
+  });
+});
+
+/** The reads of pull requests and issues a public repository lets anyone make. */
+const SUBJECT_READS: readonly { readonly op: string; readonly path: string }[] = [
+  { op: "pulls.list", path: "pulls" },
+  { op: "pulls.get", path: "pulls/1" },
+  { op: "pulls.files.list", path: "pulls/1/files" },
+  { op: "pulls.comments.list", path: "pulls/1/comments" },
+  { op: "pulls.reviews.list", path: "pulls/1/reviews" },
+  { op: "pulls.status.get", path: "pulls/1/status" },
+  { op: "stacks.summary", path: "pulls/1/stack/summary" },
+  { op: "checks.runs.list", path: "commits/topic/check-runs" },
+  { op: "statuses.combined", path: "commits/topic/status" },
+  { op: "issues.list", path: "issues" },
+  { op: "issues.get", path: "issues/2" },
+  { op: "issues.comments.list", path: "issues/2/comments" },
+];
+
+describe("anonymous reads of pull requests and issues", () => {
+  const SECRET = "only-collaborators-see-this";
+  // Each test's own address: its reads stay under the per-address limit.
+  let ip: string;
+  const visitor = (): RequestInit => ({ headers: { "CF-Connecting-IP": ip } });
+
+  /** A pull request (1) from `topic` with a review, a diff comment and a status, and an issue (2) with a comment. */
+  async function converse(name: string, words: string) {
+    const path = `/repos/${owner.handle}/${name}`;
+    const main = await json<{ commit: { sha: string } }>(
+      api("GET", `${path}/branches/main`, owner.token),
+    );
+    expect(
+      (
+        await api("POST", `${path}/git/refs`, owner.token, {
+          ref: "refs/heads/topic",
+          sha: main.body.commit.sha,
+        })
+      ).status,
+    ).toBe(201);
+    const pushed = await json<{ commit: { sha: string } }>(
+      api("POST", `${path}/file-commits`, owner.token, {
+        branch: "topic",
+        message: words,
+        changes: [{ path: "a.txt", content: `a\n${words}\n` }],
+      }),
+    );
+    expect(pushed.status).toBe(201);
+    const head = pushed.body.commit.sha;
+    const steps: [string, string, unknown][] = [
+      ["POST", `${path}/pulls`, { title: words, head: "topic", base: "main" }],
+      ["POST", `${path}/pulls/1/reviews`, { commit_id: head, event: "COMMENT", body: words }],
+      [
+        "POST",
+        `${path}/pulls/1/comments`,
+        { body: words, commit_id: head, path: "a.txt", line: 2 },
+      ],
+      [
+        "POST",
+        `${path}/statuses/${head}`,
+        { state: "success", context: "lint", description: words },
+      ],
+      ["POST", `${path}/issues`, { title: words, body: words }],
+      ["POST", `${path}/issues/2/comments`, { body: words }],
+    ];
+    for (const [method, at, body] of steps) {
+      const res = await api(method, at, owner.token, body);
+      expect([at, res.status < 300]).toEqual([at, true]);
+    }
+  }
+
+  beforeEach(async () => {
+    ip = `2001:db8::${crypto.randomUUID().slice(0, 4)}:${crypto.randomUUID().slice(0, 4)}`;
+    await converse(shown, "shown");
+    await converse(hidden, SECRET);
+  });
+
+  it.each(SUBJECT_READS)("$op answers a public repository, never stored", async ({ path }) => {
+    const { res, text } = await call(
+      `/api/repos/${owner.handle}/${shown}/${path}`,
+      visitor(),
+      READS,
+    );
+    expect([res.status, res.headers.get("Cache-Control")]).toEqual([200, "no-store"]);
+    expect(text).not.toMatch(/email/i);
+  });
+
+  it.each(SUBJECT_READS)(
+    "$op answers a private repository as a missing one, and with the setting off as before",
+    async ({ path }) => {
+      const missing = uniqueId("r");
+      const at = (name: string) => `/api/repos/${owner.handle}/${name}/${path}`;
+      const secret = await call(at(hidden), visitor(), READS);
+      const none = await call(at(missing), visitor(), READS);
+      expect(secret.res.status).toBe(404);
+      expect(secret.text).not.toContain(SECRET);
+      expect(await shape(secret.res, hidden, secret.text)).toEqual(
+        await shape(none.res, missing, none.text),
+      );
+      const off = await call(at(shown), visitor(), {});
+      expect(off.res.status).toBe(401);
+      expect(await off.res.json()).toMatchObject({ code: "unauthenticated" });
+    },
+  );
+
+  it("shows the conversation, its reviews and its comments, with no role and no viewer's own", async () => {
+    const at = (path: string) =>
+      call(`/api/repos/${owner.handle}/${shown}/${path}`, visitor(), READS);
+    const pull = JSON.parse((await at("pulls/1")).text);
+    expect(pull).toMatchObject({
+      number: 1,
+      title: "shown",
+      user: { login: owner.handle, type: "user" },
+      reactions: { total_count: 0 },
+    });
+    const reviews = JSON.parse((await at("pulls/1/reviews")).text);
+    expect(reviews.reviews.map((r: { body: string }) => r.body)).toEqual(["shown"]);
+    const comments = JSON.parse((await at("issues/2/comments")).text);
+    expect(comments.comments.map((c: { body: string }) => c.body)).toEqual(["shown"]);
+    const status = JSON.parse((await at("pulls/1/status")).text);
+    expect([status.required_checks.status, status.failing_jobs.status]).toEqual([
+      "unavailable",
+      "unavailable",
+    ]);
+  });
+
+  it("refuses every write, with or without the setting", async () => {
+    for (const overrides of [{}, READS]) {
+      for (const [method, path, body] of [
+        ["POST", "issues/2/comments", { body: "x" }],
+        ["POST", "issues", { title: "x" }],
+        ["PATCH", "pulls/1", { title: "x" }],
+        ["POST", "pulls/1/reviews", { event: "COMMENT", body: "x" }],
+      ] as const) {
+        const { res } = await call(
+          `/api/repos/${owner.handle}/${shown}/${path}`,
+          {
+            method,
+            headers: {
+              "CF-Connecting-IP": ip,
+              "Content-Type": "application/json",
+              "Idempotency-Key": crypto.randomUUID(),
+            },
+            body: JSON.stringify(body),
+          },
+          overrides,
+        );
+        expect([method, path, res.status]).toEqual([method, path, 401]);
+      }
+    }
+  });
+
+  it("answers a pull request read as for a missing repository once it is made private after its access check", async () => {
+    let flipped = false;
+    const REPO = new Proxy(env.REPO, {
+      get(repos, prop) {
+        if (prop === "getByName")
+          return (id: string) => {
+            const stub = repos.getByName(id);
+            return new Proxy(stub, {
+              get(target, key) {
+                if (key === "then") return undefined;
+                const method = (...args: unknown[]) =>
+                  (target as unknown as Record<string | symbol, (...a: unknown[]) => unknown>)[
+                    key
+                  ]?.(...args);
+                if (key !== "readerOf" || flipped) return method;
+                return async (...args: unknown[]) => {
+                  const answer = await method(...args);
+                  flipped = true;
+                  await makePrivateAndCommit(shown);
+                  return answer;
+                };
+              },
+            });
+          };
+        const value = Reflect.get(repos, prop);
+        return typeof value === "function" ? value.bind(repos) : value;
+      },
+    });
+    const missing = uniqueId("r");
+    const held = await call(`/api/repos/${owner.handle}/${shown}/pulls/1`, visitor(), {
+      ...READS,
+      REPO,
+    });
+    expect(flipped).toBe(true);
+    const none = await call(`/api/repos/${owner.handle}/${missing}/pulls/1`, visitor(), READS);
+    expect(held.res.status).toBe(404);
+    expect(await shape(held.res, shown, held.text)).toEqual(
+      await shape(none.res, missing, none.text),
+    );
+  });
+
+  it("answers as for a missing repository a handler that never let the repository in as a public read", async () => {
+    const ctx: AnonymousOpContext = {
+      env,
+      log: { warn: () => {} } as unknown as AnonymousOpContext["log"],
+      metrics: { count: () => {} } as unknown as AnonymousOpContext["metrics"],
+      requestId: "r",
+      requestHost: "fyrden.test",
+      requestOrigin: "https://fyrden.test",
+      caller: { kind: "anonymous", clientIp: ip },
+      waitUntil: () => {},
+    };
+    const input = { owner: owner.handle, repo: shown };
+    const answered = asPublicReader(async () => ({ shown: true }));
+    await expect(answered(ctx, input)).rejects.toMatchObject({
+      status: 404,
+      code: "repo_not_found",
+    });
+    const refused = asPublicReader(async () => {
+      throw new Error("not reached for a public repository");
+    });
+    await expect(refused(ctx, input)).rejects.toMatchObject({
+      status: 404,
+      code: "repo_not_found",
+    });
   });
 });

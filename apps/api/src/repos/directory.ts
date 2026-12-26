@@ -1197,7 +1197,8 @@ export async function ownListable(
  * fetch): a public repository gives a principal without a role `read`, as
  * its object has the visibility now (never a cached entry's), and the
  * repository joins `publicRead` at its object's count of visibility changes
- * (see `PublicReads`). There is no anonymous read.
+ * (see `PublicReads`). An anonymous read comes here as the public reader
+ * (`asPublicReader`), which holds no role, so only this way.
  */
 export async function authorize(
   env: Env,

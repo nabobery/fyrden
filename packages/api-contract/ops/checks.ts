@@ -105,6 +105,7 @@ export const listCheckRuns = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_check_runs",
     title: "List a commit's check runs",

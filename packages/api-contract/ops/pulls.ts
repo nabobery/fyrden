@@ -128,6 +128,7 @@ export const listPulls = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_pull_requests",
     title: "List pull requests",
@@ -196,6 +197,7 @@ export const getPull = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_pull_request",
     title: "Get a pull request",
@@ -266,6 +268,7 @@ export const listPullFiles = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_pull_request_files",
     title: "List pull request files",
@@ -592,6 +595,7 @@ export const getPullStatus = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_pull_request_status",
     title: "Get pull request status",

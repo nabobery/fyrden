@@ -115,6 +115,7 @@ export const listReviews = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_reviews",
     title: "List reviews",

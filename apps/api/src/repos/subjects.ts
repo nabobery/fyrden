@@ -36,9 +36,10 @@ export function tokenKinds(
  * The repository `owner/repo` and the kinds the caller may `purpose` in
  * it: the token's limits decide the kinds (both take the same role), then
  * one authorization of the first checks the caller's role (a write reads
- * the directory's primary and checks the role for writing). 404 when the
- * repository is not found or not readable; 403 when it is, but the token
- * may act on neither kind.
+ * the directory's primary and checks the role for writing; a read of a
+ * public repository takes no role where the operation reads publicly,
+ * `ctx.publicReads`). 404 when the repository is not found or not
+ * readable; 403 when it is, but the token may act on neither kind.
  */
 export async function subjectAccess(
   ctx: OpContext,
@@ -56,10 +57,12 @@ export async function subjectAccess(
     `No repository ${owner}/${repo} was found.`,
   );
   if (!entry) throw notFound;
+  const publicRead = { publicRead: ctx.publicReads };
   const kinds = tokenKinds(ctx, entry, purpose);
   const first = kinds[0];
   if (!first) {
-    if (!(await authorize(ctx.env, ctx.auth, entry, "metadata:read", ctx.metrics))) throw notFound;
+    if (!(await authorize(ctx.env, ctx.auth, entry, "metadata:read", ctx.metrics, publicRead)))
+      throw notFound;
     const [issues, pulls] = [PERMISSIONS[purpose].issue, PERMISSIONS[purpose].pull];
     throw new OperationError(
       403,
@@ -67,7 +70,16 @@ export async function subjectAccess(
       `This needs the ${issues} or the ${pulls} permission.`,
     );
   }
-  if (!(await authorize(ctx.env, ctx.auth, entry, PERMISSIONS[purpose][first], ctx.metrics)))
+  if (
+    !(await authorize(
+      ctx.env,
+      ctx.auth,
+      entry,
+      PERMISSIONS[purpose][first],
+      ctx.metrics,
+      publicRead,
+    ))
+  )
     throw notFound;
   return { entry, kinds };
 }

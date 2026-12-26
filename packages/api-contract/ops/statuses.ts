@@ -145,6 +145,7 @@ export const getCombinedStatus = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_combined_status",
     title: "Get a commit's combined status",
