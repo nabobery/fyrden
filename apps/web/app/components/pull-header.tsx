@@ -98,6 +98,42 @@ export function SubjectHeading({
   );
 }
 
+function PullBranches({
+  pull,
+  viewer,
+  viewerHandle,
+}: {
+  pull: PullRequest;
+  viewer: string | null;
+  viewerHandle: string | null;
+}) {
+  const branches = (
+    <>
+      <BranchName name={pull.head.ref} fork={pull.head_is_fork} /> into{" "}
+      <BranchName name={pull.base.ref} />
+    </>
+  );
+  if (pull.merged && !pull.merged_by)
+    return (
+      <span>
+        <BranchName name={pull.head.ref} fork={pull.head_is_fork} /> was merged into{" "}
+        <BranchName name={pull.base.ref} />
+      </span>
+    );
+  const [actor, verb] =
+    pull.merged && pull.merged_by
+      ? [pull.merged_by, "merged"]
+      : [pull.user, pull.state === "open" ? "wants to merge" : "wanted to merge"];
+  return (
+    <>
+      <Principal actor={actor} viewer={viewer} viewerHandle={viewerHandle} />
+      <span>
+        {verb} {branches}
+      </span>
+    </>
+  );
+}
+
 /**
  * A pull request's title, number, state and branches, and its pages:
  * the conversation, the files it changes, its requested reviewers, its
@@ -140,11 +176,7 @@ export function PullHeader({
         number={pull.number}
       >
         <PullStatusBadge pull={pull} />
-        <Principal actor={pull.user} viewer={viewer} viewerHandle={viewerHandle} />
-        <span>
-          wants to merge <BranchName name={pull.head.ref} fork={pull.head_is_fork} /> into{" "}
-          <BranchName name={pull.base.ref} />
-        </span>
+        <PullBranches pull={pull} viewer={viewer} viewerHandle={viewerHandle} />
         <span className="muted">opened {when(pull.created_at)}</span>
         {pull.head_ref_deleted && <span className="badge">head branch deleted</span>}
       </SubjectHeading>

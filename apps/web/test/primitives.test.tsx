@@ -172,6 +172,47 @@ describe("PullHeader", () => {
     expect(text).toMatch(/ wants to merge topic into main /);
     expect(text).not.toMatch(/ want to merge /);
   });
+
+  const header = (pull: Record<string, unknown>) =>
+    textOutsideHiddenWithLabels(
+      withRouter(
+        <PullHeader
+          owner="ada"
+          repo="demo"
+          pull={
+            pullRequest({
+              user: { id: "usr_author", login: "cy", type: "user" },
+              ...pull,
+            }) as unknown as PullRequest
+          }
+          viewer={VIEWER}
+          viewerHandle="ada"
+          active="conversation"
+        />,
+      ),
+    );
+
+  it("names who merged a merged pull request, not its author", () => {
+    const text = header({
+      state: "closed",
+      merged: true,
+      merged_by: { id: "usr_merger", login: "bo", type: "user" },
+    });
+    expect(text).toMatch(/ bo merged topic into main /);
+    expect(text).not.toMatch(/ cy /);
+    expect(text).not.toMatch(/wants? to merge/);
+  });
+
+  it("claims no merger when a merged pull request does not say who merged it", () => {
+    const text = header({ state: "closed", merged: true, merged_by: null });
+    expect(text).toMatch(/ topic was merged into main /);
+    expect(text).not.toMatch(/ cy /);
+  });
+
+  it("says the author wanted to merge a pull request closed without merging", () => {
+    const text = header({ state: "closed", merged: false });
+    expect(text).toMatch(/ cy wanted to merge topic into main /);
+  });
 });
 
 describe("issueStatus", () => {
