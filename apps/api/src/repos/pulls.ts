@@ -56,10 +56,27 @@ export async function withVisibleHeads<T extends { readonly head_repo_id: string
   );
 }
 
-export const withVisibleHead = async <T extends { readonly head_repo_id: string | null }>(
+const withVisibleHead = async <T extends { readonly head_repo_id: string | null }>(
   ctx: OpContext,
   pull: T,
 ): Promise<T> => (await withVisibleHeads(ctx, [pull]))[0] ?? pull;
+
+/**
+ * Only for the answer to a change already committed (as
+ * `withActorsAfterWrite`): a fork whose visibility can't be read is shown
+ * as one the caller may not see.
+ */
+export async function withVisibleHeadAfterWrite<T extends { readonly head_repo_id: string | null }>(
+  ctx: OpContext,
+  pull: T,
+): Promise<T> {
+  try {
+    return await withVisibleHead(ctx, pull);
+  } catch (error) {
+    ctx.log.warn("head repository visibility not read for a committed change", { error });
+    return pull.head_repo_id === null ? pull : { ...pull, head_repo_id: null };
+  }
+}
 
 /** The caller as the repository object records it. */
 export function actorOf(ctx: OpContext): RefActor {
@@ -373,7 +390,7 @@ export async function createPullOperation(
   if (!result.ok) throw failure(entry, result.code, "number" in result ? result.number : undefined);
   return withActorsAfterWrite<Output<typeof createPull>>(
     ctx,
-    await withVisibleHead(ctx, pullOutput(result.record, readable(ctx, entry))),
+    await withVisibleHeadAfterWrite(ctx, pullOutput(result.record, readable(ctx, entry))),
   );
 }
 
@@ -452,7 +469,7 @@ export async function updatePullOperation(
     throw failure(entry, result.code, "number" in result ? result.number : input.pull_number);
   return withActorsAfterWrite<Output<typeof updatePull>>(
     ctx,
-    await withVisibleHead(ctx, pullOutput(result.record, readable(ctx, entry))),
+    await withVisibleHeadAfterWrite(ctx, pullOutput(result.record, readable(ctx, entry))),
   );
 }
 

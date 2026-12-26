@@ -12,6 +12,8 @@ import { loader } from "../app/routes/repo.preview.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
 import { base64, chunked, gif, jpeg, png } from "./helpers/raster.js";
 
+const SESSION = "__Host-fyrden_session=s";
+
 const URL_PATH = "/ada/demo/preview/main/a.png/";
 
 function get(answer: () => Response, path = URL_PATH) {
@@ -290,10 +292,13 @@ describe("the file page", () => {
     });
   }
 
-  async function blob(path: string, bytes: Uint8Array) {
+  async function blob(path: string, bytes: Uint8Array, cookie: string | null = SESSION) {
     const { context } = fakeApi(() => contents(path, bytes));
     return blobLoader({
-      request: new Request(`${ORIGIN}/ada/demo/blob/main/${path}`),
+      request: new Request(
+        `${ORIGIN}/ada/demo/blob/main/${path}`,
+        cookie === null ? {} : { headers: { Cookie: cookie } },
+      ),
       context,
       params: { owner: "ada", repo: "demo", ref: "main", "*": path },
       // biome-ignore lint/suspicious/noExplicitAny: the generated argument's other fields go unread
@@ -306,6 +311,20 @@ describe("the file page", () => {
       preview: { kind: "image", commit: "c".repeat(40), width: 3, height: 2 },
     });
     expect(await blob("a.png", new TextEncoder().encode("text"))).toMatchObject({ preview: null });
+  });
+
+  it("asks a visitor without the session to sign in in place of an image's preview", async () => {
+    // The preview's bytes come from the raw endpoint, which needs a role.
+    expect(await blob("logo.png", png(3, 2), null)).toMatchObject({
+      preview: { kind: "image-sign-in" },
+      signIn: `/auth/sign-in?return_to=${encodeURIComponent("/ada/demo/blob/main/logo.png")}`,
+    });
+    expect(await blob("logo.png", png(3, 2), "other=1")).toMatchObject({
+      preview: { kind: "image-sign-in" },
+    });
+    expect(await blob("a.txt", new TextEncoder().encode("text"), null)).toMatchObject({
+      preview: null,
+    });
   });
 
   it("shows text as text, though it starts like an image, whatever its name", async () => {

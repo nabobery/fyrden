@@ -158,18 +158,29 @@ function mcp(token: string | null, tool: string, args: Record<string, unknown>):
   };
 }
 
-/** A tool call's result, from a JSON or an event-stream answer. */
-function toolResult(text: string): { isError?: boolean; content?: { text: string }[] } {
-  const body = text.startsWith("{")
-    ? text
-    : (text
+/**
+ * A tool call's result, from a JSON or an event-stream answer: the call must
+ * have answered HTTP 200 with a JSON-RPC result (an error or a problem
+ * document is no result).
+ */
+function toolResult(answer: { status: number; text: string }): {
+  isError?: boolean;
+  content?: { text: string }[];
+  structuredContent?: unknown;
+} {
+  expect(answer.status, answer.text).toBe(200);
+  const body = answer.text.startsWith("{")
+    ? answer.text
+    : (answer.text
         .split("\n")
         .find((l) => l.startsWith("data: "))
-        ?.slice(6) ?? "{}");
-  return (
-    (JSON.parse(body) as { result?: { isError?: boolean; content?: { text: string }[] } }).result ??
-    {}
-  );
+        ?.slice(6) ?? "");
+  const message = JSON.parse(body) as {
+    result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: unknown };
+    error?: unknown;
+  };
+  if (!message.result) throw new Error(`MCP error: ${body}`);
+  return message.result;
 }
 
 /**
@@ -282,15 +293,14 @@ describe.each(FLAGS)("with FYRDEN_ANONYMOUS_READS $flag", ({ flag, overrides }) 
       expect([at, read.status]).toEqual([at, 200]);
       expect(read.text).not.toMatch(/email/i);
       const tooled = toolResult(
-        (
-          await call(
-            "/mcp",
-            mcp(stranger.token, tool, { owner: owner.handle, repo: shown.name, ...args }),
-            overrides,
-          )
-        ).text,
+        await call(
+          "/mcp",
+          mcp(stranger.token, tool, { owner: owner.handle, repo: shown.name, ...args }),
+          overrides,
+        ),
       );
       expect([tool, tooled.isError ?? false]).toEqual([tool, false]);
+      expect(tooled.content?.[0]?.text ?? "").not.toBe("");
     },
   );
 
@@ -329,7 +339,7 @@ describe.each(FLAGS)("with FYRDEN_ANONYMOUS_READS $flag", ({ flag, overrides }) 
         mcp(stranger.token, tool, { owner: owner.handle, repo: hidden.name, ...args }),
         overrides,
       );
-      const result = toolResult(tooled.text);
+      const result = toolResult(tooled);
       expect([tool, result.isError]).toEqual([tool, true]);
       expect(result.content?.[0]?.text).toContain("404");
       expect(tooled.text).not.toContain(SECRET);
@@ -415,6 +425,68 @@ describe("what a public read's answer carries", () => {
   it("keeps a commit's git identities, emails too, in commit reads", async () => {
     const commit = await read("commits/main", anonymous());
     expect(commit.commit.author).toMatchObject({ name: "Ada", email: GIT_EMAIL });
+  });
+});
+
+describe("a fork's visibility after a committed change", () => {
+  /** `env.DIRECTORY` whose lookup of repositories by id (the fork's visibility) fails. */
+  const failingForkLookup = () => {
+    let failed = 0;
+    const wrap = (db: object): object =>
+      new Proxy(db, {
+        get(inner, prop) {
+          const value = Reflect.get(inner, prop);
+          if (prop === "prepare")
+            return (query: string) => {
+              if (query.includes("WHERE r.id IN (SELECT value FROM json_each(?))")) {
+                failed++;
+                throw new Error("directory down");
+              }
+              return (value as (q: string) => unknown).call(inner, query);
+            };
+          if (prop === "withSession")
+            return (...args: unknown[]) =>
+              wrap((value as (...a: unknown[]) => object).apply(inner, args));
+          return typeof value === "function" ? value.bind(inner) : value;
+        },
+      });
+    return { DIRECTORY: wrap(env.DIRECTORY), failed: () => failed };
+  };
+
+  it("answers a committed update 200, the fork shown as unseen, when its visibility can't be read", async () => {
+    const lookup = failingForkLookup();
+    const changed = await call(
+      rest(shown.name, "pulls/1"),
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${contributor.token}`,
+          "CF-Connecting-IP": clientIp,
+          "Content-Type": "application/json",
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+        body: JSON.stringify({ title: "renamed" }),
+      },
+      { DIRECTORY: lookup.DIRECTORY },
+    );
+    expect(lookup.failed()).toBeGreaterThan(0);
+    expect(changed.status, changed.text).toBe(200);
+    expect(JSON.parse(changed.text)).toMatchObject({
+      title: "renamed",
+      head_repo_id: null,
+      head_is_fork: true,
+    });
+    const read = await call(rest(shown.name, "pulls/1"), bearer(contributor.token));
+    expect(JSON.parse(read.text)).toMatchObject({ title: "renamed", head_repo_id: fork.id });
+  });
+
+  it("still fails a read whose fork visibility can't be read", async () => {
+    const lookup = failingForkLookup();
+    const read = await call(rest(shown.name, "pulls/1"), bearer(contributor.token), {
+      DIRECTORY: lookup.DIRECTORY,
+    });
+    expect(lookup.failed()).toBeGreaterThan(0);
+    expect(read.status).toBe(500);
   });
 });
 

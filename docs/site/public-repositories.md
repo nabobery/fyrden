@@ -44,7 +44,7 @@ This is a change of the read boundary. Before, a public repository's pull reques
 Everything below is visible to anyone who can read the repository, so treat it as public on a public repository:
 
 - **Users** appear as id, login and type. None of the pull request, issue, review, comment, status or check answers carries an email.
-- **Commits** (`repos.commits.list`, `repos.commits.get`, and a branch's commit) carry each commit's git author and committer, emails included, as the repository's history records them; so does `verification.payload`, the signed text. Anyone who clones the repository reads the same. The web UI shows names and dates and does not send the emails to the browser.
+- **Commits** (`repos.commits.list`, `repos.commits.get`, and a branch's commit) carry each commit's git author and committer, emails included, as the repository's history records them; so does `verification.payload`, the signed text. Anyone who clones the repository reads the same. The web UI's commit page and commit history show names and dates and do not send the emails to the browser. Comparisons and blame need a role, and their pages carry the full commits, emails included.
 - **Forks:** a pull request's `head_repo_id` is the fork its head branch is in only when the caller may see that fork with their own role; otherwise it is `null`. `head_is_fork` says whether the head is in a fork either way.
 - **Check runs:** `output` (title and summary) and `details_url` are shown as the check's producer wrote them.
 - **Commit statuses:** `description` and `target_url` are shown as the status's publisher set them, and `creator` names the publisher by principal id.
@@ -81,7 +81,7 @@ With `FYRDEN_ANONYMOUS_READS=on`, the web UI reads the API with no credential fo
 - The pull request list, a pull request's conversation (comments, reviews, checks summary and merge readiness) and its changed files with their diff comments.
 - The issue list and each issue with its comments.
 
-These pages show no write controls to a signed-out visitor: no comment box, no merge or review buttons, no Add a file or Edit link. A conversation shows "Sign in to join this conversation" instead, and the pull request list offers sign-in in place of New pull request. Reading a commit's changed files, blame, comparisons, Actions runs, raw files and settings still sends the visitor to sign in, or says sign-in is needed.
+These pages show no write controls to a signed-out visitor: no comment box, no merge or review buttons, no Add a file or Edit link. A conversation shows "Sign in to join this conversation" instead, and the pull request list offers sign-in in place of New pull request. Reading a commit's changed files, blame, comparisons, Actions runs, raw files and settings still sends the visitor to sign in, or says sign-in is needed. An image file shows a sign-in link in place of its preview, since the preview's bytes come from the raw file, which needs a role.
 
 A signed-out visitor who opens a private repository, or one that does not exist, is sent to sign in, the same as with the flag off. The two answers look the same, so the redirect does not show whether a private repository exists. A browser that has a session cookie always reads as that user: an expired session still sends it to sign in, never to the anonymous view.
 

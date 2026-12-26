@@ -268,6 +268,10 @@ export interface SessionUser {
   readonly handle: string;
 }
 
+/** Whether the browser sends the session cookie: without it, the API is read with no credential. */
+export const hasSessionCookie = (request: Request): boolean =>
+  sessionCookieHeader(request) !== null;
+
 /** The `Cookie` header, if it carries the session: other cookies alone never cost a session call. */
 function sessionCookieHeader(request: Request): string | null {
   const cookie = request.headers.get("Cookie");

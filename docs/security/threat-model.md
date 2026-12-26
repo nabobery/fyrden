@@ -108,7 +108,9 @@ such an answer carries is shown to anyone who may read the repository:
 - Users appear as id, login and type; no answer of these reads carries an
   email. A commit read (`repos.commits.*`, and `verification.payload`)
   carries the commit's git identities, emails included, as the repository's
-  history records them; the web UI does not pass them to the browser.
+  history records them. The web UI's commit page and commit history do not
+  pass them to the browser; comparison and blame pages, which need a role,
+  carry the full commits.
 - A pull request's `head_repo_id` is null when the caller may not see the
   fork its head is in (as a repository's `parent_id`); `head_is_fork` says
   it is a fork either way.

@@ -20,7 +20,13 @@ import { pageOf } from "../ops/pages.js";
 import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { authorize } from "./directory.js";
-import { actorOf, failure, readable, teamOwnerChanged, withVisibleHead } from "./pulls.js";
+import {
+  actorOf,
+  failure,
+  readable,
+  teamOwnerChanged,
+  withVisibleHeadAfterWrite,
+} from "./pulls.js";
 import { pullOutput, reviewOutput } from "./shapes.js";
 
 const repo = (ctx: OpContext, entry: RepoEntry, method: string) => {
@@ -208,7 +214,7 @@ async function requestReviewersOf(
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
   return withActorsAfterWrite<Output<typeof requestReviewers>>(
     ctx,
-    await withVisibleHead(ctx, pullOutput(result.pull, readable(ctx, entry))),
+    await withVisibleHeadAfterWrite(ctx, pullOutput(result.pull, readable(ctx, entry))),
   );
 }
 
@@ -240,7 +246,7 @@ export async function removeRequestedReviewersOperation(
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
   return withActorsAfterWrite<Output<typeof removeRequestedReviewers>>(
     ctx,
-    await withVisibleHead(ctx, pullOutput(result.pull, readable(ctx, entry))),
+    await withVisibleHeadAfterWrite(ctx, pullOutput(result.pull, readable(ctx, entry))),
   );
 }
 

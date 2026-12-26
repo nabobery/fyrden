@@ -9,11 +9,19 @@ import { Markdown } from "../components/markdown.js";
 import { branchOf, RefSwitcher } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { useViewer } from "../components/run-ui.js";
-import { apiCall, asksToSignIn, bodyOf, type Problem, signInUrl } from "../lib/api.server.js";
+import { SignInPrompt } from "../components/sign-in-prompt.js";
+import {
+  apiCall,
+  asksToSignIn,
+  bodyOf,
+  hasSessionCookie,
+  type Problem,
+  signInUrl,
+} from "../lib/api.server.js";
 import { countOf } from "../lib/counts.js";
 import { type FileState, fileState, gotoTarget, rawBytesUrl } from "../lib/file-view.js";
 import { dirOf } from "../lib/markdown-place.js";
-import { previewOf, previewUrl } from "../lib/raster.js";
+import { type FilePreviewState, previewOf, previewUrl } from "../lib/raster.js";
 import { readRefChoices } from "../lib/refs.server.js";
 import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { pageUrl, refAndPath } from "../lib/target.js";
@@ -136,10 +144,13 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     // Bytes that decode as text are shown as text, though they start like an image: a browser
     // draws text with a GIF's header as a blank image. PNG and JPEG never decode so; a GIF with
     // no frames or no final NUL can, and is left to Raw.
-    preview:
+    preview: shownPreview(
       contents.type === "file" && file.state !== "text" && file.state !== "markdown"
         ? previewOf(contents, path)
         : null,
+      request,
+    ),
+    signIn: signInUrl(request),
     // Rendered in the browser (see components/markdown.tsx), with its links into the repository.
     markdownAt:
       file.state === "markdown"
@@ -150,6 +161,20 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
           }
         : null,
   };
+}
+
+/**
+ * A preview the page can draw: an image's bytes come from the raw endpoint,
+ * which needs a role, so a visitor without the session is asked to sign in
+ * in its place.
+ */
+function shownPreview(
+  preview: FilePreviewState | null,
+  request: Request,
+): FilePreviewState | { readonly kind: "image-sign-in" } | null {
+  return preview?.kind === "image" && !hasSessionCookie(request)
+    ? { kind: "image-sign-in" }
+    : preview;
 }
 
 const MESSAGES: Partial<Record<FileState["state"], string>> = {
@@ -210,6 +235,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
     preview,
     markdownAt,
     codeOwners,
+    signIn,
   } = loaderData;
   const base = `/${owner}/${repo}`;
   const at = `${encodeURIComponent(ref)}/${encodePath(path)}`;
@@ -293,6 +319,8 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
           width={preview.width}
           height={preview.height}
         />
+      ) : preview?.kind === "image-sign-in" ? (
+        <SignInPrompt signIn={signIn} to="to preview this image." />
       ) : preview?.kind === "image-too-large" ? (
         <p className="muted">This image is too large to preview.</p>
       ) : file.state === "symlink" ? (

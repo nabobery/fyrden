@@ -16,6 +16,7 @@ import Pulls, { loader as pullsLoader } from "../app/routes/repo.pulls.js";
 import Tree, { loader as treeLoader } from "../app/routes/repo.tree.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
 import { pullRequest, repo } from "./helpers/pulls.js";
+import { base64, png } from "./helpers/raster.js";
 import { renderPage } from "./helpers/render.js";
 
 const SESSION = "__Host-fyrden_session=s";
@@ -46,6 +47,17 @@ const FILE = {
   content: btoa("hi\n"),
 };
 
+const IMAGE = {
+  type: "file",
+  name: "logo.png",
+  path: "logo.png",
+  sha: "b".repeat(40),
+  size: png(3, 2).length,
+  encoding: "base64",
+  content: base64(png(3, 2)),
+  download_url: `${ORIGIN}/api/repos/ada/demo/raw/logo.png?ref=${"c".repeat(40)}`,
+};
+
 /** The API as an anonymous visitor reads a public repository `ada/demo`. */
 function publicApi(request: Request): Response {
   const url = new URL(request.url);
@@ -57,6 +69,7 @@ function publicApi(request: Request): Response {
     "": PUBLIC_REPO,
     "/contents": { type: "dir", entries: [], next_cursor: null },
     "/contents/a.txt": FILE,
+    "/contents/logo.png": IMAGE,
     "/contents/docs": { type: "dir", entries: [], next_cursor: null },
     "/commits": { commits: [], next_cursor: null },
     "/issues": { issues: [], next_cursor: null },
@@ -249,5 +262,15 @@ describe("a public repository's pages, signed out", () => {
     );
     expect(blob).toContain("hi");
     expect(blob).not.toContain("/edit/");
+  });
+
+  it("offers sign-in in place of an image's preview, whose bytes need a role", async () => {
+    const path = "/ada/demo/blob/main/logo.png";
+    const html = renderPage(Blob, path, await page(blobLoader, path), undefined, null);
+    expect(html).toContain(
+      `<a href="${signInFor(path)}">Sign in</a> <!-- -->to preview this image.`,
+    );
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("can&#x27;t be previewed");
   });
 });
