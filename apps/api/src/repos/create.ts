@@ -58,6 +58,8 @@ export async function createRepository(
     readonly metrics: Metrics;
     /** The template it will be generated from: it takes no other write until then. */
     readonly templateId?: string;
+    /** The description it starts with: absent, null or empty for none. */
+    readonly description?: string | null | undefined;
     /** When it is deleted (Unix ms, checked by `checkedExpiry`); null to keep it. */
     readonly expiresAt?: number | null;
     /** The agents acting for the owner, the current one first (its audit row names them). */
@@ -68,6 +70,7 @@ export async function createRepository(
 ): Promise<Output<typeof getRepo>> {
   const { metrics } = request;
   const expiresAt = request.expiresAt ?? null;
+  const description = request.description || null;
   metrics.count("do.request", { class: "OrgDO", method: "defaultLabels" });
   const [{ maxRepos }, labels] = await Promise.all([
     accountLimits(env, owner.id, metrics),
@@ -83,7 +86,14 @@ export async function createRepository(
   const init = await env.REPO.getByName(id).initGitStorage(
     networkId,
     `refs/heads/${INITIAL_BRANCH}`,
-    { ownerId: owner.id, name, visibility: "private", epochGen, actor: request.actorId },
+    {
+      ownerId: owner.id,
+      name,
+      visibility: "private",
+      epochGen,
+      description,
+      actor: request.actorId,
+    },
     request.templateId,
     labels,
   );
@@ -151,7 +161,7 @@ export async function createRepository(
       isTemplate: false,
       expiresAt,
     },
-    { defaultBranch: INITIAL_BRANCH, description: null, stars: 0 },
+    { defaultBranch: INITIAL_BRANCH, description, stars: 0 },
   );
 }
 
@@ -276,6 +286,7 @@ export async function createOwnRepoOperation(
   const made = await newRepoFor(ctx, { expiresAt: input.expires_at });
   return createRepository(ctx.env, made.owner, input.name, {
     ...made,
+    description: input.description,
     requestId: ctx.requestId,
     metrics: ctx.metrics,
   });

@@ -1,0 +1,42 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  // The demo reuses the end-to-end suite's web stack, gallery fixture and draw helpers
+  // (@fyrden/ci-tools, a dependency, so its source and its own dependencies reach these hashes
+  // through `transit`), and the web app's brand mark and palette, which are named here as the
+  // web app is no dependency. `assets` rebuilds docs/assets from a running stack: never cached,
+  // and run only by hand (`pnpm demo:assets`), never by CI.
+  "tasks": {
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/app/lib/brand-mark.ts",
+        "$TURBO_ROOT$/apps/web/app/lib/fjord.ts"
+      ]
+    },
+    "test": {
+      "inputs": [
+        "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/apps/web/app/lib/brand-mark.ts",
+        "$TURBO_ROOT$/apps/web/app/lib/fjord.ts"
+      ]
+    },
+    "test:coverage": {
+      "inputs": [
+        "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/apps/web/app/lib/brand-mark.ts",
+        "$TURBO_ROOT$/apps/web/app/lib/fjord.ts"
+      ]
+    },
+    "assets": {
+      "dependsOn": ["@fyrden/web#build"],
+      "cache": false,
+      "passThroughEnv": [
+        "FYRDEN_DEMO_DIR",
+        "FYRDEN_DEMO_ONLY",
+        "FYRDEN_DEMO_KEEP",
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ]
+    }
+  }
+}

@@ -14,6 +14,7 @@ export async function createOrgRepoOperation(
   const made = await newRepoFor(ctx, { org: input.org, expiresAt: input.expires_at });
   return createRepository(ctx.env, made.owner, input.name, {
     ...made,
+    description: input.description,
     requestId: ctx.requestId,
     metrics: ctx.metrics,
   });

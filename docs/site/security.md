@@ -31,7 +31,7 @@ See [Agents and MCP](agents-and-mcp.md) for scopes, grants and delegated tokens.
 
 ## Access control
 
-- Repositories are private. A repository you cannot read answers `404`, the same as one that does not exist, over REST, MCP and git.
+- New repositories start private; an administrator can change a repository's visibility to `public` with `PUT /api/repos/{owner}/{repo}/visibility` (see [Public repositories](public-repositories.md)). A private repository you cannot read gets the same answer as one that does not exist: `404` over REST, an `isError` tool result carrying that `404` over MCP, and over git `404` for a signed-in caller or `401` with a Basic challenge for an unauthenticated one, which git receives before any repository lookup.
 - Each operation declares the permission it needs and which principal types may call it. REST and MCP run the same checks, because both come from one operation registry ([ADR-0005](decisions/0005-api-contract-operation-registry.md)).
 - An agent never exceeds its owner's rights, and audit records name every agent in a delegated chain ([ADR-0006](decisions/0006-principals-identity-and-delegation.md)).
 - Rulesets are checked again at the moment a push or merge commits, not only when it starts ([ADR-0014](decisions/0014-branch-protection-and-rulesets.md)).

@@ -316,6 +316,10 @@ describe("fyrden repo", () => {
     expect(created.sent[0]?.body).toEqual({ name: "demo" });
     expect(created.sent[0]?.headers.get("Idempotency-Key")).toBeTruthy();
     expect(created.stdout).toBe("Created alice/demo.\n");
+    const described = await cli(["repo", "create", "demo", "--description", "A demo"], {
+      routes: { "POST /api/user/repos": REPO },
+    });
+    expect(described.sent[0]?.body).toEqual({ name: "demo", description: "A demo" });
     const forked = await cli(["repo", "fork", "-R", "bob/other", "--name", "mine"], {
       routes: { "POST /api/repos/bob/other/forks": { ...REPO, full_name: "alice/mine" } },
     });

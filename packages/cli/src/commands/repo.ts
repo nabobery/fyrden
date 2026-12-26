@@ -63,9 +63,15 @@ export const repoGroup: Group = {
     create: {
       summary: "a repository you own (repos.create)",
       positionals: ["name"],
+      synopsis: "[--description TEXT]",
+      flags: { "--description": "string" },
       async run(ctx) {
         const { client } = await ctx.session();
-        const repo = await client.call("repos.create", { name: ctx.positionals[0] as string });
+        const description = stringFlag(ctx.args, "--description");
+        const repo = await client.call("repos.create", {
+          name: ctx.positionals[0] as string,
+          ...(description !== undefined && { description }),
+        });
         return { data: repo, markdown: `Created ${repo.full_name}.` };
       },
     },

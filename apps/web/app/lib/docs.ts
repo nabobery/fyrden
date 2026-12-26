@@ -5,6 +5,8 @@ export interface DocPage {
   /** The page's path under `/docs/`: the source without `.md`, a README its directory. */
   readonly page: string;
   readonly title: string;
+  /** The page's first paragraph as plain text, cut at a word to at most 160 characters. */
+  readonly description: string;
   readonly markdown: string;
   readonly html: string;
   readonly etag: string;
@@ -25,6 +27,9 @@ export interface DocsSite {
 }
 
 export const DOCS_PREFIX = "/docs";
+
+/** Where the documentation's source is published: links out of docs/site go there. */
+export const DOCS_SOURCE_URL = "https://github.com/nabobery/fyrden";
 
 export function pageOfSource(source: string): string {
   if (source === "README.md") return "";

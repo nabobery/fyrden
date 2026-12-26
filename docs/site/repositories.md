@@ -13,7 +13,7 @@ REST paths below are relative to `$API/api`. Each operation is also an MCP tool 
 | From a template | `POST /repos/{template_owner}/{template_repo}/generate` (the template has `is_template: true`) |
 | A fork | `POST /repos/{owner}/{repo}/forks` |
 
-The create body takes `name` and an optional `expires_at`. Every repository Fyrden creates is private: only principals with a role on it can read it (see [Access](#access)). There is no operation on `main` that changes a repository's visibility. A fork takes its parent's visibility.
+The create body takes `name` and an optional `expires_at`. Every repository Fyrden creates starts private: only principals with a role on it can read it (see [Access](#access)). An administrator can change a repository between `private` and `public` with `PUT /repos/{owner}/{repo}/visibility` (MCP `set_repo_visibility`); forks stay private. See [Public repositories](public-repositories.md) for public read access, opt-in anonymous flags, `llms.txt` and Markdown twins.
 
 Forks of a repository form a fork network and share its stored packs instead of copying them ([ADR-0011](decisions/0011-fork-networks.md)). A pull request can come from a fork in the same network.
 
