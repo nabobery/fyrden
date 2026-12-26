@@ -13,8 +13,6 @@ interface World {
   readonly users: Set<string>;
   readonly description: string;
   visibility: "public" | "private";
-  /** Whether the default branch has a commit. */
-  readonly committed: boolean;
   /** Each collaborator's role, by handle. */
   readonly collaborators: Map<string, string>;
 }
@@ -85,8 +83,6 @@ function fakeApi(world: World) {
       world.visibility = body.visibility;
       return json({ visibility: body.visibility });
     }
-    if (route === "GET /repos/demo/atlas/branches/main" && !world.committed)
-      return json({ code: "branch_not_found", detail: "No branch main." }, 404);
     if (method === "GET" && /^\/repos\/demo\/atlas\/contents\//.test(path))
       return json({ type: "file" });
     if (method === "GET" && /^\/repos\/demo\/atlas\/branches\//.test(path))
@@ -124,7 +120,7 @@ function fakeApi(world: World) {
   return { fetch: fetch as typeof globalThis.fetch, writes };
 }
 
-const seeded = (world: World, reuseUsers = false) => {
+const seeded = (world: World, { reuseUsers = false, reuseRepo = false } = {}) => {
   const api = fakeApi(world);
   const lines: string[] = [];
   const run = seedDemo({
@@ -132,6 +128,7 @@ const seeded = (world: World, reuseUsers = false) => {
     adminToken: "fyrden_pat_admin",
     log: (line) => lines.push(line),
     reuseUsers,
+    reuseRepo,
     fetch: api.fetch,
   });
   return { run, writes: api.writes, lines };
@@ -141,7 +138,6 @@ const demoMade = (): World => ({
   users: new Set([DEMO.author, DEMO.reviewer]),
   description: REPO_DESCRIPTION,
   visibility: "public",
-  committed: true,
   collaborators: new Map([
     [DEMO.author, "push"],
     [DEMO.reviewer, "push"],
@@ -169,17 +165,17 @@ describe("the demo seed", () => {
     expect(writes).toEqual([]);
   });
 
-  it("refuses a private demo/atlas with commits, even with the demo's description", async () => {
-    const { run, writes } = seeded({ ...demoMade(), visibility: "private" });
-    await expect(run).rejects.toThrow(/demo\/atlas is private and has commits/);
-    expect(writes).toEqual([]);
-  });
+  it("refuses a private demo/atlas, even with the demo's description, unless told to reuse it", async () => {
+    const refused = seeded({ ...demoMade(), visibility: "private" });
+    await expect(refused.run).rejects.toThrow(
+      /demo\/atlas exists and is private: .* FYRDEN_DEMO_REUSE_REPO=1/,
+    );
+    expect(refused.writes).toEqual([]);
 
-  it("goes on with the empty private demo/atlas a stopped run left behind", async () => {
-    const world: World = { ...demoMade(), visibility: "private", committed: false };
-    const { run, writes } = seeded(world);
-    await expect(run).resolves.toMatchObject({ issue: FILLER + 4 });
-    expect(writes).toContain("PUT /repos/demo/atlas/visibility");
+    const world: World = { ...demoMade(), visibility: "private" };
+    const reused = seeded(world, { reuseRepo: true });
+    await expect(reused.run).resolves.toMatchObject({ issue: FILLER + 4 });
+    expect(reused.writes).toContain("PUT /repos/demo/atlas/visibility");
     expect(world.visibility).toBe("public");
   });
 
@@ -202,7 +198,7 @@ describe("the demo seed", () => {
     await expect(run).rejects.toThrow(/the user bo exists .* FYRDEN_DEMO_REUSE_USERS=1/);
     expect(writes).toEqual(["POST /admin/users", "POST /admin/users"]);
 
-    const reused = seeded(world, true);
+    const reused = seeded(world, { reuseUsers: true });
     await expect(reused.run).resolves.toMatchObject({ issue: FILLER + 4 });
     expect(reused.writes).toContain("PUT /repos/demo/atlas/collaborators/bo");
   });

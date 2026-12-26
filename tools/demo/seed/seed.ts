@@ -27,10 +27,15 @@ export interface SeedOptions {
   readonly adminToken: string;
   readonly log: (line: string) => void;
   /**
-   * Reuse an existing `ada` or `bo` that holds no role on the demo repository
-   * (`FYRDEN_DEMO_REUSE_USERS=1`): the seed grants it push. Without it the seed refuses.
+   * Reuse an existing `ada` or `bo` that does not hold push on the demo repository
+   * (`FYRDEN_DEMO_REUSE_USERS=1`): the seed sets its role to push. Without it the seed refuses.
    */
   readonly reuseUsers?: boolean;
+  /**
+   * Reuse an existing private demo repository (`FYRDEN_DEMO_REUSE_REPO=1`): the seed makes it
+   * public, every branch and issue included. Without it the seed refuses.
+   */
+  readonly reuseRepo?: boolean;
   /** Defaults to the global `fetch`. */
   readonly fetch?: typeof fetch;
 }
@@ -67,6 +72,7 @@ export async function seedDemo({
   adminToken,
   log,
   reuseUsers = false,
+  reuseRepo = false,
   fetch,
 }: SeedOptions): Promise<Seeded> {
   const baseUrl = `${origin}/api`;
@@ -119,18 +125,11 @@ export async function seedDemo({
         `${full} exists and is not the demo's (its description is not "${REPO_DESCRIPTION}"): ` +
           "the seed would make it public and grant push on it. Rename or delete it first",
       );
-    else if (
-      repository.visibility !== "public" &&
-      (await orNull(
-        admin.call("repos.branches.get", { ...at, branch: repository.default_branch }),
-      )) !== null
-    )
-      // The seed makes the repository public before its first commit: a private one with commits
-      // is not one a stopped run left behind.
+    else if (repository.visibility !== "public" && !reuseRepo)
       throw new Error(
-        `${full} is private and has commits, so it is not one a stopped seed left behind: ` +
-          "the seed would make it public. Rename or delete it first, or make it public yourself " +
-          "if it is the demo's",
+        `${full} exists and is private: the seed would make it public, every branch and issue ` +
+          "included. If it is the demo's (a run that stopped before making it public), run again " +
+          "with FYRDEN_DEMO_REUSE_REPO=1; otherwise rename or delete it first",
       );
     else log(`repository ${full} exists`);
 
