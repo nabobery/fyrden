@@ -10,6 +10,7 @@ Fyrden agent recipes walk through scoping an agent with least-privilege access, 
   - `$USER_TOKEN`: a personal access token for the repository administrator (`ada`).
   - `$REVIEWER_TOKEN`: a personal access token for a different user with write access to `ada/app` (required for approving pull requests opened by `ada` or by an agent acting for `ada`).
   - `$AGENT_REST_TOKEN` / `$DELEGATED_MCP_TOKEN`: delegated tokens obtained via RFC 8693 token exchange in the first recipe.
+- **Fyrden CLI:** The `node packages/cli/src/index.ts` commands run from a checkout of the Fyrden repository on Node 24 or later, after `pnpm install` (see [CLI and SDK](cli-and-sdk.md)).
 - **Tools:** `curl` and `jq` for REST examples, or an MCP client connected to `$API/mcp`. To give an agent Fyrden's built-in operating instructions, install the bundled skill:
 
 ```sh
@@ -104,6 +105,12 @@ DELEGATED_MCP_TOKEN=$(curl -sS -X POST "$API/oauth/token" \
   -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
   -d grant_id="$GRANT_ID" \
   -d resource="$API/mcp" | jq -r .access_token)
+
+AGENT_REST_TOKEN=$(curl -sS -X POST "$API/oauth/token" \
+  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  -d subject_token="$AGENT_TOKEN" \
+  -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+  -d grant_id="$GRANT_ID" | jq -r .access_token)
 ```
 
 Attribution works across three separate places:
@@ -381,6 +388,8 @@ Run steps 1 and 2 as a reviewer other than `ada` (the delegating user). Steps 3 
 ```json
 { "owner": "ada", "repo": "app", "pull_number": "<PR2>", "resume": true, "idempotency_key": "land-widgets-resume-1" }
 ```
+
+Use a new `idempotency_key` for each resume, including a later one that adds `accept_head_sha`. Reuse a key only to retry the same request; the same key with a different request answers `422 idempotency_key_reused`.
 
 - `aborted`: the land was stopped; layers already listed in `merged` stay merged.
 - `failed`: the land stopped after repeated unexpected errors; inspect `detail`.

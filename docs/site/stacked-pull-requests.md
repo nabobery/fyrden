@@ -140,6 +140,8 @@ curl -sS -X POST "$API/api/repos/ada/app/pulls/2/stack/land" \
 
 When you fix a pause by pushing new commits to a layer's branch (such as after `rebase_conflicted`), resuming without `accept_head_sha` causes the executor to pause with `reason: "head_drift"` and report the new commit in `pause.observed_head_sha`. Verify that SHA, then resume again with `"accept_head_sha": "<observed_head_sha>"`.
 
+Send each resume with a new `Idempotency-Key` (for example `land-stack-2-resume-2` for the one with `accept_head_sha`). Reuse a key only to retry the same request: an identical request with the same key replays the first answer without resuming, and a different request with the same key answers `422 idempotency_key_reused`.
+
 6. **Abort an active land.** Layers already merged stay merged, and any unpublished rebase is dropped:
 
 ```sh
@@ -172,11 +174,11 @@ You can create stack layers with `fyrden pr create --base <parent> --head <child
 
 Each land runs inside the repository Durable Object and advances one layer at a time, bottom first:
 
-1. **Verify** the layer's head SHA, base branch, and readiness (waiting up to 10 minutes for pending mergeability or gates).
+1. **Verify** the layer's head SHA, base branch, and readiness (waiting up to 10 minutes, Proposed, for pending mergeability or gates).
 2. **Merge** the layer into the trunk using `merge_method` at its verified head SHA.
 3. **Retarget** the next layer above from the merged layer's head branch to the trunk (preserving its approvals when its head has not moved).
 4. **Rebase** that next layer onto the trunk's tip by replaying its own commits (up to 250 commits, no merge commits), publishing only if the trunk has not moved.
-5. **Await required checks** on the rebased head (up to 6 hours) before verifying and merging that layer in turn.
+5. **Await required checks** on the rebased head (up to 6 hours, Proposed) before verifying and merging that layer in turn.
 
 If the bottom open layer is already sitting on a merged layer's branch, the executor starts by retargeting and rebasing it onto the trunk before verifying it. When `up_to_pull` stops early, the layer directly above `up_to_pull` is still retargeted and rebased onto the trunk so it stays clean.
 
@@ -196,7 +198,7 @@ When something unexpected happens, the land pauses without changing anything pas
 | `rebase_refused` | Rebase hit a ruleset, merge commit, or commit limit. Fix locally, push, resume without `accept_head_sha`, inspect the resulting `head_drift` pause, then resume with the verified `accept_head_sha` |
 | `checks_failed` | Required checks on the rebased layer failed or timed out; fix and resume |
 
-Only one land can hold a given layer at a time (`land_in_progress`), and a repository allows up to 5 active lands concurrently (Proposed). Three consecutive unexpected errors move a land to `failed`.
+Only one land can hold a given layer at a time (`land_in_progress`), and a repository allows up to 5 active lands concurrently (Proposed). Three consecutive unexpected errors move a land to `failed` (Proposed).
 
 ## Related pages
 

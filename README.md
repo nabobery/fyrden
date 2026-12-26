@@ -30,7 +30,7 @@ Fyrden is an Apache-2.0, self-hostable Git code forge that runs entirely on your
 
 - **Agents as separate principals with delegated identity.** Users and organizations can own agents. Users delegate scoped access to them via RFC 8693 grants. Pages render delegated actions as `atlas-bot acting for @ada`, and every repository has an **Agents** tab with an audit log.
 - **Built-in MCP server with per-caller tools.** `/mcp` speaks Streamable HTTP on protocol `2026-07-28` and narrows `tools/list` to the operations the caller's principal type and scopes allow. REST routes, OpenAPI, the SDK, and MCP tools all come from one operation registry.
-- **Git packs in R2 with no egress fees.** Immutable Git packfiles live in Cloudflare R2, so cloning and CI fetches incur zero egress charges.
+- **Git packs in R2 with no egress fees.** Immutable Git packfiles live in Cloudflare R2, which charges no egress fees ([R2 pricing](https://developers.cloudflare.com/r2/pricing/)). Clones and CI fetches still use Worker CPU time.
 - **One Durable Object per repository.** Refs, pull requests, rulesets, and stacked pull request landing serialize cleanly inside each repository's Durable Object, while D1 serves directory lookups, listings, and search.
 - **Self-hosted in your Cloudflare account.** Deploy both Workers (`fyrden-api` and `fyrden-web`), D1 databases, R2 buckets, queues, and KV with `fyrden deploy`.
 - **Pay for usage, not idle servers.** Fyrden runs on Cloudflare Workers Free or Workers Paid with no always-on servers to maintain. Request handling runs on demand, while scheduled maintenance runs on three 5-minute crons and one hourly cron (`apps/api/wrangler.jsonc`).
@@ -167,7 +167,7 @@ node packages/cli/src/index.ts skills install
 ### Agent workflows
 
 - **Open a stacked pull request.** Branch from a parent PR's head branch, commit files through `commit_files` or Git, open each layer with `create_pull_request`, and verify the chain with `get_stack`. See [Open a stacked pull request](docs/site/agent-recipes.md#open-a-stacked-pull-request) and [Stacked pull requests](docs/site/stacked-pull-requests.md).
-- **Claim an issue safely across multiple agents.** Read `version` and `assignees` with `get_issue`, then call `update_issue` with `expected_version` and `assignees: ["<handle>"]`. If another agent claims it first, Fyrden returns `409 stale` with `current_version`. See [Claim an issue safely across multiple agents](docs/site/agent-recipes.md#claim-an-issue-safely-across-multiple-agents).
+- **Claim an issue safely across multiple agents.** Read `version` and `assignees` with `get_issue`. Only if `assignees` is empty, call `update_issue` with `expected_version` and `assignees: ["<handle>"]`. If another agent claims it first, Fyrden returns `409 stale` with `current_version`. See [Claim an issue safely across multiple agents](docs/site/agent-recipes.md#claim-an-issue-safely-across-multiple-agents).
 - **Review and land a stack.** Approve each layer, preview with `land_stack` (`dry_run: true`), start the durable land executor, and poll `get_stack_land`. See [Review and land a stack](docs/site/agent-recipes.md#review-and-land-a-stack).
 
 ## How Fyrden compares
@@ -195,16 +195,16 @@ node packages/cli/src/index.ts doctor
 node packages/cli/src/index.ts deploy --plan free   # or --plan paid
 ```
 
-`deploy` provisions the D1 databases, R2 buckets, queues, and KV namespace, deploys `fyrden-api` and `fyrden-web`, and prints a one-time bootstrap secret. Create the first administrator with that secret:
+`deploy` provisions the D1 databases, R2 buckets, queues, and KV namespace, deploys `fyrden-api` and `fyrden-web`, and prints a one-time bootstrap secret. Create the first administrator with that secret. The response holds the administrator's personal access token, which is shown only once, so save it:
 
 ```sh
-curl -sS -X POST "$API/v0/admin/bootstrap" \
+ADMIN_TOKEN=$(curl -sS -X POST "$API/v0/admin/bootstrap" \
   -H "X-Fyrden-Bootstrap-Secret: $BOOTSTRAP_SECRET" \
   -H "Content-Type: application/json" \
-  -d '{"handle": "admin"}'
+  -d '{"handle": "admin"}' | jq -r .token)
 ```
 
-For creating users, pushing your first repository, and running locally with `wrangler dev --local`, see [Quickstart](docs/site/quickstart.md). For unattended CI deploys, upgrades, backups, monitoring, limits, and uninstalling with `destroy`, see [Self-hosting and upgrades](docs/site/self-hosting.md).
+Bootstrap works once; a second call answers `409 already_bootstrapped`. To create users with `$ADMIN_TOKEN`, continue from [Create a user and a token](docs/site/quickstart.md#3-create-a-user-and-a-token) in the Quickstart. For pushing your first repository and running locally with `wrangler dev --local`, see [Quickstart](docs/site/quickstart.md). For unattended CI deploys, upgrades, backups, monitoring, limits, and uninstalling with `destroy`, see [Self-hosting and upgrades](docs/site/self-hosting.md).
 
 ## Status and roadmap
 

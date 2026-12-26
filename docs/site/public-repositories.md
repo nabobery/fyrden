@@ -34,11 +34,11 @@ When a repository is `public`, any signed-in user (within their token's scopes) 
 - Releases metadata: `releases.list`, `releases.latest`, `releases.get_by_tag`, `releases.get`
 - Git fetch and clone over HTTPS (`git-upload-pack`, protocol v2)
 
-Everything else still requires an explicit collaborator role (`pull` or higher): `repos.commits.files.list`, comparisons (`repos.compare*`), blame (`repos.blame.get`), `repos.paths.list`, archives, issues, pull requests, comments, raw file downloads, release asset downloads, CI runs, and all writes. On a `private` repository, callers without a role receive `404` over REST and MCP, identical to a repository that does not exist.
+Everything else still requires an explicit collaborator role (`pull` or higher): `repos.commits.files.list`, comparisons (`repos.compare*`), blame (`repos.blame.get`), `repos.paths.list`, archives, issues, pull requests, comments, raw file downloads, release asset downloads, CI runs, and all writes. On a `private` repository, callers without a role get the same answer as for a repository that does not exist: HTTP `404` over REST, and over MCP an `isError` tool result carrying that `404` problem.
 
 ## Opt-in anonymous access flags
 
-By default, `fyrden-api` rejects every unauthenticated request. To serve anonymous traffic for public repositories on a self-hosted deployment, add one or both variables to `"vars"` in `apps/api/wrangler.jsonc` before running `fyrden deploy`:
+By default, every repository read on `fyrden-api` requires authentication: unauthenticated REST, MCP and Git requests for a repository answer `401`. Instance endpoints such as `GET /api/openapi.json` stay open. To serve anonymous traffic for public repositories on a self-hosted deployment, add one or both variables to `"vars"` in `apps/api/wrangler.jsonc` before running `fyrden deploy`:
 
 ```jsonc
 {
@@ -66,7 +66,7 @@ The two flags are independent because building Git packfiles consumes far more W
 | Git fetch and clone over HTTPS | 401 | 401 | Allowed (protocol v2) | Allowed | Allowed |
 | Contents, branches, tags, commits, releases | 401 | 401 | 401 | Allowed (files up to 1 MiB) | Allowed |
 | Issues and pull requests | 401 | 401 | 401 | 404 | Allowed |
-| `/{owner}/{repo}/llms.txt` and repo Markdown twin | 401 | Summary only (no SHA, files, or README) | 401 | Summary only | Pinned commit, root files, and README |
+| `/{owner}/{repo}/llms.txt` and repo Markdown twin | 401 | Summary only (no SHA, files, or README) | 401 | Summary only | Pinned commit and root files; the overview twin also includes the README |
 | Issue and pull request Markdown twins | 401 | 404 | 401 | 404 | Allowed (up to 100 comments) |
 
 Key security behaviors for anonymous traffic:
@@ -115,8 +115,9 @@ Fyrden serves agent-readable Markdown and `llms.txt` files on both the documenta
 | Issue | `/{owner}/{repo}/issues/{n}.md`, `?format=markdown`, or `Accept: text/markdown` | `text/markdown; charset=utf-8` | 256 KiB |
 | Pull request | `/{owner}/{repo}/pull/{n}.md`, `?format=markdown`, or `Accept: text/markdown` | `text/markdown; charset=utf-8` | 256 KiB |
 
-- **Role holders** receive the default branch pinned to a single commit SHA, up to 1,000 root directory entries, the README inline up to 64 KiB (or a truncation link if over 1 MiB), and up to 100 comments on issues and pull requests.
-- **Anonymous callers and signed-in users without a role** (or tokens lacking `contents:read`) receive only the repository summary in `/{owner}/{repo}/llms.txt` and the repository overview twin, with no commit SHA, file tree, or README. Issue and pull request twins return `404`.
+- **Role holders** receive the default branch pinned to a single commit SHA and up to 1,000 root directory entries in both `llms.txt` and the overview twin. Only the overview twin includes the README inline, up to 64 KiB (or a truncation link if over 1 MiB); `llms.txt` links each root file instead. Issue and pull request twins include up to 100 comments.
+- **Anonymous callers and signed-in users without a role** receive only the repository summary in `/{owner}/{repo}/llms.txt` and the repository overview twin, with no commit SHA, file tree, or README. Issue and pull request twins return `404`.
+- **Tokens without `contents:read`** on a repository where the caller holds a role get the same summary-only `llms.txt` and overview twin. Issue and pull request twins don't need `contents:read`, so they are still served: an issue twin needs `metadata:read`, and a pull request twin also needs `pull_requests:read`.
 - **Redirects and headers.** Asking for an issue twin whose number is a pull request answers `302` to the pull request's twin. Every repository twin returns `Vary: Accept`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Link: <html-page>; rel="alternate"; type="text/html"`. HTML pages advertise their Markdown twin with `Link: <twin>; rel="alternate"; type="text/markdown"`.
 
 See [Markdown twins and llms.txt](../operations/limits.md#markdown-twins-and-llmstxt) for all byte limits and escaping rules.
