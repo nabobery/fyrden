@@ -19,6 +19,7 @@ Read them in this order. The list also sets the order of the site's navigation.
 9. [Agent recipes](agent-recipes.md): worked MCP and REST flows for least-privilege access, stacked PRs, safe issue claiming and landing stacks.
 10. [CLI and SDK](cli-and-sdk.md): the `fyrden` command line and the `@fyrden/sdk` TypeScript client.
 11. [Self-hosting and upgrades](self-hosting.md): deploying, upgrading, backups, monitoring and removal.
-12. [Limits](limits.md): where the limits are documented and the ones you meet first.
-13. [Security](security.md): reporting vulnerabilities, credentials, and the threat model.
-14. [Architecture decisions](decisions/README.md): selected decision records.
+12. [Run a public demo instance](public-demo.md): anonymous reads, a custom domain, the demo seed and the landing link on Workers Free.
+13. [Limits](limits.md): where the limits are documented and the ones you meet first.
+14. [Security](security.md): reporting vulnerabilities, credentials, and the threat model.
+15. [Architecture decisions](decisions/README.md): selected decision records.
