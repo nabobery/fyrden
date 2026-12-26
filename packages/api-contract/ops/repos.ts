@@ -1,4 +1,5 @@
 import {
+  checkText,
   HANDLE_SHAPE,
   MAX_DESCRIPTION_LENGTH,
   MAX_HANDLE_LENGTH,
@@ -8,6 +9,18 @@ import { z } from "zod";
 import { defineOperation } from "../src/op.js";
 
 export { REPO_NAME_PATTERN };
+
+/** Counted in characters (code points), as the repository counts them: a UTF-16 bound first. */
+const Description = z
+  .string()
+  .max(MAX_DESCRIPTION_LENGTH * 2)
+  .trim()
+  .refine(
+    (text) => text === "" || checkText(text, MAX_DESCRIPTION_LENGTH).ok,
+    `at most ${MAX_DESCRIPTION_LENGTH} characters, on one line, with no control characters`,
+  )
+  .nullable()
+  .optional();
 
 const ExpiresAt = z
   .number()
@@ -77,7 +90,13 @@ export const createRepo = defineOperation({
   summary: "Create a repository",
   description:
     "Creates an empty private repository owned by the authenticated user. Clone and push it at `/<owner>/<name>.git`. An agent acting for a user under a grant (with `repos:create`) creates it in the user's account; it expires after 7 days unless `expires_at` says otherwise, and each agent has a limit of active repositories of its own. An agent's own token creates none.",
-  input: z.object({ name: RepoName, expires_at: ExpiresAt.optional() }),
+  input: z.object({
+    name: RepoName,
+    description: Description.describe(
+      `A short description: at most ${MAX_DESCRIPTION_LENGTH} characters on one line, surrounding spaces trimmed; null or an empty string for none.`,
+    ),
+    expires_at: ExpiresAt.optional(),
+  }),
   output: Repo,
   permission: "repos:create",
   principals: ["user", "agent"],
@@ -106,7 +125,7 @@ export const listRepos = defineOperation({
   path: "/user/repos",
   summary: "List your repositories",
   description:
-    "Lists the repositories the authenticated principal owns and its token can see, by name (ignoring case). A repository created a moment ago is listed; its `default_branch` can lag behind a change by a few seconds (use `GET /repos/{owner}/{repo}` for the current one).",
+    "Lists the repositories the authenticated principal owns and its token can see, by name (ignoring case). A repository created a moment ago is listed; its `default_branch` and `description` can lag behind a change by a few seconds (use `GET /repos/{owner}/{repo}` for the current one).",
   input: z.object({
     per_page: z.coerce.number().int().min(1).max(100).default(30).describe("Page size, 1-100."),
     cursor: z.string().max(200).optional().describe("From a previous page's `next_cursor`."),
@@ -171,12 +190,9 @@ export const updateRepo = defineOperation({
         .describe("The owner's handle."),
       repo: RepoName.describe("The repository's name (or a name it had before a rename)."),
       name: RepoName.optional().describe("A new name."),
-      description: z
-        .string()
-        .max(MAX_DESCRIPTION_LENGTH)
-        .nullable()
-        .optional()
-        .describe("A short description; null or an empty string clears it."),
+      description: Description.describe(
+        `A short description: at most ${MAX_DESCRIPTION_LENGTH} characters on one line, surrounding spaces trimmed; null or an empty string clears it.`,
+      ),
       default_branch: z
         .string()
         .min(1)
@@ -411,6 +427,9 @@ export const generateRepo = defineOperation({
       .optional()
       .describe("Who owns the new repository: the caller (default) or an organization."),
     name: RepoName.describe("The new repository's name."),
+    description: Description.describe(
+      `A short description: at most ${MAX_DESCRIPTION_LENGTH} characters on one line, surrounding spaces trimmed; null or an empty string for none.`,
+    ),
     expires_at: ExpiresAt.optional(),
   }),
   output: Repo,
@@ -485,6 +504,9 @@ export const createOrgRepo = defineOperation({
       .regex(HANDLE_SHAPE)
       .describe("The organization's handle."),
     name: RepoName,
+    description: Description.describe(
+      `A short description: at most ${MAX_DESCRIPTION_LENGTH} characters on one line, surrounding spaces trimmed; null or an empty string for none.`,
+    ),
     expires_at: ExpiresAt.optional(),
   }),
   output: Repo,
@@ -508,7 +530,7 @@ export const listOrgRepos = defineOperation({
   path: "/orgs/{org}/repos",
   summary: "List an organization's repositories",
   description:
-    "Lists an organization's repositories, by name (ignoring case), for its members. A repository created a moment ago is listed; its `default_branch` can lag behind a change by a few seconds.",
+    "Lists an organization's repositories, by name (ignoring case), for its members. A repository created a moment ago is listed; its `default_branch` and `description` can lag behind a change by a few seconds.",
   input: z.object({
     org: z
       .string()

@@ -541,6 +541,36 @@ describe("generated artifacts", () => {
     ).toBe(true);
   });
 
+  it("offers a description, optional and nullable, wherever a repository is created", () => {
+    type Body = {
+      requestBody?: {
+        content: Record<
+          string,
+          { schema: { properties: Record<string, unknown>; required?: string[] } }
+        >;
+      };
+    };
+    const paths = openApiDocument(registry, { version: "0.0.0" }).paths as Record<
+      string,
+      Record<string, Body>
+    >;
+    for (const path of [
+      "/user/repos",
+      "/orgs/{org}/repos",
+      "/repos/{template_owner}/{template_repo}/generate",
+    ]) {
+      const schema = paths[path]?.post?.requestBody?.content["application/json"]?.schema;
+      expect([path, schema?.properties.description]).toEqual([
+        path,
+        {
+          description: expect.stringContaining("at most 350 characters on one line"),
+          anyOf: [{ type: "string", maxLength: 700 }, { type: "null" }],
+        },
+      ]);
+      expect(schema?.required ?? []).not.toContain("description");
+    }
+  });
+
   it("publishes no pattern with Unicode property escapes, which not every client's regexes have", () => {
     const patterns: string[] = [];
     JSON.stringify(openApiDocument(registry, { version: "0.0.0" }), (key, value) => {
