@@ -67,10 +67,16 @@ export async function listBranchesOperation(
   const rows = await stub.browseBranches(after, input.per_page + 1);
   const page = rows.slice(0, input.per_page);
   const last = page.at(-1);
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "protectedBranches" });
-  const protection = await stub.protectedBranches(page.map((b) => b.name));
+  let protection: boolean[] | undefined;
+  if (page.some((b) => typeof (b as { protected?: unknown }).protected !== "boolean")) {
+    ctx.metrics.count("do.request", { class: "RepoDO", method: "protectedBranches" });
+    protection = await stub.protectedBranches(page.map((b) => b.name));
+  }
   return {
-    branches: page.map((b, i) => ({ ...b, protected: protection[i] ?? false })),
+    branches: page.map((b, i) => ({
+      ...b,
+      protected: protection ? (protection[i] ?? false) : b.protected,
+    })),
     next_cursor: rows.length > input.per_page && last ? encodeCursor(last.name) : null,
   };
 }
@@ -84,12 +90,17 @@ export async function getBranchOperation(
   const branch = value(await stub.browseBranch(input.branch));
   ctx.metrics.count("do.request", { class: "RepoDO", method: "browseCommit" });
   const commit = value(await stub.browseCommit(branch.commit.sha));
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "protectedBranches" });
-  const [isProtected] = await stub.protectedBranches([branch.name]);
+  let isProtected: boolean;
+  if (typeof (branch as { protected?: unknown }).protected === "boolean") {
+    isProtected = branch.protected;
+  } else {
+    ctx.metrics.count("do.request", { class: "RepoDO", method: "protectedBranches" });
+    isProtected = (await stub.protectedBranches([branch.name]))[0] ?? false;
+  }
   return {
     name: branch.name,
     commit: await resolveOne(ctx, commit),
-    protected: isProtected ?? false,
+    protected: isProtected,
   };
 }
 

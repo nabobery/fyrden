@@ -21,7 +21,7 @@ import {
   MAX_TEAM_REVIEWERS,
 } from "@fyrden/domain";
 import { viewerOf } from "../anonymous/reader.js";
-import { repoFor } from "../git/chunked/operations.js";
+import { mayUseAuthorized, repoFor, repoForRole } from "../git/chunked/operations.js";
 import { decodeBytesCursor, decodeCursor, encodeBytesCursor, encodeCursor } from "../ops/cursor.js";
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
@@ -327,7 +327,8 @@ export async function getPullRequiredChecksOperation(
   ctx: OpContext,
   input: Input<typeof getPullRequiredChecks>,
 ): Promise<Output<typeof getPullRequiredChecks>> {
-  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
+  const authorized = await repoForRole(ctx, input.owner, input.repo, "pull_requests:read");
+  const { entry } = authorized;
   // The answer is commit statuses: the token reads them too.
   if (!hasPermission("statuses:read", ctx.auth))
     throw new OperationError(
@@ -335,8 +336,7 @@ export async function getPullRequiredChecksOperation(
       "missing_permission",
       "pulls.required_checks.get needs the statuses:read permission too.",
     );
-  if (!(await authorize(ctx.env, ctx.auth, entry, "statuses:read", ctx.metrics)))
-    throw repoNotFound(entry);
+  if (!mayUseAuthorized(ctx, authorized, "statuses:read")) throw repoNotFound(entry);
   ctx.metrics.count("do.request", { class: "RepoDO", method: "requiredChecks" });
   const found = await ctx.env.REPO.getByName(entry.id).requiredChecks(input.pull_number);
   if (found === null) throw repoNotFound(entry);

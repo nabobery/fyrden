@@ -1,7 +1,15 @@
+import {
+  createExecutionContext,
+  runInDurableObject,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it, vi } from "vitest";
+import { recordedAccount } from "../src/accounts/grants.js";
+import { createApp } from "../src/app.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { ACL_POLICY } from "../src/do/repo/acl.js";
 import type { CheckStart } from "../src/do/repo/checks.js";
 import { jobCheckKey } from "../src/do/run/check-key.js";
 import { agentFor } from "./helpers/agents.js";
@@ -260,6 +268,8 @@ describe("a pull request's status", () => {
 
   it("refreshes only the access snapshot when it is cold", async () => {
     await open();
+    const alice = await collaborator();
+    await review(alice.token, "APPROVE");
     await runJobs();
     const cold = await inRepo(stub(), (r: RepoDO) => {
       const sql = r.git.context.storage.sql;
@@ -286,6 +296,187 @@ describe("a pull request's status", () => {
         .one(),
     );
     expect(pulled.at).toBeGreaterThan(0);
+  });
+
+  it("skips pulling the access snapshot when the pull request has no reviews", async () => {
+    await open();
+    await runJobs();
+    const cold = await inRepo(stub(), (r: RepoDO) => {
+      const sql = r.git.context.storage.sql;
+      const rows = sql.exec("UPDATE acl_snapshot SET pulled_at = 0").rowsWritten;
+      return { rows, counting: countSql(sql) };
+    });
+    expect(cold.rows).toBe(1);
+    let stats: { written: number };
+    try {
+      await read();
+    } finally {
+      stats = await inRepo(stub(), () => cold.counting.stop());
+    }
+    expect(stats.written).toBe(0);
+    const pulled = await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.sql
+        .exec<{ at: number }>("SELECT pulled_at AS at FROM acl_snapshot")
+        .one(),
+    );
+    expect(pulled.at).toBe(0);
+  });
+
+  it("uses a snapshot within readTtlMs on pullStatus without dropping reviewers, while stack landing still enforces writeWindowMs", async () => {
+    const admin = await user(true);
+    const orgLogin = uniqueId("org").slice(0, 39);
+    const createdOrg = await json<{ id: string }>(
+      api("POST", "/admin/organizations", admin.token, { login: orgLogin, admin: owner.handle }),
+    );
+    expect(createdOrg.status).toBe(201);
+    const orgId = createdOrg.body.id;
+
+    const alice = await user();
+    const bob = await user();
+    for (const member of [alice, bob]) {
+      expect(
+        (
+          await api("PUT", `/orgs/${orgLogin}/memberships/${member.handle}`, owner.token, {
+            role: "admin",
+          })
+        ).status,
+      ).toBe(200);
+    }
+
+    const orgRepo = await json<{ id: string; name: string }>(
+      api("POST", `/orgs/${orgLogin}/repos`, owner.token, { name: uniqueId("org-r") }),
+    );
+    expect(orgRepo.status).toBe(201);
+    const orgStub = env.REPO.getByName(orgRepo.body.id);
+    const orgPath = `/repos/${orgLogin}/${orgRepo.body.name}`;
+
+    const commitOrg = async (branch: string, changes: Record<string, unknown>[]) => {
+      const made = await json<{ commit: { sha: string } }>(
+        api("POST", `${orgPath}/file-commits`, owner.token, {
+          branch,
+          message: "change",
+          changes,
+        }),
+      );
+      expect(made.status).toBe(201);
+      return made.body.commit.sha;
+    };
+    const baseTip = await commitOrg("main", [{ path: "a.txt", content: "one\n" }]);
+    const pushTarget: PushTarget = {
+      repo: { id: orgRepo.body.id, name: orgRepo.body.name, stub: orgStub },
+      owner: {
+        principalId: owner.principalId,
+        token: await scopedToken(owner.principalId, [], "git"),
+      },
+      path: `/${orgLogin}/${orgRepo.body.name}.git`,
+    };
+    const pushed = await postPush(
+      pushTarget,
+      pushBody([{ old: ZERO, new: baseTip, ref: "refs/heads/feature" }], { pack: fx.packEmpty }),
+    );
+    expect(pushed.report).toContain("ok refs/heads/feature\n");
+    const prHead = await commitOrg("feature", [{ path: "a.txt", content: "two\n" }]);
+
+    expect(
+      (
+        await api("POST", `${orgPath}/pulls`, owner.token, {
+          title: "Org feature",
+          head: "feature",
+          base: "main",
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await api("POST", `${orgPath}/rulesets`, owner.token, {
+          name: uniqueId("org-rules"),
+          enforcement: "active",
+          conditions: { ref_name: { include: ["~DEFAULT_BRANCH"] } },
+          rules: [{ type: "pull_request", parameters: { required_approving_review_count: 1 } }],
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await api("POST", `${orgPath}/pulls/1/reviews`, alice.token, {
+          commit_id: prHead,
+          event: "APPROVE",
+        })
+      ).status,
+    ).toBe(200);
+    await inRepo(orgStub, (r: RepoDO) => r.alarm());
+
+    const agedToReadWindow = Date.now() - (ACL_POLICY.writeWindowMs + 10_000);
+    await runInDurableObject(orgStub, (_: RepoDO, state) => {
+      state.storage.sql.exec("UPDATE acl_snapshot SET pulled_at = ?", agedToReadWindow);
+    });
+    const readPulledAt = () =>
+      runInDurableObject(
+        orgStub,
+        (_: RepoDO, state) =>
+          state.storage.sql.exec<{ at: number }>("SELECT pulled_at AS at FROM acl_snapshot").one()
+            .at,
+      );
+
+    const statusWithinReadTtl = await json<Status>(
+      api("GET", `${orgPath}/pulls/1/status`, owner.token),
+    );
+    expect(statusWithinReadTtl.status).toBe(200);
+    expect(statusWithinReadTtl.body.mergeability.status).toBe("clean");
+    expect(statusWithinReadTtl.body.reviews).toMatchObject({ approvals: 1, satisfied: true });
+    expect(await readPulledAt()).toBe(agedToReadWindow);
+
+    await env.ORG.getByName(orgId).removeMember(
+      { principalId: owner.principalId },
+      alice.principalId,
+      [],
+    );
+
+    const cachedStatus = await json<Status>(api("GET", `${orgPath}/pulls/1/status`, owner.token));
+    expect(cachedStatus.status).toBe(200);
+    expect(cachedStatus.body.reviews).toMatchObject({ approvals: 1, satisfied: true });
+    expect(await readPulledAt()).toBe(agedToReadWindow);
+
+    const dryRun = await json<{ readiness: { layers: { status: string }[] } }>(
+      api("POST", `${orgPath}/pulls/1/stack/land`, owner.token, {
+        merge_method: "merge",
+        dry_run: true,
+      }),
+    );
+    expect(dryRun.status).toBe(200);
+    expect(await readPulledAt()).toBeGreaterThan(agedToReadWindow);
+    expect(dryRun.body.readiness.layers[0]?.status).toBe("waiting");
+    expect(
+      (await json<Status>(api("GET", `${orgPath}/pulls/1/status`, owner.token))).body.reviews,
+    ).toMatchObject({ approvals: 0, satisfied: false });
+
+    expect(
+      (
+        await api("POST", `${orgPath}/pulls/1/reviews`, bob.token, {
+          commit_id: prHead,
+          event: "APPROVE",
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await json<Status>(api("GET", `${orgPath}/pulls/1/status`, owner.token))).body.reviews,
+    ).toMatchObject({ approvals: 1, satisfied: true });
+
+    await env.ORG.getByName(orgId).removeMember(
+      { principalId: owner.principalId },
+      bob.principalId,
+      [],
+    );
+    const expiredReadTtl = Date.now() - (ACL_POLICY.readTtlMs + 1_000);
+    await runInDurableObject(orgStub, (_: RepoDO, state) => {
+      state.storage.sql.exec("UPDATE acl_snapshot SET pulled_at = ?", expiredReadTtl);
+    });
+    const refreshedStatus = await json<Status>(
+      api("GET", `${orgPath}/pulls/1/status`, owner.token),
+    );
+    expect(refreshedStatus.status).toBe(200);
+    expect(await readPulledAt()).toBeGreaterThan(expiredReadTtl);
+    expect(refreshedStatus.body.reviews).toMatchObject({ approvals: 0, satisfied: false });
   });
 
   it("is stale when the base moves, then dirty with the conflict snapshot of the new pair", async () => {
@@ -715,5 +906,138 @@ describe("a pull request's status by permission", () => {
     } finally {
       runs.mockRestore();
     }
+  });
+
+  it("derives required_checks and failing_jobs permissions without extra roleOf calls, and denies public readers without a repository role", async () => {
+    const fetchWithSpy = async (
+      reqPath: string,
+      headers: Record<string, string>,
+      overrides: Record<string, unknown> = {},
+    ) => {
+      const calls: string[] = [];
+      const realRepo = env.REPO;
+      const repoProxy = new Proxy(realRepo, {
+        get(target, prop, receiver) {
+          if (prop === "getByName") {
+            return (id: string) => {
+              const realStub = target.getByName(id);
+              return new Proxy(realStub, {
+                get(sTarget, sProp) {
+                  if (sProp === "then") return undefined;
+                  const value = Reflect.get(sTarget, sProp, sTarget);
+                  if (typeof value === "function") {
+                    return (...args: unknown[]) => {
+                      calls.push(String(sProp));
+                      return Reflect.apply(value, sTarget, args);
+                    };
+                  }
+                  return value;
+                },
+              });
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const ctx = createExecutionContext();
+      const res = await createApp().fetch(
+        new Request(`https://fyrden.test/api${reqPath}`, { headers }),
+        { ...env, ...overrides, REPO: repoProxy } as Env,
+        ctx,
+      );
+      const body = (await res.json()) as Status;
+      await waitOnExecutionContext(ctx);
+      return { status: res.status, body, calls };
+    };
+
+    const allToken = await scoped(["pull_requests:read", "statuses:read", "actions:read"]);
+    const authed = await fetchWithSpy(`${path}/pulls/1/status`, {
+      Authorization: `Bearer ${allToken}`,
+    });
+    expect(authed.status).toBe(200);
+    expect(authed.body.required_checks.status).toBe("failing");
+    expect(authed.body.failing_jobs.jobs.map((j) => j.name)).toEqual(["hidden-build"]);
+    expect(authed.calls.filter((m) => m === "roleOf")).toEqual([]);
+
+    expect(
+      (await api("PUT", `${path}/visibility`, owner.token, { visibility: "public" })).status,
+    ).toBe(200);
+
+    const expectDeniedSections = (body: Status) => {
+      expect(body.required_checks).toEqual({
+        status: "unavailable",
+        reason: "missing_permission",
+        checks: [],
+      });
+      expect(body.failing_jobs).toEqual({
+        status: "unavailable",
+        reason: "missing_permission",
+        jobs: [],
+      });
+    };
+
+    const anon = await fetchWithSpy(
+      `${path}/pulls/1/status`,
+      { "CF-Connecting-IP": `198.51.100.${Math.floor(Math.random() * 200) + 1}` },
+      { FYRDEN_ANONYMOUS_READS: "on" },
+    );
+    expect(anon.status).toBe(200);
+    expectDeniedSections(anon.body);
+
+    const stranger = await user();
+    const strangerRes = await fetchWithSpy(`${path}/pulls/1/status`, {
+      Authorization: `Bearer ${stranger.token}`,
+    });
+    expect(strangerRes.status).toBe(200);
+    expectDeniedSections(strangerRes.body);
+
+    const agentWithNoRoleOwner = await agentFor(stranger, [
+      "pull_requests:read",
+      "statuses:read",
+      "actions:read",
+    ]);
+    const account = await recordedAccount(env, { id: owner.principalId, handle: owner.handle });
+    const granted = await account.setCollaborator(
+      { principalId: owner.principalId },
+      repo.id,
+      { id: agentWithNoRoleOwner.id, handle: agentWithNoRoleOwner.handle },
+      "write",
+    );
+    if (!granted.ok) throw new Error(granted.error);
+    await stub().invalidateAcl(owner.principalId, granted.epochGen, granted.version);
+    const agentRoleOnly = await fetchWithSpy(`${path}/pulls/1/status`, {
+      Authorization: `Bearer ${agentWithNoRoleOwner.own}`,
+    });
+    expect(agentRoleOnly.status).toBe(200);
+    expectDeniedSections(agentRoleOnly.body);
+
+    const collab = await collaborator();
+    const noRoleAgent = await agentFor(collab, [
+      "pull_requests:read",
+      "statuses:read",
+      "actions:read",
+    ]);
+    const ownerRoleOnly = await fetchWithSpy(`${path}/pulls/1/status`, {
+      Authorization: `Bearer ${noRoleAgent.own}`,
+    });
+    expect(ownerRoleOnly.status).toBe(200);
+    expectDeniedSections(ownerRoleOnly.body);
+
+    const grantedBoth = await account.setCollaborator(
+      { principalId: owner.principalId },
+      repo.id,
+      { id: noRoleAgent.id, handle: noRoleAgent.handle },
+      "write",
+    );
+    if (!grantedBoth.ok) throw new Error(grantedBoth.error);
+    await stub().invalidateAcl(owner.principalId, grantedBoth.epochGen, grantedBoth.version);
+    const bothRoles = await fetchWithSpy(`${path}/pulls/1/status`, {
+      Authorization: `Bearer ${noRoleAgent.own}`,
+    });
+    expect(bothRoles.status).toBe(200);
+    expect(bothRoles.body.required_checks.status).toBe("failing");
+    expect(bothRoles.body.failing_jobs.jobs.map((j) => j.name)).toEqual(["hidden-build"]);
+    expect(bothRoles.calls.filter((m) => m === "roleOf")).toEqual([]);
   });
 });

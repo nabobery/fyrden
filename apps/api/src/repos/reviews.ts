@@ -13,13 +13,12 @@ import type {
 } from "@fyrden/api-contract";
 import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import { SHOWN_HANDLE } from "../accounts/handles.js";
-import { repoFor } from "../git/chunked/operations.js";
+import { mayUseAuthorized, repoFor, repoForRole } from "../git/chunked/operations.js";
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
 import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
-import { authorize } from "./directory.js";
 import {
   actorOf,
   failure,
@@ -265,7 +264,8 @@ export async function getPullCodeOwnersOperation(
   ctx: OpContext,
   input: Input<typeof getPullCodeOwners>,
 ): Promise<Output<typeof getPullCodeOwners>> {
-  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
+  const authorized = await repoForRole(ctx, input.owner, input.repo, "pull_requests:read");
+  const { entry } = authorized;
   // Owners are the file's content: the token reads contents too.
   if (!hasPermission("contents:read", ctx.auth))
     throw new OperationError(
@@ -273,8 +273,7 @@ export async function getPullCodeOwnersOperation(
       "missing_permission",
       "pulls.code_owners.get needs the contents:read permission too.",
     );
-  if (!(await authorize(ctx.env, ctx.auth, entry, "contents:read", ctx.metrics)))
-    throw failure(entry, "repo_not_found");
+  if (!mayUseAuthorized(ctx, authorized, "contents:read")) throw failure(entry, "repo_not_found");
   const cursor = decodeCursor(input.cursor, (c) => CODE_OWNERS_CURSOR.test(c));
   const [, evalId, line] = CODE_OWNERS_CURSOR.exec(cursor) ?? [];
   const page = evalId && line ? { evalId: Number(evalId), after: Number(line) } : null;

@@ -1,6 +1,8 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "../src/app.js";
 import { basic } from "./helpers/git-http.js";
 import { principalWithToken } from "./helpers/principals.js";
 
@@ -149,5 +151,115 @@ describe("repos.get", () => {
       expect(res.status).toBe(404);
       expect(await res.json()).toMatchObject({ code: "repo_not_found" });
     }
+  });
+
+  it("reports permissions from the authorization lookup without extra roleOf calls", async () => {
+    const name = uniqueId("perms");
+    expect((await createRepo(name)).status).toBe(201);
+    expect(
+      (
+        await exports.default.fetch(`${ORIGIN}/api/repos/${handle}/${name}/visibility`, {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${user.token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ visibility: "public" }),
+        })
+      ).status,
+    ).toBe(200);
+
+    const collab = await principalWithToken("user", "pat");
+    const collabHandle = collab.principalId.toLowerCase().replace("_", "-");
+    expect(
+      (
+        await exports.default.fetch(
+          `${ORIGIN}/api/repos/${handle}/${name}/collaborators/${collabHandle}`,
+          {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${user.token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ permission: "push" }),
+          },
+        )
+      ).status,
+    ).toBe(200);
+
+    const stranger = await principalWithToken("user", "pat");
+
+    const fetchWithSpy = async (token: string) => {
+      const calls: string[] = [];
+      const realRepo = env.REPO;
+      const repoProxy = new Proxy(realRepo, {
+        get(target, prop, receiver) {
+          if (prop === "getByName") {
+            return (id: string) => {
+              const realStub = target.getByName(id);
+              return new Proxy(realStub, {
+                get(sTarget, sProp) {
+                  if (sProp === "then") return undefined;
+                  const value = Reflect.get(sTarget, sProp, sTarget);
+                  if (typeof value === "function") {
+                    return (...args: unknown[]) => {
+                      calls.push(String(sProp));
+                      return Reflect.apply(value, sTarget, args);
+                    };
+                  }
+                  return value;
+                },
+              });
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const ctx = createExecutionContext();
+      const res = await createApp().fetch(
+        new Request(`${ORIGIN}/api/repos/${handle}/${name}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        { ...env, REPO: repoProxy } as Env,
+        ctx,
+      );
+      const body = await res.json<{ permissions: Record<string, boolean> }>();
+      await waitOnExecutionContext(ctx);
+      return { status: res.status, body, calls };
+    };
+
+    const ownerRes = await fetchWithSpy(user.token);
+    expect(ownerRes.status, JSON.stringify(ownerRes)).toBe(200);
+    expect(ownerRes.body.permissions).toEqual({
+      admin: true,
+      maintain: true,
+      push: true,
+      triage: true,
+      pull: true,
+    });
+    expect(ownerRes.calls.filter((m) => m === "roleOf")).toEqual([]);
+
+    const collabRes = await fetchWithSpy(collab.token);
+    expect(collabRes.status).toBe(200);
+    expect(collabRes.body.permissions).toEqual({
+      admin: false,
+      maintain: false,
+      push: true,
+      triage: true,
+      pull: true,
+    });
+    expect(collabRes.calls.filter((m) => m === "roleOf")).toEqual([]);
+
+    const strangerRes = await fetchWithSpy(stranger.token);
+    expect(strangerRes.status).toBe(200);
+    expect(strangerRes.body.permissions).toEqual({
+      admin: false,
+      maintain: false,
+      push: false,
+      triage: false,
+      pull: true,
+    });
+    expect(strangerRes.calls.filter((m) => m === "roleOf")).toEqual([]);
   });
 });

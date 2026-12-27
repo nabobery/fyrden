@@ -2,7 +2,11 @@
 // point (and every other change of a ref goes through it), naming the
 // ruleset in the refusal.
 
-import { runInDurableObject } from "cloudflare:test";
+import {
+  createExecutionContext,
+  runInDurableObject,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { gzipSync } from "node:zlib";
 import type { RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
@@ -11,6 +15,7 @@ import type { Ruleset } from "@fyrden/domain";
 import { type Oid, oidFromHex, oidToHex, WalkLimitError } from "@fyrden/git-core";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it } from "vitest";
+import { createApp } from "../src/app.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import {
   checkPushRules,
@@ -914,5 +919,73 @@ describe("rule checks", () => {
     expect(new TextEncoder().encode(reason).length).toBeLessThanOrEqual(MAX_REFUSAL_BYTES);
     expect(reason.endsWith("...")).toBe(true);
     expect(refusalOf(["short"])).toBe("short");
+  });
+
+  it("report branch protection from browseBranches and browseBranch without protectedBranches RPCs", async () => {
+    const created = await ruleset({
+      conditions: { ref_name: { include: ["~DEFAULT_BRANCH"] } },
+      rules: [{ type: "deletion" }],
+    });
+    expect(created.status).toBe(201);
+
+    const fetchCounting = async (subpath: string) => {
+      const calls: string[] = [];
+      const realRepo = env.REPO;
+      const repoProxy = new Proxy(realRepo, {
+        get(target, prop, receiver) {
+          if (prop === "getByName") {
+            return (id: string) => {
+              const realStub = target.getByName(id);
+              return new Proxy(realStub, {
+                get(sTarget, sProp) {
+                  if (sProp === "then") return undefined;
+                  const value = Reflect.get(sTarget, sProp, sTarget);
+                  if (typeof value === "function") {
+                    return (...args: unknown[]) => {
+                      calls.push(String(sProp));
+                      return Reflect.apply(value, sTarget, args);
+                    };
+                  }
+                  return value;
+                },
+              });
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const ctx = createExecutionContext();
+      const res = await createApp().fetch(
+        new Request(`https://fyrden.test/api${path}${subpath}`, {
+          headers: { Authorization: `Bearer ${owner.token}` },
+        }),
+        { ...env, REPO: repoProxy } as Env,
+        ctx,
+      );
+      const body = await res.json<Record<string, unknown>>();
+      await waitOnExecutionContext(ctx);
+      return { status: res.status, body, calls };
+    };
+
+    const listed = await fetchCounting("/branches");
+    expect(listed.status).toBe(200);
+    expect(listed.calls.filter((m) => m === "protectedBranches")).toEqual([]);
+    expect(listed.body.branches).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "main", protected: true }),
+        expect.objectContaining({ name: "stable", protected: false }),
+      ]),
+    );
+
+    const mainBranch = await fetchCounting("/branches/main");
+    expect(mainBranch.status).toBe(200);
+    expect(mainBranch.calls.filter((m) => m === "protectedBranches")).toEqual([]);
+    expect(mainBranch.body).toMatchObject({ name: "main", protected: true });
+
+    const stableBranch = await fetchCounting("/branches/stable");
+    expect(stableBranch.status).toBe(200);
+    expect(stableBranch.calls.filter((m) => m === "protectedBranches")).toEqual([]);
+    expect(stableBranch.body).toMatchObject({ name: "stable", protected: false });
   });
 });

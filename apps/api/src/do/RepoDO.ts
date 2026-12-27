@@ -172,6 +172,7 @@ import { type PushRuleHooks, RepoAuthority } from "./repo/authority.js";
 import { type BlameRequest, RepoBlame } from "./repo/blame.js";
 import { blamePruneHandler } from "./repo/blame-prune.js";
 import {
+  type BranchView,
   type Browsed,
   type BrowsePolicy,
   type CommitView,
@@ -180,7 +181,6 @@ import {
   guarded,
   type LogInput,
   type LogView,
-  type RefView,
   RepoBrowse,
   type TagPage,
 } from "./repo/browse.js";
@@ -4143,7 +4143,7 @@ export class RepoDO extends MigratingDO {
    */
   pullStatus(number: number, sections: PullStatusSections) {
     return this.#measured("pullStatus", async () =>
-      this.#refusesReads() ? null : this.#pullStatus.read(number, sections),
+      this.#refusesReads() ? null : this.#pullStatus.read(number, sections, undefined, "read"),
     );
   }
 
@@ -4370,12 +4370,21 @@ export class RepoDO extends MigratingDO {
   }
 
   /** The repository's branches after `after`, by name. */
-  browseBranches(after: string, limit: number): Promise<RefView[]> {
-    return this.#browse("browseBranches", (b) => b.branches(after, limit));
+  browseBranches(after: string, limit: number): Promise<BranchView[]> {
+    return this.#browse("browseBranches", (b) => {
+      const branches = b.branches(after, limit);
+      const protection = this.protectedBranches(branches.map((branch) => branch.name));
+      return branches.map((branch, i) => ({ ...branch, protected: protection[i] ?? false }));
+    });
   }
 
-  browseBranch(name: string): Promise<Browsed<RefView>> {
-    return this.#browse("browseBranch", (b) => b.branch(name));
+  browseBranch(name: string): Promise<Browsed<BranchView>> {
+    return this.#browse("browseBranch", (b) => {
+      const found = b.branch(name);
+      if (!found.ok) return found;
+      const [isProtected] = this.protectedBranches([found.value.name]);
+      return { ok: true, value: { ...found.value, protected: isProtected ?? false } };
+    });
   }
 
   /** The repository's tags after `after`, by name, peeled to commits. */

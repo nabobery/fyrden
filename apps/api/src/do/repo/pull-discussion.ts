@@ -14,6 +14,7 @@ import {
 } from "@fyrden/domain";
 import { type BlockCache, oidFromHex, oidToHex } from "@fyrden/git-core";
 import type { TeamAudience } from "../OrgDO.js";
+import type { AclPurpose } from "./acl.js";
 import {
   ACTIVE_BATCH,
   type ActivityMemo,
@@ -195,14 +196,30 @@ export class PullDiscussion {
    * owners (`writers` asks again, in the commit's transaction). Undefined
    * when more of them matter than one read of their activity covers.
    */
-  async reviewersNow(number: number, memo?: ActivityMemo): Promise<ReviewersNow | undefined> {
+  async reviewersNow(
+    number: number,
+    memo?: ActivityMemo,
+    purpose: AclPurpose = "write",
+  ): Promise<ReviewersNow | undefined> {
     const { reviews, authority } = this.deps;
     const standing = reviews.standing(number);
-    const read = await authority.reviewerActivity(standing.reviews, undefined, memo);
+    if (standing.reviews.length === 0)
+      return {
+        stamp: standing.stamp,
+        facts: [],
+        active: new Map(),
+        roots: new Set(),
+        principals: new Set(),
+        eligibleRoots: new Set(),
+        eligiblePrincipals: new Set(),
+        writers: () => [],
+        promoted: () => [],
+      };
+    const read = await authority.reviewerActivity(standing.reviews, undefined, memo, purpose);
     if (!read) return undefined;
     const { kept, left, active } = read;
     const writers = (of: ReadonlySet<string>) => {
-      const roles = authority.rolesNow();
+      const roles = authority.rolesNow(purpose);
       return [...active]
         .filter(([id, owners]) => of.has(id) && atLeast(roles(id, owners), "write"))
         .map(([id]) => id);
@@ -222,7 +239,7 @@ export class PullDiscussion {
       eligiblePrincipals: new Set(writers(principals)),
       writers,
       promoted: () => {
-        const writes = authority.writersNow();
+        const writes = authority.writersNow(purpose);
         return left.filter(writes);
       },
     };

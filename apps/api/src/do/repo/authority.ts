@@ -30,7 +30,7 @@ import {
 import { openLiveReader, ReadBudgetError } from "../../git/live-reader.js";
 import type { RepoPush } from "../../git/push/repo-push.js";
 import { type SignedFact, verdicts } from "../../signing/verification.js";
-import type { RepoAcl } from "./acl.js";
+import type { AclPurpose, RepoAcl } from "./acl.js";
 import { BROWSE_POLICY } from "./browse.js";
 import {
   type CodeOwnerDemand,
@@ -169,8 +169,10 @@ export class RepoAuthority {
   }
 
   /** `roleNow` for many principals from one read of the current snapshot. */
-  rolesNow(): (principal: string, ceilings: readonly string[]) => RepoRole | null {
-    const allows = this.deps.acl.allowsNow();
+  rolesNow(
+    purpose: AclPurpose = "write",
+  ): (principal: string, ceilings: readonly string[]) => RepoRole | null {
+    const allows = this.deps.acl.allowsNow(purpose);
     return (principal, ceilings) => effectiveRole(allows, principal, ceilings);
   }
 
@@ -198,28 +200,32 @@ export class RepoAuthority {
   async activeOwnersPulled(
     principals: readonly string[],
     memo?: ActivityMemo,
+    purpose: AclPurpose = "write",
   ): Promise<Map<string, string[]>> {
     const owners = new Map<string, string[]>();
+    if (principals.length === 0) return owners;
     const unique = [...new Set(principals)].filter((id) => !memo?.read.has(id));
-    const db = this.deps.env().DIRECTORY.withSession("first-primary");
-    // As one JSON array a query (one bound parameter), so reviewers, their roots and the agents
-    // their reviews went through cost a query a thousand, within Free's 50 a request.
-    for (let at = 0; at < unique.length; at += ACTIVE_BATCH) {
-      const batch = unique.slice(at, at + ACTIVE_BATCH);
-      this.deps.git.context.metrics.count("d1.query", { db: "directory", op: "active_owners" });
-      const { results } = await db
-        .prepare(
-          `SELECT p.id, p.owner_id FROM principals p LEFT JOIN principals o ON o.id = p.owner_id
-           WHERE p.id IN (SELECT value FROM json_each(?)) AND p.disabled_at IS NULL
-             AND o.disabled_at IS NULL`,
-        )
-        .bind(JSON.stringify(batch))
-        .all<{ id: string; owner_id: string | null }>();
-      for (const row of results)
-        owners.set(
-          row.id,
-          principalTypeOf(row.id) === "agent" && row.owner_id ? [row.owner_id] : [],
-        );
+    if (unique.length > 0) {
+      const db = this.deps.env().DIRECTORY.withSession("first-primary");
+      // As one JSON array a query (one bound parameter), so reviewers, their roots and the agents
+      // their reviews went through cost a query a thousand, within Free's 50 a request.
+      for (let at = 0; at < unique.length; at += ACTIVE_BATCH) {
+        const batch = unique.slice(at, at + ACTIVE_BATCH);
+        this.deps.git.context.metrics.count("d1.query", { db: "directory", op: "active_owners" });
+        const { results } = await db
+          .prepare(
+            `SELECT p.id, p.owner_id FROM principals p LEFT JOIN principals o ON o.id = p.owner_id
+             WHERE p.id IN (SELECT value FROM json_each(?)) AND p.disabled_at IS NULL
+               AND o.disabled_at IS NULL`,
+          )
+          .bind(JSON.stringify(batch))
+          .all<{ id: string; owner_id: string | null }>();
+        for (const row of results)
+          owners.set(
+            row.id,
+            principalTypeOf(row.id) === "agent" && row.owner_id ? [row.owner_id] : [],
+          );
+      }
     }
     if (memo) {
       for (const id of unique) memo.read.add(id);
@@ -230,14 +236,14 @@ export class RepoAuthority {
       }
     }
     for (const id of new Set([...owners.keys(), ...[...owners.values()].flat()]))
-      await this.deps.acl.roleOf(id, "write");
+      await this.deps.acl.roleOf(id, purpose);
     return owners;
   }
 
   /**
    * Of a pull request's picked `reviews`, those that can matter: whose
    * root or whose reviewer has at least write by its own role in the ACL
-   * snapshot (pulled within the write window first), as counting goes by
+   * snapshot (pulled within the window for `purpose`, write by default), as counting goes by
    * root and ownership by reviewer; and which of them, their roots and the
    * agents they went through are active (`activeOwnersPulled`); and the
    * roots and reviewers of the reviews left out (whose writing later must
@@ -254,9 +260,12 @@ export class RepoAuthority {
     reviews: readonly R[],
     max = MAX_ACTIVITY_PRINCIPALS,
     memo?: ActivityMemo,
+    purpose: AclPurpose = "write",
   ): Promise<{ kept: R[]; left: string[]; active: Map<string, string[]> } | undefined> {
-    await this.deps.acl.pullForWrite();
-    const writes = this.writersNow();
+    if (reviews.length === 0) return { kept: [], left: [], active: new Map() };
+    if (purpose === "write") await this.deps.acl.pullForWrite();
+    else await this.deps.acl.refresh();
+    const writes = this.writersNow(purpose);
     const kept: R[] = [];
     const left = new Set<string>();
     for (const r of reviews)
@@ -267,7 +276,10 @@ export class RepoAuthority {
     return {
       kept,
       left: [...left],
-      active: await this.activeOwnersPulled([...principals], memo),
+      active:
+        principals.size === 0
+          ? new Map()
+          : await this.activeOwnersPulled([...principals], memo, purpose),
     };
   }
 
@@ -275,8 +287,8 @@ export class RepoAuthority {
    * Whether a principal has at least write by its own role, for many from
    * one read of the current snapshot.
    */
-  writersNow(): (principal: string) => boolean {
-    const allows = this.deps.acl.allowsNow();
+  writersNow(purpose: AclPurpose = "write"): (principal: string) => boolean {
+    const allows = this.deps.acl.allowsNow(purpose);
     return (principal) => allows(principal, "write");
   }
 
