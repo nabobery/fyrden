@@ -591,8 +591,8 @@ export const handlers: Handlers = {
     const { role } = decision;
     // HEAD is the repository object's (an import or a fork sets it from its source).
     metrics.count("do.request", { class: "RepoDO", method: "details" });
-    const details = await env.REPO.getByName(entry.id).details();
-    const [parents, stars, source] = await Promise.all([
+    const [details, parents, stars, source] = await Promise.all([
+      env.REPO.getByName(entry.id).details(),
       visibleParents(env, auth, [entry], metrics),
       starCounts(env.DIRECTORY.withSession(), [entry.id], metrics),
       networkSource(env, auth, entry, metrics),
