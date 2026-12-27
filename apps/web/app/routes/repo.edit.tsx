@@ -9,7 +9,7 @@ import {
   assertSameOrigin,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { refAndPath } from "../lib/target.js";
@@ -74,7 +74,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
-  if (!(await signedInUser(context, request))) throw redirect(signInUrl(request));
+  if (!(await signedInUser(context, request))) throw signInRedirect(request);
   const form = await readForm(request, EDIT_FORM_MAX_BYTES);
   const { ref, path: dir } = refAndPath(request);
   const adding = form.get("adding") === "1";

@@ -15,6 +15,7 @@ import {
   type Problem,
   readForm,
   signedInUser,
+  signInRedirect,
   signInUrl,
 } from "../lib/api.server.js";
 import { countOf } from "../lib/counts.js";
@@ -101,6 +102,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
               base: `/${params.owner}/${params.repo}`,
               ref,
               dir: readme.body.type === "file" ? dirOf(readme.body.path) : "",
+              rawImages: viewer !== null,
             },
           },
   };
@@ -142,7 +144,7 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
             `/repos/${named}/${intent === "fork" ? "forks" : "generate"}`,
             name === "" ? {} : { name },
           );
-  if (answer.status === 401) throw redirect(signInUrl(request));
+  if (answer.status === 401) throw signInRedirect(request);
   if (answer.status >= 200 && answer.status < 300) {
     if (intent === "star" || intent === "unstar") return { intent, starred: intent === "star" };
     const made = answer.body as Repo;

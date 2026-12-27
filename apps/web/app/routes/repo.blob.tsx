@@ -1,6 +1,7 @@
 import type { getCodeOwnersErrors, Output } from "@fyrden/api-contract";
+import { useRef } from "react";
 import { data, Link, redirect } from "react-router";
-import { CopyButton } from "../components/code-menu.js";
+import { CopyButton, copyText } from "../components/code-menu.js";
 import { CodePath, shownName } from "../components/code-path.js";
 import { FileFinder } from "../components/file-finder.js";
 import { FilePreview } from "../components/file-preview.js";
@@ -16,6 +17,7 @@ import {
   bodyOf,
   hasSessionCookie,
   type Problem,
+  signInRedirect,
   signInUrl,
 } from "../lib/api.server.js";
 import { countOf } from "../lib/counts.js";
@@ -88,7 +90,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     "GET",
     `${base}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`,
   );
-  if (asksToSignIn(answer, request)) throw redirect(signInUrl(request));
+  if (asksToSignIn(answer, request)) throw signInRedirect(request);
   const readHeading = () => readRepoHeading(context, request, params.owner, params.repo);
   // A commit that deleted a file links here from its history, so this page leads back to it.
   if (answer.status === 404) {
@@ -158,6 +160,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
             base: `/${heading.owner}/${heading.name}`,
             ref: encodeURIComponent(ref),
             dir: dirOf(path),
+            rawImages: hasSessionCookie(request),
           }
         : null,
   };
@@ -187,6 +190,7 @@ const MESSAGES: Partial<Record<FileState["state"], string>> = {
 
 export default function Blob({ loaderData }: Route.ComponentProps) {
   const viewer = useViewer();
+  const jumpToLine = useRef<((line: number | null) => void) | null>(null);
   if (loaderData.kind === "missing") {
     const { heading, refs, owner, repo, ref, path } = loaderData;
     const history = `/${owner}/${repo}/commits/${encodeURIComponent(ref)}/${encodePath(path)}`;
@@ -273,17 +277,31 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
           {facts && <span className="file-bar-facts">{facts}</span>}
         </h2>
         <div className="file-bar-actions">
-          {file.state === "text" && <GoToLine file={file} at={`${base}/blob/${at}`} />}
           {file.state === "text" && (
+            <GoToLine
+              file={file}
+              at={`${base}/blob/${at}`}
+              onGoTo={(line) => {
+                if (!jumpToLine.current) return false;
+                jumpToLine.current(line);
+                return true;
+              }}
+            />
+          )}
+          {file.state === "text" && (viewer !== null || file.whole) && (
             <CopyButton
               key={`${owner}/${repo}/${ref}/${file.commit}/${path}`}
               what="file"
-              write={copyRaw(rawBytesUrl(owner, repo, file.commit ?? ref, path))}
+              write={
+                viewer === null
+                  ? copyText(file.text)
+                  : copyRaw(rawBytesUrl(owner, repo, file.commit ?? ref, path))
+              }
             />
           )}
           {kind === "file" && file.state !== "too-large-for-raw" && (
             <a className="button" href={raw}>
-              Raw
+              {viewer === null ? "Sign in for raw" : "Raw"}
             </a>
           )}
           {branch !== null &&
@@ -345,6 +363,8 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
           gitRef={ref}
           path={path}
           at={`${base}/blob/${at}`}
+          canReadRaw={viewer !== null}
+          jumpRef={jumpToLine}
         />
       ) : (
         <p className="muted">{message}</p>

@@ -8,6 +8,7 @@ import {
   Component,
   lazy,
   type ReactNode,
+  type RefObject,
   Suspense,
   useCallback,
   useEffect,
@@ -19,6 +20,7 @@ import {
   type LineRange,
   lineLink,
   lineParam,
+  parseGotoLine,
   rawBytesUrl,
   splitLines,
   type TextFile,
@@ -99,9 +101,28 @@ function Paging({
  * file's path with no fragment: with none, the form would send the page's, and a browser keeps a
  * request's fragment across a redirect that names none, so "nonsense" would stay on the old line.
  */
-export function GoToLine({ file, at }: { file: TextFile; at: string }) {
+export function GoToLine({
+  file,
+  at,
+  onGoTo,
+}: {
+  file: TextFile;
+  at: string;
+  onGoTo?: (line: number | null) => boolean;
+}) {
   return (
-    <form method="get" action={at} className="row file-goto">
+    <form
+      method="get"
+      action={at}
+      className="row file-goto"
+      onSubmit={(event) => {
+        if (!onGoTo) return;
+        const raw = new FormData(event.currentTarget).get("goto");
+        if (onGoTo(parseGotoLine(typeof raw === "string" ? raw : null, file.totalLines))) {
+          event.preventDefault();
+        }
+      }}
+    >
       {file.plain && <input type="hidden" name="plain" value="1" />}
       <label htmlFor="file-goto">Go to line</label>
       <input id="file-goto" name="goto" inputMode="numeric" size={8} autoComplete="off" />
@@ -131,6 +152,8 @@ export function NumberedFile({
   gitRef,
   path,
   at,
+  canReadRaw = true,
+  jumpRef,
 }: {
   file: TextFile;
   owner: string;
@@ -139,16 +162,25 @@ export function NumberedFile({
   path: string;
   /** This file's page, by the repository's current name: where its line links and forms go. */
   at: string;
+  canReadRaw?: boolean;
+  jumpRef?: RefObject<((line: number | null) => void) | null>;
 }) {
-  const { selection, position, select, routerCommits } = useLineLinks({
+  const { selection, position, select, jumpTo, routerCommits } = useLineLinks({
     total: file.totalLines,
     plain: file.plain,
     selected: file.selected,
     at,
   });
+  useEffect(() => {
+    if (!jumpRef) return;
+    jumpRef.current = jumpTo;
+    return () => {
+      jumpRef.current = null;
+    };
+  }, [jumpRef, jumpTo]);
   const [hydrated, setHydrated] = useState(false);
   // What the renderer can draw: the text here, or the whole of it at the commit it came from.
-  const drawable = file.whole || file.commit !== null;
+  const drawable = file.whole || (canReadRaw && file.commit !== null);
   const [status, setStatus] = useState<FileViewStatus>(drawable ? "waiting" : "failed");
   const onFail = useCallback(() => setStatus("failed"), []);
   useEffect(() => setHydrated(true), []);
@@ -192,7 +224,11 @@ export function NumberedFile({
                 path={path}
                 cacheKey={file.sha}
                 text={file.whole ? file.text : null}
-                rawUrl={file.commit !== null ? rawBytesUrl(owner, repo, file.commit, path) : null}
+                rawUrl={
+                  canReadRaw && file.commit !== null
+                    ? rawBytesUrl(owner, repo, file.commit, path)
+                    : null
+                }
                 size={file.size}
                 totalLines={file.totalLines}
                 selection={selection}
@@ -207,7 +243,8 @@ export function NumberedFile({
       </div>
       {showPlain && file.cut && (
         <p className="muted">
-          This line is cut at 64 KiB. <a href={raw}>Raw</a> has all of it.
+          This line is cut at 64 KiB. <a href={raw}>{canReadRaw ? "Raw" : "Sign in for raw"}</a> has
+          all of it.
         </p>
       )}
       {showPlain && (

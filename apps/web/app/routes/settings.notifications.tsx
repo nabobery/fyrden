@@ -1,4 +1,4 @@
-import { Form, redirect, useActionData, useNavigation } from "react-router";
+import { Form, useActionData, useNavigation } from "react-router";
 import { Message } from "../components/message.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { AccountSettings, SettingsSection } from "../components/settings-shell.js";
@@ -9,7 +9,7 @@ import {
   assertSameOrigin,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { OTHER_VIEWER, sameViewer } from "../lib/viewer.server.js";
 import type { Route } from "./+types/settings.notifications";
@@ -40,7 +40,7 @@ interface Settings {
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const viewer = await signedInUser(context, request);
-  if (!viewer) throw redirect(signInUrl(request));
+  if (!viewer) throw signInRedirect(request);
   const [addresses, settings] = await Promise.all([
     apiGet<Address[]>(context, request, "/user/emails"),
     apiGet<Settings>(context, request, "/user/notification-settings"),

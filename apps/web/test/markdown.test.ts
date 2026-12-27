@@ -91,4 +91,34 @@ describe("a Markdown file's own links", () => {
       "/ada/demo/blob/main/sub%20dir/x.md?a=1&amp;b=%222%22",
     ]);
   });
+
+  it("replaces relative images with sign-in placeholders when rawImages is false", () => {
+    const signedOut = { ...at, rawImages: false };
+    const html = renderMarkdown(
+      [
+        "![Logo](img/a.png)",
+        '![<script>x</script> & "y"](b.svg)',
+        "![](empty.png)",
+        "[![Build](badge.svg)](https://example.com)",
+        "![Ext](https://example.com/e.png)",
+        "[Guide](guide.md)",
+      ].join("\n\n"),
+      signedOut,
+    );
+    expect(html).not.toContain("/raw/");
+    expect(html).toContain(
+      '<span class="markdown-image-placeholder muted">[Image: Logo — sign in to view]</span>',
+    );
+    expect(html).toContain(
+      '<span class="markdown-image-placeholder muted">[Image: &lt;script&gt;x&lt;/script&gt; &amp; &quot;y&quot; — sign in to view]</span>',
+    );
+    expect(html).toContain(
+      '<span class="markdown-image-placeholder muted">[Image — sign in to view]</span>',
+    );
+    expect(html).toContain(
+      '<a href="https://example.com"><span class="markdown-image-placeholder muted">[Image: Build — sign in to view]</span></a>',
+    );
+    expect(html).toContain('<img src="https://example.com/e.png" alt="Ext" />');
+    expect(html).toContain('href="/ada/demo/blob/main/sub%20dir/guide.md"');
+  });
 });

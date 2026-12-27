@@ -282,6 +282,12 @@ export function readLineLocation({
   };
 }
 
+export function parseGotoLine(value: string | null, total: number | null): number | null {
+  const line = positive(value);
+  if (line === null || total === null) return null;
+  return Math.min(line, total);
+}
+
 /**
  * Where a go-to-line request goes: a form can't set a fragment, and the server never sees
  * one. `page` is the page's own URL (`pageUrl`), so the target holds its real path; `total`
@@ -290,12 +296,11 @@ export function readLineLocation({
  */
 export function gotoTarget(page: URL, total: number | null): string {
   const target = new URL(page);
-  const line = positive(target.searchParams.get("goto"));
+  const line = parseGotoLine(target.searchParams.get("goto"), total);
   for (const name of ["goto", "from", "line"]) target.searchParams.delete(name);
-  if (line !== null && total !== null) {
-    const last = Math.min(line, total);
-    target.searchParams.set("line", String(last));
-    target.hash = `L${last}`;
+  if (line !== null) {
+    target.searchParams.set("line", String(line));
+    target.hash = `L${line}`;
   }
   // The page itself, not a redirect to it (a navigation to a path ending so gets one).
   if (target.pathname.endsWith(".data")) target.pathname = `${target.pathname}/`;

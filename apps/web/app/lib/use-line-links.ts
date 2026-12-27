@@ -61,6 +61,7 @@ export function useLineLinks({
   selection: LineRange | null;
   position: LinePosition | null;
   select: (range: LineRange | null) => void;
+  jumpTo: (line: number | null) => void;
   /** How many times the router has moved the view: on the page, what a test waits for. */
   routerCommits: number;
 } {
@@ -137,5 +138,14 @@ export function useLineLinks({
     },
     [plain, at],
   );
-  return { selection, position, select, routerCommits };
+  const jumpTo = useCallback(
+    (line: number | null) => {
+      const range = line === null ? null : { start: line, end: line };
+      setSelection(range);
+      setPosition(line === null ? null : { line });
+      writeEntry(readEntry(), lineLink(range, plain), at.endsWith(".data") ? `${at}/` : at);
+    },
+    [plain, at],
+  );
+  return { selection, position, select, jumpTo, routerCommits };
 }

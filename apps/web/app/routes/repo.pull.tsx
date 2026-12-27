@@ -192,7 +192,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       ? optionalRead(() => apiCall<StackSummary>(context, request, "GET", `${api}/stack/summary`))
       : null,
     judged
-      ? optionalRead(() => apiCall<StackReadiness>(context, request, "GET", `${api}/stack`))
+      ? apiCall<StackReadiness>(context, request, "GET", `${api}/stack`).catch(() => null)
       : null,
     pull.merged ? readLand() : null,
     optionalRead(() =>
@@ -213,7 +213,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     ),
   ]);
   const stack = stacked?.state === "read" ? shownStack(stacked.body) : null;
-  const active = stackJudged?.state === "read" ? stackJudged.body.land : null;
+  const active = stackJudged?.status === 200 ? stackJudged.body.land : null;
   const latest =
     mergedLand ??
     (!active && (requested || (stacked?.state === "read" && stacked.body.land))
@@ -321,14 +321,17 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     stackReadiness:
       !judged || !stack
         ? null
-        : stackJudged?.state === "read"
+        : stackJudged?.status === 200
           ? readinessOf(stackJudged.body, stack, {
               number: pull.number,
               headSha: pull.head.sha,
               baseRef: pull.base.ref,
               draft: pull.draft,
             })
-          : ({ state: "unread" } as const),
+          : stackJudged?.status === 401 ||
+              (stackJudged?.status === 403 && session.state === "signed-out")
+            ? ({ state: "sign-in" } as const)
+            : ({ state: "unread" } as const),
     stackReadinessLink: withReadiness(pageUrl(url), true),
     checkRuns,
     statuses,
@@ -678,6 +681,8 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
           stack={stack}
           readiness={stackReadiness}
           readinessLink={stackReadinessLink}
+          signedOut={loaderData.viewerKnown && viewer === null}
+          signIn={loaderData.signIn}
         />
       )}
       <StackLanding
@@ -766,6 +771,8 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
               conflicts={`${pullPage(owner, repo, pull.number)}/conflicts`}
               hidden={viewerField}
               canAct={writable}
+              signedOut={loaderData.viewerKnown && viewer === null}
+              signIn={loaderData.signIn}
               answer={result && "pending" in result ? result : undefined}
               review={
                 converse && (

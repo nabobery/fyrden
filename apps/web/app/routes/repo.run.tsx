@@ -14,7 +14,7 @@ import {
   bodyOf,
   type Problem,
   readForm,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { optionalRead } from "../lib/checks.server.js";
 import { formatBytes } from "../lib/releases.js";
@@ -131,7 +131,7 @@ export async function action({ request, context, params }: Route.ActionArgs) {
   const path = `${runsApi(params.owner, params.repo)}/runs/${encodeURIComponent(params.run_id)}/${intent}`;
   const body = intent === "approve" ? "{}" : JSON.stringify({ attempt });
   const res = await apiFetch(context, request, "POST", path, body, key);
-  if (res.status === 401) throw redirect(signInUrl(request));
+  if (res.status === 401) throw signInRedirect(request);
   const answer = (await res.json().catch(() => null)) as
     | (Problem & { run_attempt?: number })
     | null;

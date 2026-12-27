@@ -1,5 +1,4 @@
-import { redirect } from "react-router";
-import { apiDownload, signInUrl } from "../lib/api.server.js";
+import { apiDownload, signInRedirect } from "../lib/api.server.js";
 import { NO_STORE, plainText } from "../lib/plain-text.server.js";
 import { runsApi } from "../lib/runs.js";
 import type { Route } from "./+types/repo.run-artifact";
@@ -35,8 +34,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     request,
     `${runsApi(params.owner, params.repo)}/runs/${encodeURIComponent(params.run_id)}/artifacts/${params.artifact_id}/zip`,
   );
-  if (res.status === 401)
-    throw redirect(signInUrl(request), { headers: { "Cache-Control": NO_STORE } });
+  if (res.status === 401) throw signInRedirect(request, { headers: { "Cache-Control": NO_STORE } });
   if (res.ok) return res;
   const status = [403, 404, 410, 429, 503].includes(res.status) ? res.status : 502;
   return plainText(status, refusalWords(res.status), res.headers.get("Retry-After"));

@@ -11,7 +11,7 @@ import {
   apiGet,
   assertSameOrigin,
   readForm,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import {
   basehead,
@@ -128,7 +128,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     ),
   ]);
   if (compared?.status === 401 || (typeof listed === "object" && listed?.status === 401))
-    throw redirect(signInUrl(request));
+    throw signInRedirect(request);
   if (compared === null)
     return data(await shared({ state: "refused", detail: "These can't be compared just now." }), {
       status: 502,

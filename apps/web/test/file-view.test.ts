@@ -3,7 +3,10 @@
 // line a link names and the links the page writes.
 
 import fc from "fast-check";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { GoToLine } from "../app/components/file-view.js";
 import {
   type Block,
   blockHolding,
@@ -12,6 +15,7 @@ import {
   lineLink,
   MAX_WHOLE_BYTES,
   MAX_WHOLE_LINES,
+  parseGotoLine,
   parseLineFragment,
   parseLineRange,
   rawBytesUrl,
@@ -416,6 +420,83 @@ describe("the go-to-line target", () => {
 
   it("goes nowhere on a file with no numbered lines", () => {
     expect(gotoTarget(url("?goto=12"), null)).toBe("/ada/demo/blob/main/a.ts");
+  });
+
+  it("parses and clamps goto lines for client submit handling", () => {
+    expect(parseGotoLine("12", 100)).toBe(12);
+    expect(parseGotoLine("500", 100)).toBe(100);
+    expect(parseGotoLine("0", 100)).toBeNull();
+    expect(parseGotoLine("abc", 100)).toBeNull();
+    expect(parseGotoLine("12", null)).toBeNull();
+    expect(parseGotoLine(null, 100)).toBeNull();
+  });
+
+  it("intercepts GoToLine submit on the client while keeping native GET form", () => {
+    const file = {
+      state: "text" as const,
+      text: "a\nb\nc",
+      firstLine: 1,
+      totalLines: 3,
+      whole: true,
+      cut: false,
+      previous: null,
+      next: null,
+      selected: null,
+      commit: null,
+      sha: "a".repeat(40),
+      size: 5,
+      plain: false,
+    };
+    const ssr = renderToString(createElement(GoToLine, { file, at: "/ada/demo/blob/main/a.ts" }));
+    expect(ssr).toMatch(/<form[^>]*action="\/ada\/demo\/blob\/main\/a\.ts"[^>]*method="get"/);
+
+    const calls: (number | null)[] = [];
+    const OriginalFormData = globalThis.FormData;
+    let fakeValue = "9";
+    globalThis.FormData = class {
+      get(name: string) {
+        return name === "goto" ? fakeValue : null;
+      }
+    } as unknown as typeof FormData;
+    try {
+      const element = GoToLine({
+        file,
+        at: "/ada/demo/blob/main/a.ts",
+        onGoTo: (line) => {
+          calls.push(line);
+          return true;
+        },
+      });
+      let prevented = 0;
+      const submit = (value: string) => {
+        fakeValue = value;
+        element.props.onSubmit({
+          currentTarget: {} as HTMLFormElement,
+          preventDefault: () => {
+            prevented++;
+          },
+        });
+      };
+      submit("9");
+      submit("bad");
+      expect(calls).toEqual([3, null]);
+      expect(prevented).toBe(2);
+
+      const fallback = GoToLine({
+        file,
+        at: "/ada/demo/blob/main/a.ts",
+        onGoTo: () => false,
+      });
+      fallback.props.onSubmit({
+        currentTarget: {} as HTMLFormElement,
+        preventDefault: () => {
+          prevented++;
+        },
+      });
+      expect(prevented).toBe(2);
+    } finally {
+      globalThis.FormData = OriginalFormData;
+    }
   });
 
   it("opens a name ending in .data by its slash, so the answer is the page", () => {

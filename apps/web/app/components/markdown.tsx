@@ -24,19 +24,28 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   const base = at?.base;
   const gitRef = at?.ref;
   const dir = at?.dir;
+  const rawImages = at?.rawImages;
   useEffect(() => {
     let live = true;
     setHtml(null);
     void import("../lib/markdown.client.js")
       .then(({ renderMarkdown }) => {
-        const place = base !== undefined ? { base, ref: gitRef ?? "", dir: dir ?? "" } : undefined;
+        const place =
+          base !== undefined
+            ? {
+                base,
+                ref: gitRef ?? "",
+                dir: dir ?? "",
+                ...(rawImages !== undefined && { rawImages }),
+              }
+            : undefined;
         if (live) setHtml(renderMarkdown(source, place));
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [source, base, gitRef, dir]);
+  }, [source, base, gitRef, dir, rawImages]);
   useEffect(() => {
     if (html === null) return;
     const blocks = [...(ref.current?.querySelectorAll("pre > code.language-mermaid") ?? [])];

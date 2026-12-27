@@ -70,9 +70,32 @@ function missing(permission: string, what: string) {
   );
 }
 
-function RequiredChecksRow({ checks }: { checks: PullStatus["required_checks"] }) {
+function RequiredChecksRow({
+  checks,
+  signedOut,
+  signIn,
+}: {
+  checks: PullStatus["required_checks"];
+  signedOut?: boolean | undefined;
+  signIn?: string | undefined;
+}) {
   const id = useId();
-  if (checks.status === "unavailable") return missing("statuses:read", "Required checks");
+  if (checks.status === "unavailable") {
+    if (signedOut) {
+      return (
+        <Row tone="muted" title="Required checks not shown">
+          {signIn ? (
+            <>
+              <a href={signIn}>Sign in</a> to view required checks.
+            </>
+          ) : (
+            "Sign in to view required checks."
+          )}
+        </Row>
+      );
+    }
+    return missing("statuses:read", "Required checks");
+  }
   if (checks.checks.length === 0) return null;
   const waiting = checks.checks.filter((c) => c.state !== "passed").length;
   return (
@@ -150,12 +173,31 @@ function FailingJobsRow({
   jobs,
   owner,
   repo,
+  signedOut,
+  signIn,
 }: {
   jobs: PullStatus["failing_jobs"];
   owner: string;
   repo: string;
+  signedOut?: boolean | undefined;
+  signIn?: string | undefined;
 }) {
-  if (jobs.status === "unavailable") return missing("actions:read", "Failing CI jobs");
+  if (jobs.status === "unavailable") {
+    if (signedOut) {
+      return (
+        <Row tone="muted" title="Failing CI jobs not shown">
+          {signIn ? (
+            <>
+              <a href={signIn}>Sign in</a> to view CI job status.
+            </>
+          ) : (
+            "Sign in to view CI job status."
+          )}
+        </Row>
+      );
+    }
+    return missing("actions:read", "Failing CI jobs");
+  }
   if (jobs.jobs.length === 0) return null;
   return (
     <Row tone="bad" title={`${plural(jobs.jobs.length, "CI job", "CI jobs")} failed on the head`}>
@@ -392,6 +434,8 @@ export function MergeBox({
   conflicts,
   hidden,
   canAct = true,
+  signedOut,
+  signIn,
   answer,
   review,
 }: {
@@ -407,6 +451,8 @@ export function MergeBox({
    * stands in the way of a merge is shown either way.
    */
   canAct?: boolean;
+  signedOut?: boolean;
+  signIn?: string;
   answer?: MergeAnswer;
   review?: ReactNode;
 }) {
@@ -454,8 +500,18 @@ export function MergeBox({
             <UpToDateRow rules={status.rules} />
             <ReviewsRow status={status} />
             <ThreadsRow threads={status.threads} />
-            <RequiredChecksRow checks={status.required_checks} />
-            <FailingJobsRow jobs={status.failing_jobs} owner={owner} repo={repo} />
+            <RequiredChecksRow
+              checks={status.required_checks}
+              signedOut={signedOut}
+              signIn={signIn}
+            />
+            <FailingJobsRow
+              jobs={status.failing_jobs}
+              owner={owner}
+              repo={repo}
+              signedOut={signedOut}
+              signIn={signIn}
+            />
             {status.rules.require_signatures && (
               <Row tone="muted" title="Signed commits required." />
             )}

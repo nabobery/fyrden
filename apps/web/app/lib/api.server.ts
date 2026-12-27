@@ -1,5 +1,5 @@
 import { SESSION_COOKIE } from "@fyrden/api-contract/session";
-import { data, type RouterContextProvider, redirect } from "react-router";
+import { data, type RouterContextProvider, redirectDocument } from "react-router";
 import { cloudflareContext } from "./cloudflare.server.js";
 import { pageUrl } from "./target.js";
 
@@ -240,7 +240,7 @@ export async function apiGet<T>(
 
 /** A call's body when it succeeded; signed out, a redirect to sign in; else its status. */
 export function bodyOf<T>(result: ApiResult<T>, request: Request): T {
-  if (asksToSignIn(result, request)) throw redirect(signInUrl(request));
+  if (asksToSignIn(result, request)) throw signInRedirect(request);
   if (result.status >= 400) {
     const problem = result.body as unknown as Problem | null;
     throw data(problem?.detail ?? "Not found", { status: result.status });
@@ -409,4 +409,8 @@ export async function readJson(request: Request, maxBytes: number): Promise<unkn
 export function signInUrl(request: Request): string {
   const url = pageUrl(new URL(request.url));
   return `/auth/sign-in?return_to=${encodeURIComponent(url.pathname + url.search)}`;
+}
+
+export function signInRedirect(request: Request, init?: number | ResponseInit): Response {
+  return redirectDocument(signInUrl(request), init);
 }

@@ -1,6 +1,6 @@
 import type { ActorSummary, listRepoAudit, Output } from "@fyrden/api-contract";
 import { useEffect, useRef } from "react";
-import { Form, Link, redirect, useActionData, useNavigation } from "react-router";
+import { Form, Link, useActionData, useNavigation } from "react-router";
 import { ConnectAgentSheet, grantPathFor } from "../components/connect-agent-sheet.js";
 import {
   DelegationChain,
@@ -19,7 +19,7 @@ import {
   assertSameOrigin,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { type PageLinks, pageLinks, positiveId } from "../lib/pages.js";
 import {
@@ -141,7 +141,7 @@ function readAudit(
   url: URL,
   request: Request,
 ): AuditRead {
-  if (answer.status === 401) throw redirect(signInUrl(request));
+  if (answer.status === 401) throw signInRedirect(request);
   if (answer.status === 200) {
     const page = answer.body as AuditPage;
     const number = auditPageNumber(url);
@@ -188,9 +188,9 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
           ).catch(() => unread),
     ),
   ]);
-  if (!viewer) throw redirect(signInUrl(request));
+  if (!viewer) throw signInRedirect(request);
   const now = Date.now();
-  if (grantAnswer.status === 401) throw redirect(signInUrl(request));
+  if (grantAnswer.status === 401) throw signInRedirect(request);
   const grants: GrantsRead =
     grantAnswer.status === 200 && grantAnswer.body
       ? {
@@ -228,7 +228,7 @@ export async function action({ request, context }: Route.ActionArgs) {
   if (!GRANT_ID.test(grant)) return { error: "No such grant." };
   // The API lets only the grant's own user or agents revoke it, whoever administers the repository.
   const revoked = await apiCall(context, request, "DELETE", `/grants/${grant}`);
-  if (revoked.status === 401) throw redirect(signInUrl(request));
+  if (revoked.status === 401) throw signInRedirect(request);
   return revoked.status === 200
     ? { done: "Grant revoked." }
     : { error: problemDetail(revoked.body, "The grant was not revoked.") };

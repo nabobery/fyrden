@@ -1,5 +1,5 @@
-import { type RouterContextProvider, redirect } from "react-router";
-import { apiCall, type Problem, signInUrl } from "./api.server.js";
+import type { RouterContextProvider } from "react-router";
+import { apiCall, type Problem, signInRedirect } from "./api.server.js";
 import { type RunnerErrors, runnerErrors } from "./runners.js";
 
 const REPOSITORY = /^[A-Za-z0-9._-]{1,100}$/;
@@ -19,7 +19,7 @@ export async function repositoryId(
     "GET",
     `/repos/${encodeURIComponent(org)}/${encodeURIComponent(name)}`,
   );
-  if (found.status === 401) throw redirect(signInUrl(request));
+  if (found.status === 401) throw signInRedirect(request);
   if (found.status === 404) return missing;
   if (found.status !== 200) return { error: runnerErrors(found.body ?? { status: found.status }) };
   return { id: found.body.id };

@@ -1,7 +1,7 @@
 import type { createGrant, Output } from "@fyrden/api-contract";
 import { PERMISSIONS, type Permission } from "@fyrden/domain";
 import { useEffect, useState } from "react";
-import { Form, Link, redirect, useActionData } from "react-router";
+import { Form, Link, useActionData } from "react-router";
 import { CONNECT_AGENT_PATH } from "../components/connect-agent-sheet.js";
 import {
   DelegationChain,
@@ -23,7 +23,7 @@ import {
   assertSameOrigin,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import type { ReposPage } from "../lib/types.js";
@@ -151,7 +151,7 @@ function typedGrant(form: FormData) {
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const viewer = await signedInUser(context, request);
-  if (!viewer) throw redirect(signInUrl(request));
+  if (!viewer) throw signInRedirect(request);
   const url = new URL(request.url);
   type Page<K extends string, T> = Record<K, T[]> & { next_cursor: string | null };
   const [agentPage, grantPage, repoAnswer] = await Promise.all([
@@ -164,7 +164,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       `/user/repos?per_page=${MAX_GRANT_REPOSITORIES}`,
     ).catch(() => null),
   ]);
-  if (repoAnswer?.status === 401) throw redirect(signInUrl(request));
+  if (repoAnswer?.status === 401) throw signInRedirect(request);
   const repoPage = repoAnswer?.status === 200 ? repoAnswer.body : null;
   const asked = url.searchParams.get("repository")?.trim() ?? "";
   return {

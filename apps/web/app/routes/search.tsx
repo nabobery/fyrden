@@ -5,7 +5,7 @@ import { Message } from "../components/message.js";
 import { VisibilityTag } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { StatusBadge } from "../components/status-badge.js";
-import { apiCallBounded, signInUrl } from "../lib/api.server.js";
+import { apiCallBounded, signInRedirect } from "../lib/api.server.js";
 import { problemCode, problemDetail, when } from "../lib/pulls.js";
 import {
   type IssueHit,
@@ -111,7 +111,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     searchApiPath(asked),
     SEARCH_MAX_BYTES,
   );
-  if (answer.status === 401) throw redirect(signInUrl(request), { headers: NO_STORE });
+  if (answer.status === 401) throw signInRedirect(request, { headers: NO_STORE });
   if (answer.status !== 200) {
     const code = problemCode(answer.body);
     // Fewer a page, from the first: the next navigation asks again (one search each).

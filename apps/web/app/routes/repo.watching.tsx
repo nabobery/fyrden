@@ -1,4 +1,4 @@
-import { redirect, useActionData, useNavigation } from "react-router";
+import { useActionData, useNavigation } from "react-router";
 import { Message } from "../components/message.js";
 import { PreferenceForm } from "../components/preference-form.js";
 import { RepoHeader } from "../components/repo-header.js";
@@ -10,7 +10,7 @@ import {
   bodyOf,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { repoApiPath } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
@@ -69,7 +69,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
         : subscription.body.subscribed
           ? "watching"
           : "participating";
-  if (!viewer) throw redirect(signInUrl(request));
+  if (!viewer) throw signInRedirect(request);
   return { repo, level, viewer: viewer.id };
 }
 

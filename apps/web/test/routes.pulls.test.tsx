@@ -996,7 +996,9 @@ describe("a pull request's stack", () => {
       "GET /api/repos/ada/demo/pulls/7/reviews": () => json({ reviews: [], next_cursor: null }),
     });
     const data = await pullLoader({
-      request: new Request(`${ORIGIN}/ada/demo/pull/7${query}`),
+      request: new Request(`${ORIGIN}/ada/demo/pull/7${query}`, {
+        headers: { Cookie: "__Host-fyrden_session=s" },
+      }),
       context,
       params,
     } as never);

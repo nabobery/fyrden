@@ -6,6 +6,7 @@ export interface MarkdownPlace {
   readonly ref: string;
   /** The file's directory in the repository, "" at its top. */
   readonly dir: string;
+  readonly rawImages?: boolean;
 }
 
 export function dirOf(path: string): string {

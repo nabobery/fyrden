@@ -1,4 +1,4 @@
-import { Link, redirect, useActionData, useNavigation } from "react-router";
+import { Link, useActionData, useNavigation } from "react-router";
 import { PreferenceForm } from "../components/preference-form.js";
 import {
   apiCall,
@@ -7,7 +7,7 @@ import {
   bodyOf,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { type Issue, issueApiPath, issuePage } from "../lib/issues.js";
 import { pullNumber, pullPage } from "../lib/pulls.js";
@@ -58,7 +58,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       `${path}/subscription`,
     ),
   ]);
-  if (!viewer) throw redirect(signInUrl(request));
+  if (!viewer) throw signInRedirect(request);
   // None set: participating. Any other refusal (the subject gone or hidden since) is the page's.
   const level =
     subscription.status === 404 && subscription.body?.code === "subscription_not_found"

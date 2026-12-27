@@ -11,8 +11,10 @@ import { loader as commitsLoader } from "../app/routes/repo.commits.js";
 import IssuePage, { loader as issueLoader } from "../app/routes/repo.issue.js";
 import { loader as issuesLoader } from "../app/routes/repo.issues.js";
 import RepoHome, { loader as repoLoader } from "../app/routes/repo.js";
+import CodeOwnersPage, { loader as codeOwnersLoader } from "../app/routes/repo.pull.code-owners.js";
 import Pull, { loader as pullLoader } from "../app/routes/repo.pull.js";
 import Pulls, { loader as pullsLoader } from "../app/routes/repo.pulls.js";
+import { loader as rawLoader } from "../app/routes/repo.raw.js";
 import Tree, { loader as treeLoader } from "../app/routes/repo.tree.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
 import { pullRequest, repo } from "./helpers/pulls.js";
@@ -155,6 +157,7 @@ describe("a visitor without the session cookie", () => {
         json({ code: "repo_not_found", detail: "No repository ada/demo was found." }, 404),
       );
       expect((hidden.thrown as Response).headers.get("Location")).toBe(signInFor(path));
+      expect((hidden.thrown as Response).headers.get("X-Remix-Reload-Document")).toBe("true");
       expect(hidden.calls.every((c) => c.headers.get("X-Fyrden-Session") === null)).toBe(true);
     },
   );
@@ -166,6 +169,7 @@ describe("a visitor without the session cookie", () => {
         json({ code: "unauthenticated" }, 401),
       );
       expect((refused.thrown as Response).headers.get("Location")).toBe(signInFor(path));
+      expect((refused.thrown as Response).headers.get("X-Remix-Reload-Document")).toBe("true");
     },
   );
 
@@ -272,5 +276,145 @@ describe("a public repository's pages, signed out", () => {
     );
     expect(html).not.toContain("<img");
     expect(html).not.toContain("can&#x27;t be previewed");
+  });
+
+  it("labels Raw as sign-in and keeps Copy only for whole text files when signed out", async () => {
+    const wholePath = "/ada/demo/blob/main/a.txt";
+    const wholeHtml = renderPage(
+      Blob,
+      wholePath,
+      await page(blobLoader, wholePath),
+      undefined,
+      null,
+    );
+    expect(wholeHtml).toContain("Sign in for raw");
+    expect(wholeHtml).toContain("Copy");
+
+    const bigText = `${Array.from({ length: 2_001 }, (_, i) => `line ${i + 1}`).join("\n")}\n`;
+    const bigFile = {
+      type: "file",
+      name: "big.txt",
+      path: "big.txt",
+      sha: "d".repeat(40),
+      size: new TextEncoder().encode(bigText).length,
+      encoding: "base64",
+      content: btoa(bigText),
+      download_url: `${ORIGIN}/api/repos/ada/demo/raw/big.txt?ref=${"c".repeat(40)}`,
+    };
+    const bigOutcome = await load(blobLoader, "/ada/demo/blob/main/big.txt", {}, (r) => {
+      const p = new URL(r.url).pathname;
+      if (p === "/api/repos/ada/demo/contents/big.txt") return json(bigFile);
+      return publicApi(r);
+    });
+    const bigHtml = renderPage(
+      Blob,
+      "/ada/demo/blob/main/big.txt",
+      bigOutcome.value,
+      undefined,
+      null,
+    );
+    expect(bigHtml).toContain("Sign in for raw");
+    expect(bigHtml).not.toContain("Copy");
+  });
+
+  it("redirects raw document navigations on 401 and leaves fetch/img requests as 401", async () => {
+    const { context } = fakeApi(() => json({ code: "unauthenticated" }, 401));
+    const callRaw = (headers: HeadersInit): Promise<{ res?: Response; thrown?: unknown }> =>
+      rawLoader({
+        request: new Request(`${ORIGIN}/ada/demo/raw/main/a.txt/`, { headers }),
+        context,
+        params: { owner: "ada", repo: "demo", ref: "main", "*": "a.txt" },
+      } as never).then(
+        (res) => ({ res }),
+        (thrown: unknown) => ({ thrown }),
+      );
+
+    for (const headers of [
+      { "Sec-Fetch-Mode": "navigate" },
+      { Accept: "text/html,application/xhtml+xml" },
+    ]) {
+      const out = await callRaw(headers);
+      const res = out.thrown as Response;
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe(signInFor("/ada/demo/raw/main/a.txt/"));
+      expect(res.headers.get("X-Remix-Reload-Document")).toBe("true");
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+    }
+
+    for (const headers of [
+      { "Sec-Fetch-Mode": "cors" },
+      { "Sec-Fetch-Mode": "no-cors" },
+      { Accept: "text/plain" },
+    ]) {
+      const out = await callRaw(headers);
+      expect(out.thrown).toBeUndefined();
+      expect(out.res?.status).toBe(401);
+    }
+  });
+
+  it("shows sign-in prompts instead of token scope errors on signed-out PR pages", async () => {
+    const path = "/ada/demo/pull/7";
+    const status = {
+      number: 7,
+      state: "open",
+      draft: false,
+      merged: false,
+      base_ref: "main",
+      base_sha: "a".repeat(40),
+      head_ref: "topic",
+      head_sha: "b".repeat(40),
+      head_ref_deleted: false,
+      mergeability: { status: "clean", reason: null, stale: false },
+      conflicts: { status: "none", count: 0, snapshot: null },
+      reviews: {
+        approvals: 0,
+        changes_requested: 0,
+        commented: 0,
+        allow_agent_approvals: true,
+        required_approvals: 0,
+        require_last_push_approval: false,
+        require_code_owner_review: false,
+        satisfied: true,
+        status: "ready",
+      },
+      threads: { unresolved: 0, require_resolved: false, satisfied: true },
+      rules: {
+        require_up_to_date: false,
+        up_to_date: null,
+        require_signatures: false,
+        allowed_methods: ["merge", "squash", "rebase"],
+      },
+      required_checks: {
+        status: "unavailable",
+        head_sha: "b".repeat(40),
+        strict: false,
+        blocking: false,
+        stale: false,
+        checks: [],
+      },
+      failing_jobs: { status: "unavailable", truncated: false, jobs: [] },
+    };
+    const prOutcome = await load(pullLoader, path, { number: "7" }, (r) => {
+      if (new URL(r.url).pathname === "/api/repos/ada/demo/pulls/7/status") return json(status);
+      return publicApi(r);
+    });
+    const prHtml = renderPage(Pull, path, prOutcome.value, undefined, null);
+    expect(prHtml).toContain("to view required checks.");
+    expect(prHtml).toContain("to view CI job status.");
+    expect(prHtml).not.toContain("Your token lacks");
+    expect(prHtml).not.toContain("statuses:read");
+    expect(prHtml).not.toContain("actions:read");
+
+    const ownersPath = "/ada/demo/pull/7/code-owners";
+    const ownersOutcome = await load(codeOwnersLoader, ownersPath, { number: "7" }, (r) => {
+      if (new URL(r.url).pathname === "/api/repos/ada/demo/pulls/7/code-owners")
+        return json({ detail: "A token is required." }, 401);
+      return publicApi(r);
+    });
+    const ownersHtml = renderPage(CodeOwnersPage, ownersPath, ownersOutcome.value, undefined, null);
+    expect(ownersHtml).toContain(
+      `<a href="${signInFor(ownersPath)}">Sign in</a> <!-- -->to view code owners.`,
+    );
+    expect(ownersHtml).not.toContain("A token is required.");
   });
 });
