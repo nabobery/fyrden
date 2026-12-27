@@ -10,6 +10,7 @@ import {
 } from "@fyrden/domain";
 import { isAncestor, type Oid, oidFromHex, oidToHex, WalkLimitError } from "@fyrden/git-core";
 import type { CheckOrigin } from "../run/check-key.js";
+import type { AclPurpose } from "./acl.js";
 import {
   type ActivityMemo,
   activityMemo,
@@ -109,6 +110,7 @@ export class PullStatusReader {
     number: number,
     sections: PullStatusSections,
     memo?: ActivityMemo,
+    purpose: AclPurpose = "write",
   ): Promise<PullStatusView | undefined> {
     for (let tries = 0; tries < STATUS_ATTEMPTS; tries++) {
       const pull = this.deps.pulls.get(number);
@@ -118,6 +120,7 @@ export class PullStatusReader {
         pull,
         this.#asks(pull.baseRef),
         tries === 0 ? memo : undefined,
+        purpose,
       );
       const now = this.deps.pulls.get(number);
       if (!now) return undefined;
@@ -166,7 +169,7 @@ export class PullStatusReader {
     for (const number of numbers)
       for (const r of this.deps.reviews.standing(number).reviews)
         for (const id of [r.reviewerRoot, r.reviewerId, ...r.actChain]) principals.add(id);
-    await this.deps.authority.activeOwnersPulled([...principals], memo);
+    if (principals.size > 0) await this.deps.authority.activeOwnersPulled([...principals], memo);
     const views: (PullStatusView | undefined)[] = [];
     for (const number of numbers) views.push(await this.read(number, sections, memo));
     return views;
@@ -187,6 +190,7 @@ export class PullStatusReader {
     pull: PullRecord,
     asks: MergeAsks,
     memo: ActivityMemo | undefined,
+    purpose: AclPurpose,
   ): Promise<{
     stamp: string;
     writersMoved: () => boolean;
@@ -196,9 +200,13 @@ export class PullStatusReader {
     const base = this.deps.pulls.branchTip(pull.baseRef);
     const stamp = this.#stamp(pull, base);
     const { authority, discussion } = this.deps;
-    const now = await discussion.reviewersNow(pull.number, memo);
+    const now = await discussion.reviewersNow(pull.number, memo, purpose);
     const lastPush =
-      pull.lastPusher === null || pull.lastPushAt === null
+      pull.lastPusher === null ||
+      pull.lastPushAt === null ||
+      now === undefined ||
+      now.facts.length === 0 ||
+      !asks.pullRules.some((r) => r.requireLastPushApproval)
         ? null
         : {
             pusherRoot: rootIdentity({

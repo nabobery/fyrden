@@ -88,17 +88,18 @@ export async function visibleRepos(
 
 /** How many enabled users starred each of `ids`, in one query (a repository no one starred is absent). */
 export async function starCounts(
-  env: Env,
+  directory: D1DatabaseSession,
   ids: readonly string[],
   metrics?: Metrics,
 ): Promise<Map<string, number>> {
   if (ids.length === 0) return new Map();
   metrics?.count("d1.query", { db: "directory", op: "star_counts" });
-  const { results } = await env.DIRECTORY.prepare(
-    `SELECT s.repo_id, count(*) AS n FROM stars s JOIN principals p ON p.id = s.user_id
+  const { results } = await directory
+    .prepare(
+      `SELECT s.repo_id, count(*) AS n FROM stars s JOIN principals p ON p.id = s.user_id
      WHERE s.repo_id IN (SELECT value FROM json_each(?)) AND p.disabled_at IS NULL
      GROUP BY s.repo_id`,
-  )
+    )
     .bind(JSON.stringify(ids))
     .all<{ repo_id: string; n: number }>();
   return new Map(results.map((r) => [r.repo_id, r.n]));

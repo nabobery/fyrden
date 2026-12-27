@@ -1,7 +1,7 @@
-import { Link, redirect } from "react-router";
+import { Link } from "react-router";
 import { ConnectAgentGuide } from "../components/connect-agent-sheet.js";
 import { AccountSettings } from "../components/settings-shell.js";
-import { signedInUser, signInUrl } from "../lib/api.server.js";
+import { signedInUser, signInRedirect } from "../lib/api.server.js";
 import type { Route } from "./+types/settings.agents.connect";
 import "./settings.css";
 
@@ -12,7 +12,7 @@ export function meta(): Route.MetaDescriptors {
 const REPOSITORY_NAME = /^[^/\s]+\/[^/\s]+$/;
 
 export async function loader({ request, context }: Route.LoaderArgs) {
-  if (!(await signedInUser(context, request))) throw redirect(signInUrl(request));
+  if (!(await signedInUser(context, request))) throw signInRedirect(request);
   const url = new URL(request.url);
   const asked = url.searchParams.get("repository")?.trim() ?? "";
   return { origin: url.origin, repository: REPOSITORY_NAME.test(asked) ? asked : null };

@@ -1,29 +1,19 @@
 import type { getPullStatus, Input, Output } from "@fyrden/api-contract";
-import type { RepoPermission } from "@fyrden/domain";
-import { repoFor } from "../git/chunked/operations.js";
-import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
-import { authorize, type RepoEntry } from "./directory.js";
+import { mayUseAuthorized, repoForRole } from "../git/chunked/operations.js";
+import { type OpContext, OperationError } from "../ops/execute.js";
 
 type Status = Output<typeof getPullStatus>;
 
 const unavailable = { status: "unavailable", reason: "missing_permission" } as const;
 
-export async function mayRead(ctx: OpContext, entry: RepoEntry, permission: RepoPermission) {
-  return (
-    hasPermission(permission, ctx.auth) &&
-    (await authorize(ctx.env, ctx.auth, entry, permission, ctx.metrics))
-  );
-}
-
 export async function getPullStatusOperation(
   ctx: OpContext,
   input: Input<typeof getPullStatus>,
 ): Promise<Status> {
-  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
-  const [checks, jobs] = await Promise.all([
-    mayRead(ctx, entry, "statuses:read"),
-    mayRead(ctx, entry, "actions:read"),
-  ]);
+  const authorized = await repoForRole(ctx, input.owner, input.repo, "pull_requests:read");
+  const { entry } = authorized;
+  const checks = mayUseAuthorized(ctx, authorized, "statuses:read");
+  const jobs = mayUseAuthorized(ctx, authorized, "actions:read");
   ctx.metrics.count("do.request", { class: "RepoDO", method: "pullStatus" });
   const found = await ctx.env.REPO.getByName(entry.id).pullStatus(input.pull_number, {
     checks,

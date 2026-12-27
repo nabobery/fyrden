@@ -8,7 +8,7 @@ import {
   type ServerBuild,
 } from "react-router";
 import { describe, expect, it } from "vitest";
-import { ErrorBoundary } from "../app/root.js";
+import { ErrorBoundary, Layout } from "../app/root.js";
 
 const SIGNED_IN = { user: { id: "usr_ada", handle: "ada" }, apiRpcVersion: 1, theme: "system" };
 
@@ -38,6 +38,14 @@ const nextLinks = (html: string) => {
     ([, href, name]) => `${name} ${href?.replaceAll("&amp;", "&")}`,
   );
 };
+
+function LayoutErrorBoundary(props: Parameters<typeof ErrorBoundary>[0]) {
+  return (
+    <Layout>
+      <ErrorBoundary {...props} />
+    </Layout>
+  );
+}
 
 describe("the error page", () => {
   it("offers a signed-out visitor home and sign in only", () => {
@@ -91,6 +99,45 @@ describe("the error page", () => {
     );
     expect(html).toContain("<h1>Error 400</h1>");
     expect(html).toContain("The cursor is not one this API returned.");
+  });
+
+  it("declares cascade layers before stylesheets and keeps error-page header structure", () => {
+    const Stub = createRoutesStub([
+      {
+        id: "root",
+        path: "/",
+        Component: () => null,
+        ErrorBoundary: LayoutErrorBoundary,
+        links: () => [{ rel: "stylesheet", href: "/assets/app.css" }],
+        children: [{ id: "page", path: "ada/:repo", Component: () => null }],
+      },
+    ]);
+    const html = renderToString(
+      <Stub
+        initialEntries={["/ada/demo"]}
+        hydrationData={{
+          loaderData: { root: { ...SIGNED_IN, user: null } },
+          errors: { root: notFoundResponse() },
+        }}
+      />,
+    );
+    const layerIndex = html.indexOf("<style>@layer tokens, base, components, routes;</style>");
+    const sheetIndex = html.indexOf('<link rel="stylesheet"');
+    expect(layerIndex).toBeGreaterThan(-1);
+    expect(sheetIndex).toBeGreaterThan(layerIndex);
+    const fonts = html.match(/<link[^>]+as="font"[^>]*>/g);
+    expect(fonts).toHaveLength(2);
+    for (const font of fonts ?? []) {
+      expect(font).toContain('rel="preload"');
+      expect(font).toContain('type="font/woff2"');
+      expect(font).toContain('crossorigin="anonymous"');
+      expect(font).toContain("-latin-wght-normal.woff2");
+    }
+    expect(html).toContain('<header class="site">');
+    expect(html).toContain('class="brand"');
+    expect(html).toContain('class="site-sign-in"');
+    expect(html).toContain('class="theme-control"');
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"/);
   });
 
   it("says only that something went wrong for an unexpected error, as a 500", () => {

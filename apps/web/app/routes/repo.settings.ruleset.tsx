@@ -4,7 +4,15 @@ import { data, Form, Link, redirect, useActionData } from "react-router";
 import { SavedNotice } from "../components/ci-settings-ui.js";
 import { Message } from "../components/message.js";
 import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
-import { apiCall, apiGet, assertSameOrigin, type Problem, readForm } from "../lib/api.server.js";
+import {
+  apiCall,
+  apiGet,
+  assertSameOrigin,
+  bodyOf,
+  type Problem,
+  readForm,
+  withSecondary,
+} from "../lib/api.server.js";
 import { positiveId } from "../lib/pages.js";
 import {
   BYPASS_TEXT,
@@ -44,21 +52,19 @@ function rulesetId(params: { id?: string | undefined }): number | null {
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const id = rulesetId(params);
-  const repo = await apiGet<Repo>(
-    context,
-    request,
-    `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`,
-  );
-  const admin = repo.permissions?.admin === true;
+  const repoPath = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
   if (id === null) {
+    const repo = await apiGet<Repo>(context, request, repoPath);
+    const admin = repo.permissions?.admin === true;
     if (!admin) throw data("Not found", { status: 404 });
     return { repo, admin, ruleset: null };
   }
-  const ruleset = await apiGet<Ruleset>(
-    context,
-    request,
-    `${rulesetsPath(params.owner, params.repo)}/${id}`,
+  const [repo, rulesetRes] = await withSecondary(
+    apiGet<Repo>(context, request, repoPath),
+    apiCall<Ruleset>(context, request, "GET", `${rulesetsPath(params.owner, params.repo)}/${id}`),
   );
+  const admin = repo.permissions?.admin === true;
+  const ruleset = bodyOf(rulesetRes, request);
   return { repo, admin, ruleset };
 }
 

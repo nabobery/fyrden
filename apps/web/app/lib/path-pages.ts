@@ -52,7 +52,7 @@ export type ListStatus =
   | "unavailable";
 
 /** Why the list stopped: the API's reason, or one of the refusals a page can get instead. */
-export type ListReason = string | "not_found" | "empty" | "failed";
+export type ListReason = string | "not_found" | "empty" | "unauthenticated" | "failed";
 
 export interface PathLoaderOptions {
   readonly ref: string;
@@ -199,6 +199,7 @@ export class PathLoader {
 }
 
 function refusal(reply: PathReply, cursor: string | null): ListReason {
+  if (reply.status === 401) return "unauthenticated";
   if (reply.code === "ref_not_found" && cursor === null) return "not_found";
   if (reply.code === "repo_empty") return "empty";
   return "failed";
@@ -269,6 +270,7 @@ export interface ListNotice {
   readonly browse: boolean;
   /** The list is fine, only not whole yet: going on is continuing, not retrying. */
   readonly continues?: true;
+  readonly signIn?: true;
 }
 
 /** What a person must know about the list beyond its count; null when nothing. */
@@ -285,6 +287,13 @@ export function listNotice(
         ? "1 file has a name that can't be shown."
         : `${number(unlisted)} files have names that can't be shown.`;
   if (status === "unavailable") {
+    if (reason === "unauthenticated")
+      return {
+        text: "Sign in to search all files in this repository.",
+        retry: false,
+        browse: true,
+        signIn: true,
+      };
     if (reason === "not_found")
       return { text: "This branch, tag or commit wasn't found.", retry: false, browse: false };
     if (reason === "empty")
@@ -345,10 +354,10 @@ function progress(query: string, shown: number, total: number): string {
 }
 
 function countLine({ status, query, shown, total }: CountInput): string {
+  if (status === "unavailable" && total === 0) return "";
   const unfinished = status === "paused" || status === "partial";
   const soFar = unfinished ? " so far" : "";
   if (query.trim() === "") {
-    if (status === "unavailable" && total === 0) return "";
     if (total === 0) return `No files${soFar}`;
     if (shown < total)
       return `Showing the first ${number(shown)} of ${number(total)} files${soFar || ". Type to narrow them."}`;

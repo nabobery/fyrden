@@ -467,13 +467,21 @@ describe("anonymous reads", () => {
     }
   });
 
-  /** `env.DIRECTORY` whose `method` throws, as a D1 that cannot answer does. */
-  const directoryFailing = (method: "withSession" | "prepare") =>
+  const directoryFailing = (onStars?: () => never) =>
     new Proxy(env.DIRECTORY, {
       get(inner, prop) {
-        if (prop === method)
-          return () => {
-            throw new Error("D1 unavailable");
+        if (prop === "withSession")
+          return (constraint?: D1SessionConstraint) => {
+            if (!onStars) throw new Error("D1 unavailable");
+            return new Proxy(inner.withSession(constraint), {
+              get(session, key) {
+                if (key === "prepare")
+                  return (sql: string) =>
+                    sql.includes("FROM stars s JOIN principals") ? onStars() : session.prepare(sql);
+                const value = Reflect.get(session, key);
+                return typeof value === "function" ? value.bind(session) : value;
+              },
+            });
           };
         const value = Reflect.get(inner, prop);
         return typeof value === "function" ? value.bind(inner) : value;
@@ -488,20 +496,20 @@ describe("anonymous reads", () => {
       (name: string, o: Record<string, unknown>) => lsRefs(name, { ...both, ...o }),
     ]) {
       forgetResolved(owner.handle, shown);
-      const failed = await shape(
-        (await ask(shown, { DIRECTORY: directoryFailing("withSession") })).res,
-        shown,
-      );
+      const failed = await shape((await ask(shown, { DIRECTORY: directoryFailing() })).res, shown);
       expect(failed).toEqual(await shape((await ask(missing, {})).res, missing));
     }
   });
 
   it("answers a repository whose star count fails as for a missing one", async () => {
     const missing = uniqueId("r");
-    const failed = await shape(
-      (await getRepo(shown, { ...READS, DIRECTORY: directoryFailing("prepare") })).res,
-      shown,
-    );
+    let attempted = false;
+    const DIRECTORY = directoryFailing(() => {
+      attempted = true;
+      throw new Error("D1 unavailable");
+    });
+    const failed = await shape((await getRepo(shown, { ...READS, DIRECTORY })).res, shown);
+    expect(attempted).toBe(true);
     expect(failed).toEqual(await shape((await getRepo(missing, READS)).res, missing));
   });
 

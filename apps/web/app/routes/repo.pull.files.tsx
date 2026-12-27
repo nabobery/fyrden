@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useActionData } from "react-router";
+import {
+  Link,
+  type ShouldRevalidateFunctionArgs,
+  useActionData,
+  useSearchParams,
+} from "react-router";
 import {
   DiffStat,
   type FileEntry,
@@ -33,21 +38,32 @@ import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { PullHeader } from "../components/pull-header.js";
 import { ReviewForm } from "../components/review-form.js";
-import { apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
+import {
+  apiCall,
+  apiGet,
+  assertSameOrigin,
+  bodyOf,
+  checkSession,
+  readForm,
+  withSecondary,
+} from "../lib/api.server.js";
+import { utf8Length } from "../lib/continuation.js";
 import { countOf } from "../lib/counts.js";
 import { viewerRefusal } from "../lib/edits.server.js";
-import { pageLinks } from "../lib/pages.js";
+import { type PageLinks, pageLinks } from "../lib/pages.js";
 import {
   field,
   type PatchOmitted,
   type PullFilesPage,
+  type PullRequest,
   pullPage,
+  type ReviewCommentsPage,
   rawField,
   sameComparison,
   type Thread,
 } from "../lib/pulls.js";
-import { type ActionResult, loadPull, pullApiOf, send, submitReview } from "../lib/pulls.server.js";
-import { filesByPath, loadThreads } from "../lib/review-threads.server.js";
+import { type ActionResult, pullApiOf, send, submitReview } from "../lib/pulls.server.js";
+import { commentsPageQuery, filesByPath, threadsFromPage } from "../lib/review-threads.server.js";
 import type { Route } from "./+types/repo.pull.files";
 import { FILES_PER_PAGE, type PagePatches } from "./repo.pull.patches.js";
 import "./pull-tab.css";
@@ -75,42 +91,117 @@ function firstPatchOf(files: PullFilesPage["files"]): FirstPatch | null {
 
 type FirstPatch = PatchStart & { filename: string };
 
+export const INLINE_PATCHES_MAX_BYTES = 128 * 1024;
+
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  formMethod,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs): boolean {
+  if (
+    (formMethod && formMethod.toUpperCase() !== "GET") ||
+    currentUrl.pathname !== nextUrl.pathname ||
+    currentUrl.search === nextUrl.search
+  )
+    return defaultShouldRevalidate;
+  const before = new URLSearchParams(currentUrl.search);
+  const after = new URLSearchParams(nextUrl.search);
+  before.delete("style");
+  after.delete("style");
+  before.sort();
+  after.sort();
+  if (before.toString() === after.toString()) return false;
+  return defaultShouldRevalidate;
+}
+
+export function styleHref(
+  page: string,
+  searchParams: URLSearchParams,
+  style: "unified" | "split",
+): string {
+  const query = new URLSearchParams(searchParams);
+  if (style === "split") query.set("style", "split");
+  else query.delete("style");
+  const search = query.toString();
+  return search ? `${page}/files?${search}` : `${page}/files`;
+}
+
+function withStyleHref(href: string | null, style: "unified" | "split"): string | null {
+  if (href === null) return null;
+  const at = href.indexOf("?");
+  const pathname = at === -1 ? href : href.slice(0, at);
+  const query = new URLSearchParams(at === -1 ? "" : href.slice(at + 1));
+  if (style === "split") query.set("style", "split");
+  else query.delete("style");
+  const search = query.toString();
+  return search ? `${pathname}?${search}` : pathname;
+}
+
+export function withStyle(links: PageLinks, style: "unified" | "split"): PageLinks {
+  return {
+    first: withStyleHref(links.first, style),
+    next: withStyleHref(links.next, style),
+  };
+}
+
+function inlinePatchesOf(files: PullFilesPage["files"]): PagePatches["patches"] | null {
+  let bytes = 0;
+  for (const f of files) {
+    if (f.patch === undefined) continue;
+    bytes += utf8Length(f.patch);
+    if (bytes > INLINE_PATCHES_MAX_BYTES) return null;
+  }
+  return files.map((f) => ({ filename: f.filename, patch: f.patch ?? null }));
+}
+
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
-  const { pull, viewer, viewerHandle, viewerKnown } = await loadPull(context, request, params);
   const api = pullApiOf(params);
   const cursor = url.searchParams.get("cursor");
+  const commentsAt = url.searchParams.get("comments");
   const query = new URLSearchParams({ per_page: String(FILES_PER_PAGE) });
   if (cursor) query.set("cursor", cursor);
-  const page = await apiGet<PullFilesPage>(context, request, `${api}/files?${query.toString()}`);
-  const { threads, next } = await loadThreads(
-    context,
-    request,
-    api,
+  const [pull, [session, filesRes, commentsRes]] = await withSecondary(
+    apiGet<PullRequest>(context, request, api),
+    Promise.all([
+      checkSession(context, request),
+      apiCall<PullFilesPage>(context, request, "GET", `${api}/files?${query.toString()}`),
+      apiCall<ReviewCommentsPage>(
+        context,
+        request,
+        "GET",
+        `${api}/comments?${commentsPageQuery(commentsAt)}`,
+      ),
+    ]),
+  );
+  const page = bodyOf(filesRes, request);
+  const commentsPage = bodyOf(commentsRes, request);
+  const { threads, next } = threadsFromPage(
+    commentsPage,
+    commentsAt,
     pull,
     filesByPath(page.files),
-    url.searchParams.get("comments"),
   );
   return {
     owner: params.owner,
     repo: params.repo,
     pull,
-    viewer,
-    viewerHandle,
-    viewerKnown,
+    viewer: session.state === "signed-in" ? session.user.id : null,
+    viewerHandle: session.state === "signed-in" ? session.user.handle : null,
+    viewerKnown: session.state !== "unknown",
     cursor,
     files: page.files.map(
       ({ patch, ...rest }): FileEntry => ({ ...rest, hasPatch: patch !== undefined }),
     ),
     firstPatch: firstPatchOf(page.files),
+    inlinePatches: inlinePatchesOf(page.files),
     headSha: page.head_sha,
     mergeBaseSha: page.merge_base_sha,
     truncated: page.truncated,
     pages: pageLinks(url, "cursor", page.next_cursor),
     threads,
     threadPages: pageLinks(url, "comments", next),
-    diffStyle:
-      url.searchParams.get("style") === "split" ? ("split" as const) : ("unified" as const),
   };
 }
 
@@ -211,18 +302,30 @@ export async function action({
   }
 }
 
-/** Loads the patches of the page `cursor` names, once the page is in the browser. */
+function loadedPatches(patches: PagePatches["patches"]): Patches {
+  return { state: "loaded", byName: new Map(patches.map((p) => [p.filename, p.patch])) };
+}
+
 function usePatches(
   page: string,
   cursor: string | null,
   headSha: string,
   mergeBaseSha: string,
+  inlinePatches: PagePatches["patches"] | null | undefined,
 ): Patches {
   const comparison = `${page} ${cursor ?? ""} ${mergeBaseSha}..${headSha}`;
   const [read, setRead] = useState<{ of: string; patches: Patches } | null>(null);
+  const inline = useMemo(
+    () => (inlinePatches == null ? null : loadedPatches(inlinePatches)),
+    [inlinePatches],
+  );
   useEffect(() => {
+    setRead(null);
+    if (inline !== null) return;
     const controller = new AbortController();
-    const settle = (patches: Patches) => setRead({ of: comparison, patches });
+    const settle = (patches: Patches) => {
+      if (!controller.signal.aborted) setRead({ of: comparison, patches });
+    };
     const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
     fetch(`${page}/files/patches${query}`, {
       headers: { Accept: "application/json" },
@@ -235,16 +338,12 @@ function usePatches(
         // The first page follows the branches: a push to either since this page loaded
         // compares other commits, whose changes are not the ones listed.
         if (!sameComparison(body, { headSha, mergeBaseSha })) return settle({ state: "stale" });
-        settle({
-          state: "loaded",
-          byName: new Map(body.patches.map((p) => [p.filename, p.patch])),
-        });
+        settle(loadedPatches(body.patches));
       })
-      .catch(() => {
-        if (!controller.signal.aborted) settle({ state: "failed" });
-      });
+      .catch(() => settle({ state: "failed" }));
     return () => controller.abort();
-  }, [page, cursor, headSha, mergeBaseSha, comparison]);
+  }, [page, cursor, headSha, mergeBaseSha, comparison, inline]);
+  if (inline !== null) return inline;
   // Patches of the comparison shown before are never drawn, or cached, as this one's.
   return read?.of === comparison ? read.patches : { state: "loading" };
 }
@@ -383,7 +482,7 @@ function FileSection({
           onPick={onPick}
         />
       </section>
-      {patch !== null && (
+      {drawn && (
         <details className="patch-alternative">
           <summary>Changes as plain text</summary>
           <pre className="patch-text">{patch}</pre>
@@ -405,6 +504,7 @@ function FileSection({
 
 export default function PullFiles({ loaderData }: Route.ComponentProps) {
   const answer = useActionData<typeof action>();
+  const [searchParams] = useSearchParams();
   // The viewer as last known: a session that could not be checked keeps it (and its drafts).
   const known = useRef(loaderData.viewer);
   if (loaderData.viewerKnown) known.current = loaderData.viewer;
@@ -416,16 +516,17 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
     cursor,
     files,
     firstPatch,
+    inlinePatches,
     headSha,
     mergeBaseSha,
     truncated,
-    pages,
     threads,
-    threadPages,
-    diffStyle,
   } = loaderData;
+  const diffStyle = searchParams.get("style") === "split" ? "split" : "unified";
+  const pages = withStyle(loaderData.pages, diffStyle);
+  const threadPages = withStyle(loaderData.threadPages, diffStyle);
   const page = pullPage(owner, repo, pull.number);
-  const patches = usePatches(page, cursor, headSha, mergeBaseSha);
+  const patches = usePatches(page, cursor, headSha, mergeBaseSha, inlinePatches);
   const paths = useMemo(() => files.map((f) => f.filename), [files]);
   const viewed = useViewed(viewedScope(owner, repo, pull.number, headSha), paths);
   const canReview = pull.state === "open" && viewer !== null;
@@ -442,13 +543,7 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
   const uncounted = files.length - counted.length;
   const added = counted.reduce((sum, f) => sum + f.additions, 0);
   const removed = counted.reduce((sum, f) => sum + f.deletions, 0);
-  const styleLink = (style: "unified" | "split") => {
-    const query = new URLSearchParams();
-    if (cursor) query.set("cursor", cursor);
-    if (style === "split") query.set("style", "split");
-    const search = query.toString();
-    return search ? `${page}/files?${search}` : `${page}/files`;
-  };
+  const styleLink = (style: "unified" | "split") => styleHref(page, searchParams, style);
   return (
     <main className="wide pull-tab">
       <PullHeader

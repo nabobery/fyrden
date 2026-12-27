@@ -123,6 +123,10 @@ export interface RefView {
   readonly commit: { readonly sha: string };
 }
 
+export interface BranchView extends RefView {
+  readonly protected: boolean;
+}
+
 export interface LogInput {
   readonly ref?: string;
   /** A previous page's `next`. */

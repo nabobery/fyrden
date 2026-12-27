@@ -1,7 +1,14 @@
 import type { RepoPermission } from "@fyrden/domain";
+import type { RepoRead, RepoReadResult } from "../do/RepoDO.js";
 import type { SubjectKind } from "../do/repo/issues.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
-import { allowedWithRole, authorize, type RepoEntry, resolveRepo } from "./directory.js";
+import {
+  allowedWithRole,
+  authorize,
+  authorizeWithRole,
+  type RepoEntry,
+  resolveRepo,
+} from "./directory.js";
 
 /*
  * Operations that serve issues and pull requests alike (the issue
@@ -46,7 +53,8 @@ export async function subjectAccess(
   owner: string,
   repo: string,
   purpose: "read" | "write",
-): Promise<{ entry: RepoEntry; kinds: SubjectKind[] }> {
+  request?: (kinds: SubjectKind[]) => RepoRead | undefined,
+): Promise<{ entry: RepoEntry; kinds: SubjectKind[]; read?: RepoReadResult }> {
   const entry = await resolveRepo(ctx.env, owner, repo, {
     consistency: purpose === "write" ? "primary" : "cached",
     metrics: ctx.metrics,
@@ -70,18 +78,16 @@ export async function subjectAccess(
       `This needs the ${issues} or the ${pulls} permission.`,
     );
   }
-  if (
-    !(await authorize(
-      ctx.env,
-      ctx.auth,
-      entry,
-      PERMISSIONS[purpose][first],
-      ctx.metrics,
-      publicRead,
-    ))
-  )
-    throw notFound;
-  return { entry, kinds };
+  const decision = await authorizeWithRole(
+    ctx.env,
+    ctx.auth,
+    entry,
+    PERMISSIONS[purpose][first],
+    ctx.metrics,
+    { ...publicRead, read: request?.(kinds) },
+  );
+  if (!decision.allowed) throw notFound;
+  return { entry, kinds, ...(decision.read && { read: decision.read }) };
 }
 
 /** No issue or pull request `number` the caller may see. */

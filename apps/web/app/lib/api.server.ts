@@ -1,5 +1,5 @@
 import { SESSION_COOKIE } from "@fyrden/api-contract/session";
-import { data, type RouterContextProvider, redirect } from "react-router";
+import { data, type RouterContextProvider, redirectDocument } from "react-router";
 import { cloudflareContext } from "./cloudflare.server.js";
 import { pageUrl } from "./target.js";
 
@@ -114,7 +114,7 @@ export const API_MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
  * `Idempotency-Key`, or with `key`, the one its caller keeps to retry that
  * same request (the API answers a retry with the first answer).
  */
-export function apiFetch(
+export async function apiFetch(
   context: Readonly<RouterContextProvider>,
   request: Request,
   method: string,
@@ -126,14 +126,19 @@ export function apiFetch(
   if (method !== "GET") {
     headers.set("Content-Type", "application/json");
     headers.set("Idempotency-Key", key ?? crypto.randomUUID());
+    getCache.get(request)?.get(context)?.clear();
   }
-  return binding(context).fetch(
-    new Request(`${new URL(request.url).origin}/api${path}`, {
-      method,
-      headers,
-      ...(json !== undefined && { body: json }),
-    }),
-  );
+  try {
+    return await binding(context).fetch(
+      new Request(`${new URL(request.url).origin}/api${path}`, {
+        method,
+        headers,
+        ...(json !== undefined && { body: json }),
+      }),
+    );
+  } finally {
+    if (method !== "GET") getCache.get(request)?.get(context)?.clear();
+  }
 }
 
 export async function apiCall<T>(
@@ -154,8 +159,30 @@ export async function apiCall<T>(
   );
 }
 
+const getCache = new WeakMap<
+  Request,
+  WeakMap<Readonly<RouterContextProvider>, Map<string, Promise<ApiResult<unknown>>>>
+>();
+
+function requestGetCache(
+  request: Request,
+  context: Readonly<RouterContextProvider>,
+): Map<string, Promise<ApiResult<unknown>>> {
+  let byContext = getCache.get(request);
+  if (!byContext) {
+    byContext = new WeakMap();
+    getCache.set(request, byContext);
+  }
+  let byPath = byContext.get(context);
+  if (!byPath) {
+    byPath = new Map();
+    byContext.set(context, byPath);
+  }
+  return byPath;
+}
+
 /** `apiCall` with its body already serialized (to measure it before sending). */
-export async function apiCallJson<T>(
+export function apiCallJson<T>(
   context: Readonly<RouterContextProvider>,
   request: Request,
   method: string,
@@ -163,9 +190,21 @@ export async function apiCallJson<T>(
   json?: string,
   key?: string,
 ): Promise<ApiResult<T>> {
-  const res = await apiFetch(context, request, method, path, json, key);
-  const text = await res.text();
-  return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
+  const send = async (): Promise<ApiResult<T>> => {
+    const res = await apiFetch(context, request, method, path, json, key);
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
+  };
+  if (method !== "GET" || json !== undefined) return send();
+  const cache = requestGetCache(request, context);
+  const cached = cache.get(path);
+  if (cached) return cached as Promise<ApiResult<T>>;
+  const pending = send();
+  cache.set(path, pending);
+  pending.catch(() => {
+    if (cache.get(path) === pending) cache.delete(path);
+  });
+  return pending;
 }
 
 /**
@@ -226,6 +265,15 @@ export async function apiReadBounded<T>(
   return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
 }
 
+/** Start both reads together, but a redirect or refusal from the primary always wins. */
+export async function withSecondary<T, U>(
+  primary: Promise<T>,
+  secondary: Promise<U>,
+): Promise<[T, U]> {
+  void secondary.catch(() => undefined);
+  return [await primary, await secondary];
+}
+
 /**
  * A GET that must succeed: its body; signed out, a redirect to sign in;
  * else the page answers its status (404 for missing or hidden).
@@ -240,7 +288,7 @@ export async function apiGet<T>(
 
 /** A call's body when it succeeded; signed out, a redirect to sign in; else its status. */
 export function bodyOf<T>(result: ApiResult<T>, request: Request): T {
-  if (asksToSignIn(result, request)) throw redirect(signInUrl(request));
+  if (asksToSignIn(result, request)) throw signInRedirect(request);
   if (result.status >= 400) {
     const problem = result.body as unknown as Problem | null;
     throw data(problem?.detail ?? "Not found", { status: result.status });
@@ -286,13 +334,21 @@ interface ParsedSession {
   readonly body: unknown;
 }
 
-const sessions = new WeakMap<Request, Promise<ParsedSession | null>>();
+const sessions = new WeakMap<
+  Request,
+  WeakMap<Readonly<RouterContextProvider>, Promise<ParsedSession | null>>
+>();
 
 function fetchSession(
   context: Readonly<RouterContextProvider>,
   request: Request,
 ): Promise<ParsedSession | null> {
-  const cached = sessions.get(request);
+  let byContext = sessions.get(request);
+  if (!byContext) {
+    byContext = new WeakMap();
+    sessions.set(request, byContext);
+  }
+  const cached = byContext.get(context);
   if (cached) return cached;
   const lookup = (async () => {
     const cookie = sessionCookieHeader(request);
@@ -302,7 +358,7 @@ function fetchSession(
     );
     return { status: res.status, ok: res.ok, body: res.ok ? await res.json() : null };
   })();
-  sessions.set(request, lookup);
+  byContext.set(context, lookup);
   return lookup;
 }
 
@@ -326,11 +382,13 @@ export type SessionCheck =
 export async function checkSession(
   context: Readonly<RouterContextProvider>,
   request: Request,
+  onError?: (error: unknown) => void,
 ): Promise<SessionCheck> {
   let res: ParsedSession | null;
   try {
     res = await fetchSession(context, request);
-  } catch {
+  } catch (error) {
+    onError?.(error);
     return { state: "unknown" };
   }
   if (res === null || res.status === 401) return { state: "signed-out" };
@@ -409,4 +467,8 @@ export async function readJson(request: Request, maxBytes: number): Promise<unkn
 export function signInUrl(request: Request): string {
   const url = pageUrl(new URL(request.url));
   return `/auth/sign-in?return_to=${encodeURIComponent(url.pathname + url.search)}`;
+}
+
+export function signInRedirect(request: Request, init?: number | ResponseInit): Response {
+  return redirectDocument(signInUrl(request), init);
 }

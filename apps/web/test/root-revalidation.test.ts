@@ -100,6 +100,7 @@ describe("a page holding conflict edits, read again", () => {
     expect(router.state.errors).toBeNull();
     expect(router.state.loaderData.root).toEqual({
       user: { id: VIEWER, handle: "ada" },
+      signedOut: false,
       apiRpcVersion: 1,
       theme: "system",
     });
@@ -121,13 +122,43 @@ describe("a page holding conflict edits, read again", () => {
     expect(state.rpcCalls).toBe(rootRuns);
     expect(router.state.loaderData.root).toEqual({
       user: { id: VIEWER, handle: "ada" },
+      signedOut: false,
       apiRpcVersion: 1,
       theme: "system",
     });
     router.dispose();
   });
 
-  it("reads the site's data again on going to another page, and fails blank, not with an error page", async () => {
+  it("rechecks the session on data requests without repeating the document version check", async () => {
+    const context = new RouterContextProvider();
+    let active = true;
+    let versions = 0;
+    context.set(cloudflareContext, {
+      env: {
+        API: {
+          fetch: async () =>
+            active ? json({ user: { id: VIEWER, handle: "ada" } }) : json({}, 401),
+          rpcVersion: async () => ++versions,
+        },
+      } as unknown as Env,
+      ctx: {} as ExecutionContext,
+    });
+    const read = (path: string) =>
+      rootLoader({
+        context,
+        request: new Request(`https://fyrden.test/${path}`, {
+          headers: { Cookie: "__Host-fyrden_session=s" },
+        }),
+      } as never);
+    expect((await read("ada/demo")).apiRpcVersion).toBe(1);
+    active = false;
+    expect(await read("ada/demo/issues.data")).toMatchObject({ user: null, signedOut: true });
+    active = true;
+    expect((await read("ada/demo/pulls.data")).user?.id).toBe(VIEWER);
+    expect(versions).toBe(1);
+  });
+
+  it("refreshes the viewer on pathname changes, revalidates on submissions and reloads outside conflict edits, and fails blank instead of with an error page", async () => {
     const { state } = stack();
     state.failing = true;
     const context = new RouterContextProvider();
@@ -151,17 +182,27 @@ describe("a page holding conflict edits, read again", () => {
       context,
       params: {},
     } as never);
-    expect(data).toEqual({ user: null, apiRpcVersion: null, theme: "system" });
+    expect(data).toEqual({ user: null, signedOut: false, apiRpcVersion: null, theme: "system" });
     const at = (path: string) => new URL(`https://fyrden.test${path}`);
-    const args = (from: string, to: string) => ({
+    const args = (from: string, to: string, formMethod?: "GET" | "POST") => ({
       currentUrl: at(from),
       nextUrl: at(to),
+      ...(formMethod !== undefined && { formMethod }),
       currentParams: {},
       nextParams: {},
       defaultShouldRevalidate: true,
     });
     expect(shouldRevalidate(args(PAGE, PAGE))).toBe(false);
+    expect(shouldRevalidate(args(PAGE, PAGE, "GET"))).toBe(false);
+    expect(shouldRevalidate(args(PAGE, PAGE, "POST"))).toBe(false);
     expect(shouldRevalidate(args(PAGE, "/ada/demo"))).toBe(true);
+    expect(shouldRevalidate(args(PAGE, "/ada/demo", "GET"))).toBe(true);
+    expect(shouldRevalidate(args("/sign-out", "/", "POST"))).toBe(true);
+    const list = "/ada/demo/issues";
+    expect(shouldRevalidate(args(list, list, "POST"))).toBe(true);
+    expect(shouldRevalidate(args(list, list))).toBe(true);
+    expect(shouldRevalidate(args(list, list, "GET"))).toBe(false);
+    expect(shouldRevalidate(args(list, `${list}?state=closed`))).toBe(false);
   });
 });
 

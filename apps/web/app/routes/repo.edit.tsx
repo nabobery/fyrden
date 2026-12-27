@@ -5,11 +5,11 @@ import { branchRef } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
 import {
   apiCall,
-  apiGet,
   assertSameOrigin,
+  bodyOf,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { refAndPath } from "../lib/target.js";
@@ -51,11 +51,16 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       text: "",
       sha: null,
     };
-  const contents = await apiGet<Contents>(
-    context,
-    request,
-    `${repoPath(params.owner, params.repo)}/contents/${encodePath(path)}?ref=${encodeURIComponent(branchRef(ref))}`,
-  );
+  const [contentsRes, heading] = await Promise.all([
+    apiCall<Contents>(
+      context,
+      request,
+      "GET",
+      `${repoPath(params.owner, params.repo)}/contents/${encodePath(path)}?ref=${encodeURIComponent(branchRef(ref))}`,
+    ),
+    readRepoHeading(context, request, params.owner, params.repo),
+  ]);
+  const contents = bodyOf(contentsRes, request);
   const text =
     contents.type === "file" && contents.encoding === "base64"
       ? decodeText(contents.content)
@@ -63,7 +68,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   if (contents.type !== "file" || text === undefined)
     throw new Response("Only text files are edited here.", { status: 422 });
   return {
-    heading: await readRepoHeading(context, request, params.owner, params.repo),
+    heading,
     ref,
     path,
     adding,
@@ -74,7 +79,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
-  if (!(await signedInUser(context, request))) throw redirect(signInUrl(request));
+  if (!(await signedInUser(context, request))) throw signInRedirect(request);
   const form = await readForm(request, EDIT_FORM_MAX_BYTES);
   const { ref, path: dir } = refAndPath(request);
   const adding = form.get("adding") === "1";

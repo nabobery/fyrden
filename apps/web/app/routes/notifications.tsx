@@ -1,4 +1,4 @@
-import { Form, Link, redirect, useNavigation } from "react-router";
+import { Form, Link, useNavigation } from "react-router";
 import { DegradedNote, InboxNav, type InboxTab } from "../components/inbox-nav.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
@@ -9,7 +9,7 @@ import {
   assertSameOrigin,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { useKeptActionData } from "../lib/kept-action.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
@@ -71,7 +71,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       `/notifications?${[query, pageQuery(url, "cursor", 50)].filter(Boolean).join("&")}`,
     ),
   ]);
-  if (!viewer) throw redirect(signInUrl(request));
+  if (!viewer) throw signInRedirect(request);
   return {
     viewer: viewer.id,
     tab,

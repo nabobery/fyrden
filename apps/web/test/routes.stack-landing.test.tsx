@@ -312,4 +312,84 @@ describe("stack landing on the conversation", () => {
       "/ada/demo/pull/4?stack=readiness#stack",
     );
   });
+
+  it("asks signed-out visitors to sign in instead of retrying on 401 or readiness check", async () => {
+    const stack = { kind: "stack", trunk: "main", layers, checks_included: true, land: null };
+    const { context } = api({
+      "GET /api/repos/ada/demo": () =>
+        json({
+          ...repo,
+          permissions: { admin: false, maintain: false, push: false, triage: false, pull: true },
+        }),
+      [`GET ${path}`]: () => json(pullRequest()),
+      [`GET ${path}/reviews`]: () => json({ reviews: [], next_cursor: null }),
+      "GET /api/repos/ada/demo/issues/7/comments": () => json({ comments: [], next_cursor: null }),
+      [`GET ${path}/stack/summary`]: () => json(stack),
+      [`GET ${path}/stack`]: () => json({ code: "unauthenticated" }, 401),
+    });
+    const askedData = await loader({
+      context,
+      params,
+      request: new Request(`${ORIGIN}/ada/demo/pull/7?stack=readiness`),
+    } as never);
+    const askedHtml = renderPage(
+      Pull,
+      "/ada/demo/pull/7?stack=readiness",
+      askedData,
+      undefined,
+      null,
+    );
+    expect(askedHtml).toContain(
+      '<a href="/auth/sign-in?return_to=%2Fada%2Fdemo%2Fpull%2F7%3Fstack%3Dreadiness">Sign in</a>',
+    );
+    expect(askedHtml).toContain("to check stack readiness.");
+    expect(askedHtml).not.toContain("Readiness could not be read");
+    expect(askedHtml).not.toContain("Check again");
+
+    const idleData = await loader({
+      context,
+      params,
+      request: new Request(`${ORIGIN}/ada/demo/pull/7`),
+    } as never);
+    const idleHtml = renderPage(Pull, "/ada/demo/pull/7", idleData, undefined, null);
+    expect(idleHtml).toContain(
+      '<a href="/auth/sign-in?return_to=%2Fada%2Fdemo%2Fpull%2F7">Sign in</a>',
+    );
+    expect(idleHtml).toContain("to check stack readiness.");
+    expect(idleHtml).not.toContain("Check readiness");
+
+    const failed = api({
+      "GET /api/repos/ada/demo": () =>
+        json({
+          ...repo,
+          permissions: { admin: false, maintain: false, push: false, triage: false, pull: true },
+        }),
+      [`GET ${path}`]: () => json(pullRequest()),
+      [`GET ${path}/reviews`]: () => json({ reviews: [], next_cursor: null }),
+      "GET /api/repos/ada/demo/issues/7/comments": () => json({ comments: [], next_cursor: null }),
+      [`GET ${path}/stack/summary`]: () => json(stack),
+      [`GET ${path}/stack`]: () => json({ code: "unavailable" }, 503),
+    });
+    const failedData = await loader({
+      context: failed.context,
+      params,
+      request: new Request(`${ORIGIN}/ada/demo/pull/7?stack=readiness`),
+    } as never);
+    const failedHtml = renderPage(
+      Pull,
+      "/ada/demo/pull/7?stack=readiness",
+      failedData,
+      undefined,
+      null,
+    );
+    expect(failedHtml).toContain("to check stack readiness.");
+    expect(failedHtml).not.toContain("Readiness could not be read");
+    expect(failedHtml).not.toContain("Check again");
+  });
+
+  it("still shows retry for a signed-in viewer when GET /stack returns 503", async () => {
+    const html = (await load({ signedIn: true, readinessFails: true })).render();
+    expect(html).toContain("Readiness could not be read.");
+    expect(html).toContain("Check again");
+  });
 });

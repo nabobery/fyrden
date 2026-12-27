@@ -19,6 +19,18 @@ export default defineConfig({
       build: {
         rolldownOptions: {
           output: {
+            codeSplitting: {
+              groups: [
+                {
+                  name: "site",
+                  test: /\/app\/(?:lib\/(?:brand-mark|counts|path-pages|shortcuts|types|use-menu-details|use-theme-mode|use-live|theme|pulls|ref-pages)|components\/(?:icons|identity|message|ruled-list|repo-header))\.tsx?$/,
+                },
+                {
+                  name: "browse",
+                  test: /\/app\/components\/(?:code-menu|file-finder|listing|ref-switcher)\.tsx$/,
+                },
+              ],
+            },
             chunkFileNames: (chunk) =>
               chunk.moduleIds.some((id) =>
                 id.endsWith("/@pierre/highlights/dist/highlights.wasm.mjs"),

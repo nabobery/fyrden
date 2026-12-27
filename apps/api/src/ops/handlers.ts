@@ -209,9 +209,8 @@ import {
 import { createOwnRepoOperation } from "../repos/create.js";
 import { deleteRepoOperation, deleteReposOperation } from "../repos/delete.js";
 import {
-  authorize,
+  authorizeWithRole,
   defaultBranchOf,
-  effectiveRole,
   ownListable,
   resolveRepo,
 } from "../repos/directory.js";
@@ -582,19 +581,21 @@ export const handlers: Handlers = {
   "repos.get": async ({ env, auth, metrics, publicReads }, { owner, repo }) => {
     const entry = await resolveRepo(env, owner, repo, { metrics });
     // Missing and not visible look the same, so private names do not leak.
-    if (
-      !entry ||
-      !(await authorize(env, auth, entry, "metadata:read", metrics, { publicRead: publicReads }))
-    )
+    const decision =
+      entry &&
+      (await authorizeWithRole(env, auth, entry, "metadata:read", metrics, {
+        publicRead: publicReads,
+      }));
+    if (!entry || !decision?.allowed)
       throw new OperationError(404, "repo_not_found", `No repository ${owner}/${repo} was found.`);
+    const { role } = decision;
     // HEAD is the repository object's (an import or a fork sets it from its source).
     metrics.count("do.request", { class: "RepoDO", method: "details" });
-    const details = await env.REPO.getByName(entry.id).details();
-    const [parents, stars, source, role] = await Promise.all([
+    const [details, parents, stars, source] = await Promise.all([
+      env.REPO.getByName(entry.id).details(),
       visibleParents(env, auth, [entry], metrics),
-      starCounts(env, [entry.id], metrics),
+      starCounts(env.DIRECTORY.withSession(), [entry.id], metrics),
       networkSource(env, auth, entry, metrics),
-      effectiveRole(env, auth, entry, metrics),
     ]);
     const atLeast = (r: RepoRole) =>
       role !== null && REPO_ROLES.indexOf(role) >= REPO_ROLES.indexOf(r);

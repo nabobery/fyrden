@@ -1,5 +1,4 @@
-import { redirect } from "react-router";
-import { ASSET_DOWNLOAD, apiDownload, signInUrl } from "../lib/api.server.js";
+import { ASSET_DOWNLOAD, apiDownload, signInRedirect } from "../lib/api.server.js";
 import { repoApiPath } from "../lib/pulls.js";
 import { assetOfPage } from "../lib/target.js";
 import { encodePath } from "../lib/types.js";
@@ -18,6 +17,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     `${repoApiPath(params.owner, params.repo)}/releases/download/${encodePath(tag)}/${encodeURIComponent(name)}`,
     ASSET_DOWNLOAD,
   );
-  if (res.status === 401) throw redirect(signInUrl(request));
+  if (res.status === 401) throw signInRedirect(request);
   return res;
 }

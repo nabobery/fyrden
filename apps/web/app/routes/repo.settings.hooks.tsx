@@ -11,6 +11,7 @@ import {
   bodyOf,
   type Problem,
   readForm,
+  withSecondary,
 } from "../lib/api.server.js";
 import {
   chosenEvents,
@@ -31,16 +32,13 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 }
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const repo = await apiGet<Repo>(
-    context,
-    request,
-    `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`,
-  );
-  const listed = await apiCall<Hook[]>(
-    context,
-    request,
-    "GET",
-    hooksPath(params.owner, params.repo),
+  const [repo, listed] = await withSecondary(
+    apiGet<Repo>(
+      context,
+      request,
+      `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`,
+    ),
+    apiCall<Hook[]>(context, request, "GET", hooksPath(params.owner, params.repo)),
   );
   const opKey = crypto.randomUUID();
   // The repository was read: a 404 here, as a 403, is the caller's want of the hook permissions.

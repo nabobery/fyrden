@@ -1,10 +1,11 @@
 import type { getPullCodeOwners, Output } from "@fyrden/api-contract";
-import { Link } from "react-router";
+import { Link, useOutletContext } from "react-router";
 import { ActionPanel } from "../components/action-panel.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { PullHeader } from "../components/pull-header.js";
-import { apiCall, apiGet, bodyOf, signedInUser } from "../lib/api.server.js";
+import { SignInPrompt } from "../components/sign-in-prompt.js";
+import { apiCall, apiGet, bodyOf, signedInUser, signInUrl } from "../lib/api.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import {
   type PullRequest,
@@ -30,8 +31,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const api = pullApiPath(params.owner, params.repo, number);
   const read = (query: string) =>
     apiCall<CodeOwners>(context, request, "GET", `${api}/code-owners?${query}`);
-  const [pull, first, user] = await Promise.all([
-    apiGet<PullRequest>(context, request, api),
+  const [first, user] = await Promise.all([
     read(pageQuery(url, "cursor", 30)),
     signedInUser(context, request),
   ]);
@@ -46,9 +46,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     owners = await read(pageQuery(new URL(url.pathname, url.origin), "cursor", 30));
     restarted = true;
   }
+  // A refusal cannot establish that the viewer still has access to the pull held by the layout.
+  if (owners.status !== 200) await apiGet<PullRequest>(context, request, api);
+  const needsSignIn = owners.status === 401;
   // Closed: worked out for open pull requests only. Other refusals are shown as the API says.
   const refused =
-    owners.status === 200
+    owners.status === 200 || needsSignIn
       ? null
       : problemCode(owners.body) === "pull_not_open"
         ? "Code owners are shown while the pull request is open."
@@ -56,8 +59,9 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const view = owners.status === 200 ? bodyOf(owners, request) : null;
   return {
     at: { owner: params.owner, repo: params.repo, number },
-    pull,
     view,
+    needsSignIn,
+    signIn: signInUrl(request),
     refused,
     restarted,
     pages: pageLinks(
@@ -96,7 +100,9 @@ const TOO_LARGE: Record<NonNullable<CodeOwners["reason"]>, string> = {
  * merge that needs their review is refused by the API, with why.
  */
 export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
-  const { at, pull, view, refused, restarted, pages, viewer, viewerHandle } = loaderData;
+  const pull = useOutletContext<PullRequest>();
+  const { at, view, needsSignIn, signIn, refused, restarted, pages, viewer, viewerHandle } =
+    loaderData;
   const base = `/${encodeURIComponent(at.owner)}/${encodeURIComponent(at.repo)}`;
   return (
     <main className="wide pull-tab">
@@ -109,7 +115,9 @@ export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
         active="code-owners"
       />
       <ActionPanel titleId="code-owners" title="Code owners">
-        {refused !== null ? (
+        {needsSignIn ? (
+          <SignInPrompt signIn={signIn} to="to view code owners." />
+        ) : refused !== null ? (
           <p className="muted">{refused}</p>
         ) : (
           view && (

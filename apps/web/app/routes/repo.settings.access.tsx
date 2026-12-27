@@ -12,6 +12,7 @@ import {
   bodyOf,
   type Problem,
   readForm,
+  withSecondary,
 } from "../lib/api.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import type { Repo } from "../lib/types.js";
@@ -49,17 +50,17 @@ const repoPath = (owner: string, repo: string) =>
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const base = repoPath(params.owner, params.repo);
-  const repo = await apiGet<Repo>(context, request, base);
   const url = new URL(request.url);
-  const page = bodyOf(
-    await apiCall<CollaboratorPage>(
+  const [repo, pageRes] = await withSecondary(
+    apiGet<Repo>(context, request, base),
+    apiCall<CollaboratorPage>(
       context,
       request,
       "GET",
       `${base}/collaborators?${pageQuery(url, "cursor", PER_PAGE)}`,
     ),
-    request,
   );
+  const page = bodyOf(pageRes, request);
   return {
     repo,
     collaborators: page.collaborators,

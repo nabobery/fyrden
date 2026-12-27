@@ -1,8 +1,14 @@
 import type { completeUpload, createUpload, getUpload, Input, Output } from "@fyrden/api-contract";
-import { PERMISSIONS, type RepoPermission } from "@fyrden/domain";
+import { PERMISSIONS, type RepoPermission, type RepoRole } from "@fyrden/domain";
+import type { RepoRead, RepoReadResult } from "../../do/RepoDO.js";
 import { REPO_EXPORTING } from "../../do/repo/export-holds.js";
 import { type OpContext, OperationError } from "../../ops/execute.js";
-import { authorize, type RepoEntry, resolveRepo } from "../../repos/directory.js";
+import {
+  allowedWithRole,
+  authorizeWithRole,
+  type RepoEntry,
+  resolveRepo,
+} from "../../repos/directory.js";
 import { reserveUpload } from "../push/quota.js";
 import { reauthorizeWriter } from "../push/reauthorize.js";
 import { pushTuning } from "../push/tuning.js";
@@ -23,6 +29,36 @@ import { chunkedTuning } from "./tuning.js";
 type Session = Output<typeof createUpload>;
 type SessionInput = Input<typeof getUpload>;
 
+export interface AuthorizedRepo {
+  readonly entry: RepoEntry;
+  readonly role: RepoRole | null;
+  readonly purpose: "read" | "write";
+  readonly read?: RepoReadResult;
+}
+
+export async function repoForRole(
+  ctx: OpContext,
+  owner: string,
+  repo: string,
+  permission: RepoPermission,
+  read?: RepoRead,
+): Promise<AuthorizedRepo> {
+  const purpose = PERMISSIONS[permission].writes ? "write" : "read";
+  const entry = await resolveRepo(ctx.env, owner, repo, {
+    consistency: purpose === "write" ? "primary" : "cached",
+    metrics: ctx.metrics,
+  });
+  const decision =
+    entry &&
+    (await authorizeWithRole(ctx.env, ctx.auth, entry, permission, ctx.metrics, {
+      publicRead: ctx.publicReads,
+      read,
+    }));
+  if (!entry || !decision?.allowed)
+    throw new OperationError(404, "repo_not_found", `No repository ${owner}/${repo} was found.`);
+  return { entry, role: decision.role, purpose, ...(decision.read && { read: decision.read }) };
+}
+
 /** The repository, if the caller may use it so; missing and forbidden look the same. */
 export async function repoFor(
   ctx: OpContext,
@@ -30,18 +66,19 @@ export async function repoFor(
   repo: string,
   permission: RepoPermission,
 ): Promise<RepoEntry> {
-  const entry = await resolveRepo(ctx.env, owner, repo, {
-    consistency: PERMISSIONS[permission].writes ? "primary" : "cached",
-    metrics: ctx.metrics,
-  });
-  if (
-    !entry ||
-    !(await authorize(ctx.env, ctx.auth, entry, permission, ctx.metrics, {
-      publicRead: ctx.publicReads,
-    }))
-  )
-    throw new OperationError(404, "repo_not_found", `No repository ${owner}/${repo} was found.`);
-  return entry;
+  return (await repoForRole(ctx, owner, repo, permission)).entry;
+}
+
+export function mayUseAuthorized(
+  ctx: OpContext,
+  authorized: AuthorizedRepo,
+  permission: RepoPermission,
+): boolean {
+  if (PERMISSIONS[permission].writes && authorized.purpose !== "write") return false;
+  return (
+    authorized.role !== null &&
+    allowedWithRole(ctx.auth, authorized.entry, permission, authorized.role)
+  );
 }
 
 function unwrap<T extends { readonly ok: boolean }>(result: T): Extract<T, { ok: true }> {

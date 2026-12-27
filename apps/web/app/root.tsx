@@ -1,27 +1,31 @@
 import "./lib/zod-jitless.js";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Form,
   isRouteErrorResponse,
   Link,
   Links,
   Meta,
+  matchPath,
   NavLink,
   Outlet,
   Scripts,
   ScrollRestoration,
   type ShouldRevalidateFunctionArgs,
   useLocation,
+  useNavigation,
   useRouteLoaderData,
 } from "react-router";
 import type { Route } from "./+types/root";
 import "@fontsource-variable/schibsted-grotesk/wght.css";
 import "@fontsource-variable/geist-mono/wght.css";
+import monoUrl from "@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url";
+import sansUrl from "@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2?url";
 import "./app.css";
 import { AccountMenu } from "./components/account-menu.js";
 import { CommandPalette } from "./components/command-palette.js";
 import { Message } from "./components/message.js";
-import { type SessionUser, signedInUser } from "./lib/api.server.js";
+import { checkSession, type SessionUser } from "./lib/api.server.js";
 import { BRAND_MARK } from "./lib/brand-mark.js";
 import { api } from "./lib/cloudflare.server.js";
 import { logServerError } from "./lib/log-error.server.js";
@@ -40,25 +44,50 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     logServerError(error, request);
     return null;
   };
-  const [user, apiRpcVersion] = await Promise.all([
-    signedInUser(context, request).catch(logged),
-    api(context).rpcVersion().catch(logged),
+  const [session, apiRpcVersion] = await Promise.all([
+    checkSession(context, request, logged),
+    new URL(request.url).pathname.endsWith(".data")
+      ? null
+      : api(context).rpcVersion().catch(logged),
   ]);
-  return { user, apiRpcVersion, theme: themePreference(request) };
+  return {
+    user: session.state === "signed-in" ? session.user : null,
+    signedOut: session.state === "signed-out",
+    apiRpcVersion,
+    theme: themePreference(request),
+  };
 }
 
-/**
- * The site's data is read again only when going to another page: a page's
- * own forms and re-reads (the same path) change neither who is signed in
- * (signing in and out load whole pages) nor the API's version.
- */
 export function shouldRevalidate({
   currentUrl,
   nextUrl,
+  formMethod,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs): boolean {
-  if (currentUrl.pathname === nextUrl.pathname) return false;
-  return defaultShouldRevalidate;
+  const samePath = currentUrl.pathname === nextUrl.pathname;
+  // A failed session refresh must not discard unsaved conflict edits after a refused resolution.
+  if (samePath && matchPath("/:owner/:repo/pull/:number/conflicts", currentUrl.pathname))
+    return false;
+  if (!samePath) return defaultShouldRevalidate;
+  if (formMethod) return formMethod !== "GET" && defaultShouldRevalidate;
+  return currentUrl.search === nextUrl.search && defaultShouldRevalidate;
+}
+
+const NAV_PROGRESS_DELAY_MS = 180;
+
+function NavigationProgress() {
+  const busy = useNavigation().state !== "idle";
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!busy) {
+      setVisible(false);
+      return;
+    }
+    const timer = setTimeout(() => setVisible(true), NAV_PROGRESS_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [busy]);
+  if (!visible) return null;
+  return <div className="nav-progress" role="progressbar" aria-label="Loading page" />;
 }
 
 /** The API's version stays in the page, unseen, for the deployment smoke check (`tools/ci/src/smoke.ts`). */
@@ -205,21 +234,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.hydrated = "";
   }, []);
-  // The last viewer known: a session check that failed reads as no one, and signing in or out
-  // loads a whole page, so the tab's live hints outlast a failed check (and an error page).
-  const data = useRouteLoaderData("root") as { user: SessionUser | null } | undefined;
+  const data = useRouteLoaderData<typeof loader>("root");
   const viewer = useRef<string | null>(null);
   if (data?.user) viewer.current = data.user.id;
+  else if (data?.signedOut) viewer.current = null;
   const mode = useThemeMode();
   return (
     <html lang="en" data-theme={mode === "system" ? undefined : mode}>
       <head>
+        <style>{"@layer tokens, base, components, routes;"}</style>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <link rel="preload" href={sansUrl} as="font" type="font/woff2" crossOrigin="anonymous" />
+        <link rel="preload" href={monoUrl} as="font" type="font/woff2" crossOrigin="anonymous" />
         <Meta />
         <Links />
       </head>
       <body>
+        <NavigationProgress />
         <SiteHeader />
         <LiveHints viewer={viewer.current}>{children}</LiveHints>
         <SiteFooter />

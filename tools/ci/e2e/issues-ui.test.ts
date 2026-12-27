@@ -728,6 +728,8 @@ describe("issues in the web UI", () => {
     await visit(page, `${stack.origin}/${handle}/${name}/issues/${known.number}`);
     const highlighted = page.locator(".markdown pre.highlights code.language-ts");
     await see(highlighted.locator("span").first()).toBeVisible();
+    expect(loaded.filter((url) => /pool-worker\.client-/.test(url))).toEqual([]);
+    await see(highlighted.locator("span[style*='--hls-light']").first()).toBeVisible();
     expect(await highlighted.textContent()).toBe(`${code}\n`);
     await see(page.locator(".markdown pre code.language-nope span")).toHaveCount(0);
     expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();

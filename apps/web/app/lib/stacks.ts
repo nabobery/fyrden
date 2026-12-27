@@ -53,7 +53,9 @@ export interface StackReadiness {
 
 /** Each layer's readiness as the page asked for it: read, or asked for and not read. */
 export type AskedReadiness =
-  { readonly state: "read"; readonly body: StackReadiness } | { readonly state: "unread" };
+  | { readonly state: "read"; readonly body: StackReadiness }
+  | { readonly state: "sign-in" }
+  | { readonly state: "unread" };
 
 export const STACK_READINESS = "stack";
 

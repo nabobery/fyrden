@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Form, Link, redirect, useActionData, useNavigation, useRevalidator } from "react-router";
+import { Form, Link, useActionData, useNavigation, useRevalidator } from "react-router";
 import { ActionPanel } from "../components/action-panel.js";
 import { ConflictEditor } from "../components/conflict-editor.js";
 import { Message } from "../components/message.js";
@@ -11,7 +11,7 @@ import {
   assertSameOrigin,
   checkSession,
   readForm,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import {
   type Conflicts,
@@ -102,7 +102,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       failure: "The conflicts could not be read; try again.",
     };
   }
-  if (read.status === 401) throw redirect(signInUrl(request));
+  if (read.status === 401) throw signInRedirect(request);
   if (read.status !== 200)
     return {
       ...base,
@@ -147,7 +147,7 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
   // editors (an error page or a sign-in would drop them); only a browser known to be signed
   // out is sent to sign in.
   const session = await checkSession(context, request);
-  if (session.state === "signed-out") throw redirect(signInUrl(request));
+  if (session.state === "signed-out") throw signInRedirect(request);
   if (session.state === "unknown")
     return { error: "Your session could not be checked, so nothing was sent: try again." };
   const form = await readForm(request, CONFLICTS_FORM_MAX_BYTES);

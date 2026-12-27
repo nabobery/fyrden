@@ -1,7 +1,7 @@
-import { data, Link, redirect } from "react-router";
+import { data, Link } from "react-router";
 import { Message } from "../components/message.js";
 import { RepoHeader } from "../components/repo-header.js";
-import { apiCall, apiGet, type Problem, signInUrl } from "../lib/api.server.js";
+import { apiCall, apiGet, type Problem, signInRedirect } from "../lib/api.server.js";
 import { plainLogText } from "../lib/log-text.js";
 import {
   type Job,
@@ -53,7 +53,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       `${api}/runs/${runId}/jobs/${params.job_id}/logs/rows?${query}`,
     ),
   ]);
-  if (read.status === 401) throw redirect(signInUrl(request));
+  if (read.status === 401) throw signInRedirect(request);
   let reading: Reading;
   if (read.status === 200)
     reading = {

@@ -251,7 +251,7 @@ describe("a list that cannot be had", () => {
     for (const reply of [
       { status: 500 },
       { status: 429, code: "rate_limited" },
-      { status: 401, code: "unauthorized" },
+      { status: 403, code: "forbidden" },
       { status: 200 },
       new Error("the network went away"),
     ]) {
@@ -261,6 +261,19 @@ describe("a list that cannot be had", () => {
       expect(loader.reason).toBe("failed");
       expect(listNotice(loader)?.retry).toBe(true);
     }
+  });
+
+  it("asks to sign in on 401 instead of offering a retry", async () => {
+    const { loader } = loaderOf({ status: 401, code: "unauthenticated" });
+    await loader.run();
+    expect(loader.status).toBe("unavailable");
+    expect(loader.reason).toBe("unauthenticated");
+    expect(listNotice(loader)).toEqual({
+      text: "Sign in to search all files in this repository.",
+      retry: false,
+      browse: true,
+      signIn: true,
+    });
   });
 
   it("stops when the page goes away: no more requests, no more news", async () => {
@@ -796,5 +809,9 @@ describe("what a person is told", () => {
       "Showing the first 50 of 1,234 matches. Type more to narrow them.",
     );
     expect(line("unavailable", "", 0, 0)).toBe("");
+    expect(countParts({ status: "unavailable", query: "foo", shown: 0, total: 0 })).toEqual({
+      live: "",
+      quiet: "",
+    });
   });
 });

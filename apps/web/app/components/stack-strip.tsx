@@ -11,6 +11,8 @@ export function StackStrip({
   stack,
   readiness,
   readinessLink,
+  signedOut,
+  signIn,
 }: {
   owner: string;
   repo: string;
@@ -19,6 +21,8 @@ export function StackStrip({
   readiness: AskedReadiness | null;
   /** This page asking for each layer's readiness. */
   readinessLink: string;
+  signedOut?: boolean;
+  signIn?: string;
 }) {
   const land = landSummary(stack.land);
   const judged = readiness?.state === "read" ? readiness.body : null;
@@ -50,19 +54,39 @@ export function StackStrip({
         </span>
       )}
       <span className="stack-strip-readiness">
-        <span role="status">
-          {readiness?.state === "read"
-            ? "Readiness read with this page."
-            : readiness?.state === "unread"
-              ? "Readiness could not be read."
-              : ""}
-        </span>{" "}
-        {readiness ? (
-          <Link to={readinessLink} preventScrollReset>
-            Check again
-          </Link>
+        {readiness?.state === "sign-in" || (signedOut && readiness?.state !== "read") ? (
+          <span role="status">
+            {signIn ? (
+              <>
+                <a href={signIn}>Sign in</a> to check stack readiness.
+              </>
+            ) : (
+              "Sign in to check stack readiness."
+            )}
+          </span>
         ) : (
-          <Link to={`${readinessLink}#stack`}>Check readiness</Link>
+          <>
+            <span role="status">
+              {readiness?.state === "read"
+                ? "Readiness read with this page."
+                : readiness?.state === "unread"
+                  ? "Readiness could not be read."
+                  : ""}
+            </span>{" "}
+            {readiness?.state === "read" ? (
+              !signedOut && (
+                <Link to={readinessLink} preventScrollReset>
+                  Check again
+                </Link>
+              )
+            ) : readiness?.state === "unread" ? (
+              <Link to={readinessLink} preventScrollReset>
+                Check again
+              </Link>
+            ) : (
+              <Link to={`${readinessLink}#stack`}>Check readiness</Link>
+            )}
+          </>
         )}
       </span>
     </nav>

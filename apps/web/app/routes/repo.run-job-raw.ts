@@ -1,4 +1,4 @@
-import { apiFetch, type Problem, signInUrl } from "../lib/api.server.js";
+import { apiFetch, type Problem, signInRedirect } from "../lib/api.server.js";
 import { NO_STORE, plainText } from "../lib/plain-text.server.js";
 import { jobRawPath, logRefusalWords, runsApi } from "../lib/runs.js";
 import type { Route } from "./+types/repo.run-job-raw";
@@ -32,10 +32,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const res = await apiFetch(context, request, "GET", path);
   if (res.status === 401) {
     void res.body?.cancel();
-    return new Response(null, {
-      status: 302,
-      headers: { Location: signInUrl(request), "Cache-Control": NO_STORE },
-    });
+    return signInRedirect(request, { headers: { "Cache-Control": NO_STORE } });
   }
   if (res.status !== 200) {
     const problem = (await res.json().catch(() => null)) as Problem | null;

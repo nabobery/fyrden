@@ -13,6 +13,7 @@ import {
   bodyOf,
   type Problem,
   readForm,
+  withSecondary,
 } from "../lib/api.server.js";
 import {
   chosenEvents,
@@ -50,13 +51,15 @@ function hookId(params: { hook_id: string }): number {
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const id = hookId(params);
-  const repo = await apiGet<Repo>(
-    context,
-    request,
-    `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`,
-  );
   const path = `${hooksPath(params.owner, params.repo)}/${id}`;
-  const got = await apiCall<Hook>(context, request, "GET", path);
+  const [repo, got] = await withSecondary(
+    apiGet<Repo>(
+      context,
+      request,
+      `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`,
+    ),
+    apiCall<Hook>(context, request, "GET", path),
+  );
   const problem = got.body as unknown as Problem | null;
   // The repository was read: its 404 here is the caller's want of the hook permissions.
   if (got.status === 403 || (got.status === 404 && problem?.code === "repo_not_found"))

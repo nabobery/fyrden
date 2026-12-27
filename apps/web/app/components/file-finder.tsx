@@ -41,7 +41,8 @@ export function FileFinder({
   const at = encodeURIComponent(gitRef);
   const treeHref = `${base}/tree/${at}/`;
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const signInHref = `/auth/sign-in?return_to=${encodeURIComponent(`${pathname}${search}`)}`;
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [loader, setLoader] = useState<PathLoader | null>(null);
@@ -214,12 +215,20 @@ export function FileFinder({
             </>
           )}
         </p>
-        {notice?.retry && (
+        {notice?.signIn ? (
           <p>
-            <button type="button" onClick={() => void loader?.retry()}>
-              {notice.continues ? "Continue loading" : "Retry"}
-            </button>
+            <a className="button" href={signInHref}>
+              Sign in
+            </a>
           </p>
+        ) : (
+          notice?.retry && (
+            <p>
+              <button type="button" onClick={() => void loader?.retry()}>
+                {notice.continues ? "Continue loading" : "Retry"}
+              </button>
+            </p>
+          )
         )}
         {shown.length > 0 && (
           // Out of the tab order, where browsers put a scrolling box. A press anywhere on it,

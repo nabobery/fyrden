@@ -3,7 +3,7 @@ import { DegradedNote, InboxNav } from "../components/inbox-nav.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
-import { apiCall, bodyOf, signedInUser, signInUrl } from "../lib/api.server.js";
+import { apiCall, bodyOf, signedInUser, signInRedirect } from "../lib/api.server.js";
 import { digestPage, digestTitle, windowLabel } from "../lib/digests.js";
 import { pageLinks } from "../lib/pages.js";
 import { problemCode } from "../lib/pulls.js";
@@ -47,7 +47,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     signedInUser(context, request),
     apiCall<Page>(context, request, "GET", `/feed?${query}`),
   ]);
-  if (!viewer) throw redirect(signInUrl(request));
+  if (!viewer) throw signInRedirect(request);
   // A cursor lasts a day: past it, or one the API cannot read (a link cut short), start over
   // and say so. Only a cursor's: a first page's refusal is shown, not followed into a loop.
   const unusable =

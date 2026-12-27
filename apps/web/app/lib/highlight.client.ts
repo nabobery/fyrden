@@ -10,8 +10,8 @@
  * build never carries the highlighter.
  */
 
+import { DARK, LIGHT, themeOf } from "./fjord.js";
 import { fenceLanguage, fits } from "./highlight-languages.js";
-import { DARK, LIGHT, themeOf } from "./highlight-palette.js";
 
 const THEMES = {
   light: themeOf("Fyrden light", "light", LIGHT),

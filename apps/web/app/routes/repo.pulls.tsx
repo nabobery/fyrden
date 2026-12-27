@@ -1,4 +1,4 @@
-import { Link, redirect } from "react-router";
+import { Link, redirect, useOutletContext } from "react-router";
 import { FilterTabs } from "../components/filter-tabs.js";
 import { LabelChip } from "../components/label-chip.js";
 import { Pager } from "../components/pager.js";
@@ -8,13 +8,12 @@ import {
   SubjectColumns,
   SubjectOpened,
 } from "../components/pull-header.js";
-import { RepoHeader } from "../components/repo-header.js";
+import { RepoHeader, type RepoHeading } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { apiGet, signedInUser, signInUrl } from "../lib/api.server.js";
 import { pickedComparePage } from "../lib/commits.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import { type PullRequest, pullPage, repoApiPath } from "../lib/pulls.js";
-import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.pulls";
 import "./repo.pulls.css";
 
@@ -37,8 +36,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     throw redirect(pickedComparePage(params.owner, params.repo, url.searchParams));
   const base = repoApiPath(params.owner, params.repo);
   const state = stateFilter(url);
-  const [repo, page, user] = await Promise.all([
-    apiGet<Repo>(context, request, base),
+  const [page, user] = await Promise.all([
     apiGet<{ pull_requests: PullRequest[]; next_cursor: string | null }>(
       context,
       request,
@@ -47,7 +45,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     signedInUser(context, request),
   ]);
   return {
-    repo,
     state,
     pulls: page.pull_requests,
     pages: pageLinks(url, "cursor", page.next_cursor),
@@ -58,7 +55,8 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 }
 
 export default function Pulls({ loaderData }: Route.ComponentProps) {
-  const { repo, state, pulls, pages, viewer, viewerHandle, signIn } = loaderData;
+  const repo = useOutletContext<RepoHeading>();
+  const { state, pulls, pages, viewer, viewerHandle, signIn } = loaderData;
   const base = `/${repo.owner}/${repo.name}`;
   return (
     <main>

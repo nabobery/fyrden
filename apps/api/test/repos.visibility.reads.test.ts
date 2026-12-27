@@ -6,10 +6,12 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { registry } from "@fyrden/api-contract";
 import { uniqueId } from "@fyrden/testing";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import { RepoBrowse } from "../src/do/repo/browse.js";
 import { lsRefsHooks } from "../src/git/advertise.js";
 import { fetchPlanHooks } from "../src/git/fetch/plan.js";
+import { actorHooks } from "../src/repos/actors.js";
 import { api as apiFrom, json, user, type Who } from "./helpers/api.js";
 import { basic } from "./helpers/git-http.js";
 
@@ -83,6 +85,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  delete actorHooks.beforeLookup;
   delete lsRefsHooks.beforeSnapshot;
   delete fetchPlanHooks.afterSnapshot;
 });
@@ -200,7 +203,11 @@ function rejecting(...methods: string[]) {
 }
 
 /** A request to the app with `overrides` on its env: its status, headers and body as text. */
-async function call(url: string, init: RequestInit, overrides: Partial<Env> = {}) {
+async function call(
+  url: string,
+  init: RequestInit,
+  overrides: Partial<Env> & { FYRDEN_ANONYMOUS_READS?: "on" } = {},
+) {
   const ctx = createExecutionContext();
   const res = await createApp().fetch(
     new Request(`https://fyrden.test${url}`, init),
@@ -400,6 +407,140 @@ it("lists every public read", () => {
       .map((op) => op.id)
       .sort(),
   );
+});
+
+describe("repository reads in the access check", () => {
+  it.each(["contents", "contents/a.txt", "readme", "pulls", "pulls/1", "issues", "issues/2"])(
+    "reads %s in readerOf and checks visibility after the answer",
+    async (route) => {
+      const calls: string[] = [];
+      const REPO = rerouted((key, method) => (...args) => {
+        calls.push(key);
+        return method(...args);
+      });
+      const answer = await call(`/api${path}/${route}`, bearer(stranger.token), { REPO });
+      expect(answer.status).toBe(200);
+      expect(calls).toEqual(["readerOf", "visibilityState"]);
+    },
+  );
+
+  it.each(["anonymous", "signed-in", "collaborator"])(
+    "reports a failed contents read once for %s callers",
+    async (caller) => {
+      if (caller === "collaborator") {
+        const added = await api("PUT", `${path}/collaborators/${stranger.handle}`, owner.token, {
+          permission: "pull",
+        });
+        expect(added.status).toBeLessThan(300);
+      }
+      const calls: string[] = [];
+      const REPO = rerouted((key, method) => (...args) => {
+        calls.push(key);
+        return method(...args);
+      });
+      const read = vi
+        .spyOn(RepoBrowse.prototype, "resolveTree")
+        .mockRejectedValueOnce(new Error("storage unavailable"));
+      try {
+        const init =
+          caller === "anonymous"
+            ? { headers: { "CF-Connecting-IP": clientIp } }
+            : bearer(stranger.token);
+        const answer = await call(`/api${path}/contents/a.txt`, init, {
+          REPO,
+          FYRDEN_ANONYMOUS_READS: "on",
+        });
+        expect(read).toHaveBeenCalledOnce();
+        expect(answer.status).toBe(500);
+        expect(answer.text).not.toContain("storage unavailable");
+        expect(calls).toEqual(
+          caller === "collaborator" ? ["readerOf"] : ["readerOf", "visibilityState"],
+        );
+      } finally {
+        read.mockRestore();
+      }
+    },
+  );
+
+  it.each(["anonymous", "signed-in", "collaborator", "private", "unreachable"])(
+    "checks access without repeating a rejected contents RPC for %s",
+    async (caller) => {
+      if (caller === "collaborator") {
+        const added = await api("PUT", `${path}/collaborators/${stranger.handle}`, owner.token, {
+          permission: "pull",
+        });
+        expect(added.status).toBeLessThan(300);
+      }
+      if (caller === "private")
+        await ok(api("PUT", `${path}/visibility`, owner.token, { visibility: "private" }));
+      const calls: string[] = [];
+      const REPO = rerouted((key, method) => async (...args) => {
+        const combined = key === "readerOf" && args[2] !== undefined;
+        calls.push(combined ? "combined" : key);
+        if (combined || caller === "unreachable") throw new Error("RPC unavailable");
+        return method(...args);
+      });
+      const init =
+        caller === "anonymous"
+          ? { headers: { "CF-Connecting-IP": clientIp } }
+          : bearer(stranger.token);
+      const answer = await call(`/api${path}/contents/a.txt`, init, {
+        REPO,
+        FYRDEN_ANONYMOUS_READS: "on",
+      });
+      expect(answer.status).toBe(caller === "private" || caller === "unreachable" ? 404 : 500);
+      expect(answer.text).not.toContain("RPC unavailable");
+      const extra =
+        caller === "unreachable"
+          ? ["roleOf"]
+          : caller === "anonymous" || caller === "signed-in"
+            ? ["visibilityState"]
+            : [];
+      expect(calls).toEqual(["combined", "readerOf", ...extra]);
+    },
+  );
+
+  it("conceals a failed contents read after the repository becomes private", async () => {
+    const flip = flippedAfterAccessCheck();
+    const read = vi
+      .spyOn(RepoBrowse.prototype, "resolveTree")
+      .mockRejectedValueOnce(new Error("storage unavailable"));
+    try {
+      const answer = await call(`/api${path}/contents/a.txt`, bearer(stranger.token), {
+        REPO: flip.REPO,
+      });
+      expect(read).toHaveBeenCalledOnce();
+      expect(flip.flipped()).toBe(true);
+      expect(answer.status).toBe(404);
+      expect(answer.text).not.toContain("storage unavailable");
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("uses the ordinary read after an older object returns only the public generation", async () => {
+    const calls: string[] = [];
+    const REPO = rerouted((key, method) => (...args) => {
+      calls.push(key);
+      return method(...(key === "readerOf" ? args.slice(0, 2) : args));
+    });
+    const answer = await call(`/api${path}/contents/a.txt`, bearer(stranger.token), { REPO });
+    expect(answer.status).toBe(200);
+    expect(calls).toEqual(["readerOf", "browseContents", "visibilityState"]);
+  });
+
+  it("refuses a visibility change during actor lookup", async () => {
+    let changed = false;
+    actorHooks.beforeLookup = async () => {
+      delete actorHooks.beforeLookup;
+      await roundTrip();
+      changed = true;
+    };
+    const answer = await call(`/api${path}/pulls/1`, bearer(stranger.token));
+    expect(changed).toBe(true);
+    expect(answer.status).toBe(404);
+    expect(answer.text).not.toContain("shown");
+  });
 });
 
 describe("a public read made private after its access check", () => {

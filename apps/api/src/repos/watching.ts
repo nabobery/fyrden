@@ -286,7 +286,7 @@ export async function listSubscriptionsOperation(
   const ids = visible.map((entry) => entry.id);
   const [details, stars, parents] = await Promise.all([
     readModelDetails(env, ids, metrics),
-    starCounts(env, ids, metrics),
+    starCounts(env.DIRECTORY.withSession(), ids, metrics),
     visibleParents(env, auth, visible, metrics),
   ]);
   // One read only because it is public, made private since, is left out: nothing read after.

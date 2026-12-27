@@ -7,13 +7,13 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { codeToTokens, isSupportedLanguage } from "@pierre/highlights";
 import { describe, expect, it } from "vitest";
+import { DARK, LIGHT, themeOf } from "../app/lib/fjord.js";
 import {
   fenceLanguage,
   fits,
   HIGHLIGHT_BUDGET,
   HIGHLIGHT_LANGUAGES,
 } from "../app/lib/highlight-languages.js";
-import { DARK, LIGHT, themeOf } from "../app/lib/highlight-palette.js";
 
 function contrast(a: string, b: string): number {
   const luminance = (hex: string) => {

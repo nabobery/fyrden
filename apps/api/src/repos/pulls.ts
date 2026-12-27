@@ -21,7 +21,7 @@ import {
   MAX_TEAM_REVIEWERS,
 } from "@fyrden/domain";
 import { viewerOf } from "../anonymous/reader.js";
-import { repoFor } from "../git/chunked/operations.js";
+import { mayUseAuthorized, repoFor, repoForRole } from "../git/chunked/operations.js";
 import { decodeBytesCursor, decodeCursor, encodeBytesCursor, encodeCursor } from "../ops/cursor.js";
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
@@ -277,19 +277,34 @@ export function failure(entry: RepoEntry, code: string, number?: number): Operat
   }
 }
 
+function pullStub(ctx: OpContext, entry: RepoEntry, method: string) {
+  ctx.metrics.count("do.request", { class: "RepoDO", method });
+  return ctx.env.REPO.getByName(entry.id);
+}
+
 export async function listPullsOperation(
   ctx: OpContext,
   input: Input<typeof listPulls>,
 ): Promise<Output<typeof listPulls>> {
   // The cursor is the last pull request's number.
-  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
-  const after = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "listPulls" });
-  const pulls = await ctx.env.REPO.getByName(entry.id).listPulls(
-    input.state,
-    after === "" ? undefined : Number(after),
-    input.per_page + 1,
+  const { entry, read } = await repoForRole(
+    ctx,
+    input.owner,
+    input.repo,
+    "pull_requests:read",
+    input.cursor === undefined
+      ? { method: "listPulls", args: [input.state, undefined, input.per_page + 1] }
+      : undefined,
   );
+  const after = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
+  const pulls =
+    read?.method === "listPulls"
+      ? read.value
+      : await pullStub(ctx, entry, "listPulls").listPulls(
+          input.state,
+          after === "" ? undefined : Number(after),
+          input.per_page + 1,
+        );
   if (!pulls) throw repoNotFound(entry);
   const page = pageOf(
     pulls,
@@ -308,12 +323,15 @@ export async function getPullOperation(
   ctx: OpContext,
   input: Input<typeof getPull>,
 ): Promise<Output<typeof getPull>> {
-  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "getPull" });
-  const pull = await ctx.env.REPO.getByName(entry.id).getPull(
-    input.pull_number,
-    viewerOf(ctx.auth),
-  );
+  const viewer = viewerOf(ctx.auth);
+  const { entry, read } = await repoForRole(ctx, input.owner, input.repo, "pull_requests:read", {
+    method: "getPull",
+    args: [input.pull_number, viewer],
+  });
+  const pull =
+    read?.method === "getPull"
+      ? read.value
+      : await pullStub(ctx, entry, "getPull").getPull(input.pull_number, viewer);
   if (pull === null) throw repoNotFound(entry);
   if (!pull) throw pullNotFound(input.pull_number);
   return withActors<Output<typeof getPull>>(
@@ -327,7 +345,8 @@ export async function getPullRequiredChecksOperation(
   ctx: OpContext,
   input: Input<typeof getPullRequiredChecks>,
 ): Promise<Output<typeof getPullRequiredChecks>> {
-  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
+  const authorized = await repoForRole(ctx, input.owner, input.repo, "pull_requests:read");
+  const { entry } = authorized;
   // The answer is commit statuses: the token reads them too.
   if (!hasPermission("statuses:read", ctx.auth))
     throw new OperationError(
@@ -335,8 +354,7 @@ export async function getPullRequiredChecksOperation(
       "missing_permission",
       "pulls.required_checks.get needs the statuses:read permission too.",
     );
-  if (!(await authorize(ctx.env, ctx.auth, entry, "statuses:read", ctx.metrics)))
-    throw repoNotFound(entry);
+  if (!mayUseAuthorized(ctx, authorized, "statuses:read")) throw repoNotFound(entry);
   ctx.metrics.count("do.request", { class: "RepoDO", method: "requiredChecks" });
   const found = await ctx.env.REPO.getByName(entry.id).requiredChecks(input.pull_number);
   if (found === null) throw repoNotFound(entry);

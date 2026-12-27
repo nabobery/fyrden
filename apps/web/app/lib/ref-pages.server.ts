@@ -1,5 +1,5 @@
 import type { listBranches, listTags, Output } from "@fyrden/api-contract";
-import { type RouterContextProvider, redirect } from "react-router";
+import type { RouterContextProvider } from "react-router";
 import {
   apiCall,
   apiCallBounded,
@@ -8,7 +8,7 @@ import {
   bodyOf,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "./api.server.js";
 import { viewerRefusal } from "./edits.server.js";
 import { formKey } from "./keyed-call.server.js";
@@ -109,7 +109,7 @@ export async function deleteRef(
   ).catch(() => null);
   if (answer === null)
     return { name, error: "Fyrden could not be reached: reload to see whether it is gone." };
-  if (answer.status === 401) throw redirect(signInUrl(request));
+  if (answer.status === 401) throw signInRedirect(request);
   if (answer.status === 204) return { deleted: name };
   if (problemCode(answer.body) === "idempotency_key_in_use") return { deleting: name };
   return { name, error: problemDetail(answer.body, `The API answered ${answer.status}.`) };

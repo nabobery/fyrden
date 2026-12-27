@@ -394,6 +394,28 @@ their own tests.
 ‡ Measured in CI, on the pull request that added the scope, with every mutant run
 (no cached results yet) and the 60 s timeout.
 
+## Markdown rendering
+
+Measured on an Apple M4 running macOS 26.5.2 with workerd 1.20261101.1,
+compatibility date 2026-10-01. A one-off script used the bundler and local
+workerd launcher in `tools/bench/code-rendering` to run the web Worker's
+`markdownHtml`. Each case used a fresh process and 16 requests.
+The input repeated the ASCII unit below to 32,768 bytes, cutting the final
+repetition at the limit. The script timed only the synchronous render with
+`performance.now()` inside the isolate after reading the request body.
+
+| Unit (escaped newlines) | First render | Median of next 15 |
+| --- | ---: | ---: |
+| `A paragraph about the repository and its files.\n\n` | 25 ms | 10 ms |
+| ``## Usage\n\n- **Install** [tool](./tool)\n- Run `tool`\n\n`` | 73 ms | 58 ms |
+| `\| A \| B \|\n\|---\|---\|\n\| x \| y \|\n\n` | 77 ms | 52 ms |
+
+Even the prose median used the full 10 ms target before React rendering or
+other request work. A 32 KiB limit alone gives too little headroom for SSR.
+Repository Markdown stays client-rendered. The browser highlights up to 200
+code blocks and 64 KiB of code per page on the main thread. These timings
+measure neither browser highlighting nor deployed CPU.
+
 ## Blame's limits and how they were measured
 
 The benches below measure locally, on an Apple arm64 Mac, and the limits are Proposed.

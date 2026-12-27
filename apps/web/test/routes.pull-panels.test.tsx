@@ -16,7 +16,7 @@ import {
 } from "../app/routes/repo.pull.reviewers.js";
 import { formPost, json, ORIGIN } from "./helpers/context.js";
 import { api, pathOf, pullRequest, repo, VIEWER } from "./helpers/pulls.js";
-import { ACTIVE_TAG, escaped, HOSTILE, renderPage } from "./helpers/render.js";
+import { ACTIVE_TAG, escaped, HOSTILE, renderPage, renderTab } from "./helpers/render.js";
 
 const params = { owner: "ada", repo: "demo", number: "7" };
 const PULL = "/api/repos/ada/demo/pulls/7";
@@ -69,7 +69,7 @@ const requested = {
 };
 
 describe("the reviewers page", () => {
-  it("reads the pull request, its requested reviewers, the repository and the viewer", async () => {
+  it("reads the requested reviewers, the repository and the viewer", async () => {
     const { context, calls } = api({
       [`GET ${PULL}`]: () => json(pullRequest()),
       [`GET ${PULL}/requested_reviewers`]: () => json(requested),
@@ -83,20 +83,25 @@ describe("the reviewers page", () => {
       params,
     } as never);
     expect(calls.map(pathOf)).toContain(`GET ${PULL}/requested_reviewers`);
+    expect(calls.map(pathOf)).not.toContain(`GET ${PULL}`);
     expect(data).toMatchObject({ requested, triage: true, teamsOf: null, viewer: VIEWER });
   });
 
   const page = (overrides: Record<string, unknown> = {}) =>
-    renderPage(Reviewers, "/ada/demo/pull/7/reviewers", {
-      at: { owner: "ada", repo: "demo", number: 7 },
-      pull: pullRequest({ user: { id: "usr_other", login: "other", type: "user" } }),
-      requested,
-      triage: true,
-      teamsOf: "ada",
-      viewer: VIEWER,
-      viewerKnown: true,
-      ...overrides,
-    });
+    renderTab(
+      overrides.pull ?? pullRequest({ user: { id: "usr_other", login: "other", type: "user" } }),
+      Reviewers,
+      "/ada/demo/pull/7/reviewers",
+      {
+        at: { owner: "ada", repo: "demo", number: 7 },
+        requested,
+        triage: true,
+        teamsOf: "ada",
+        viewer: VIEWER,
+        viewerKnown: true,
+        ...overrides,
+      },
+    );
 
   it("lists users and teams, withdrawn by id, and asks more of triage or the author", () => {
     const html = page();
@@ -252,7 +257,7 @@ describe("the code owners page", () => {
   it("shows the rules deciding its paths, their owners and counts; hostile text inert", async () => {
     const { data, calls } = await load([() => json(owners())]);
     expect(calls).toContain(`GET ${PULL}/code-owners?per_page=30`);
-    const html = renderPage(CodeOwners, "/ada/demo/pull/7/code-owners", data);
+    const html = renderTab(pullRequest(), CodeOwners, "/ada/demo/pull/7/code-owners", data);
     expect(html).not.toMatch(ACTIVE_TAG);
     expect(html).toContain(escaped(HOSTILE));
     expect(html).toContain("@ada, ");
@@ -262,7 +267,12 @@ describe("the code owners page", () => {
 
   it("explains each state, and a closed pull request's refusal", async () => {
     const said = async (answer: () => Response) =>
-      renderPage(CodeOwners, "/ada/demo/pull/7/code-owners", (await load([answer])).data);
+      renderTab(
+        pullRequest(),
+        CodeOwners,
+        "/ada/demo/pull/7/code-owners",
+        (await load([answer])).data,
+      );
     expect(await said(() => json(owners({ state: "pending", rules: [] })))).toContain(
       "Being worked out",
     );

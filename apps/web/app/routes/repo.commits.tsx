@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { VerificationBadge } from "../components/commit-facts.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
-import { apiCall, apiGet, bodyOf, type Problem } from "../lib/api.server.js";
+import { apiCall, apiGet, bodyOf, type Problem, withSecondary } from "../lib/api.server.js";
 import {
   commitPage,
   messageParts,
@@ -36,7 +36,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const at = "ref" in params ? refAndPath(request) : null;
   const ref = at?.ref ?? null;
   const path = at?.path || null;
-  const repo = await apiGet<Repo>(context, request, base);
   const cursor = url.searchParams.get("cursor");
   const query = [
     "per_page=50",
@@ -45,7 +44,10 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     ...(path !== null ? [`path=${encodeURIComponent(path)}`] : []),
     ...(cursor ? [`cursor=${encodeURIComponent(cursor)}`] : []),
   ].join("&");
-  const result = await apiCall<CommitsPage>(context, request, "GET", `${base}/commits?${query}`);
+  const [repo, result] = await withSecondary(
+    apiGet<Repo>(context, request, base),
+    apiCall<CommitsPage>(context, request, "GET", `${base}/commits?${query}`),
+  );
   const firstPage = `/${params.owner}/${params.repo}/commits${
     ref !== null ? `/${encodeURIComponent(ref)}${path !== null ? `/${encodePath(path)}` : ""}` : ""
   }`;

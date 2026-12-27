@@ -15,6 +15,7 @@ import {
 import { isPublicReader } from "../anonymous/reader.js";
 import { AUTHORITY_HOLDS, authorityParams, type CallerAuthority } from "../auth/authority.js";
 import { chargeRepositoryOwner } from "../costs/payer.js";
+import type { RepoRead, RepoReader, RepoReadResult } from "../do/RepoDO.js";
 import { OperationError } from "../ops/execute.js";
 import { clock } from "../services.js";
 import type { PublicReads } from "./public-reads.js";
@@ -1118,6 +1119,69 @@ export function allowedWithRole(
   }).allow;
 }
 
+export type AuthorizationResult =
+  | { readonly allowed: false }
+  | { readonly allowed: true; readonly role: RepoRole | null; readonly read?: RepoReadResult };
+
+export async function authorizeWithRole(
+  env: Env,
+  auth: Caller,
+  repo: Pick<RepoEntry, "id" | "ownerId">,
+  permission: RepoPermission,
+  metrics?: Metrics,
+  options: {
+    readonly publicRead?: PublicReads | undefined;
+    readonly read?: RepoRead | undefined;
+  } = {},
+): Promise<AuthorizationResult> {
+  // The token's limits need no call: no role widens them.
+  if (!allowedWithRole(auth, repo, permission, "admin")) return { allowed: false };
+  const purpose = PERMISSIONS[permission].writes ? "write" : "read";
+  const asPublic = purpose === "read" ? options.publicRead : undefined;
+  const publicGens: number[] = [];
+  let read: RepoReader["read"];
+  const request =
+    !options.read || auth.ceilingIds?.length || !allowedWithRole(auth, repo, permission, "read")
+      ? undefined
+      : options.read;
+  let heldRole: RepoRole | null = "admin";
+  const narrowRole = (role: RepoRole | null) => {
+    if (role === null) heldRole = null;
+    else if (heldRole !== null && REPO_ROLES.indexOf(role) < REPO_ROLES.indexOf(heldRole))
+      heldRole = role;
+  };
+  const roleFor = async (principalId: string): Promise<RepoRole | null> => {
+    if (!asPublic) {
+      const role = await roleOf(env, repo, principalId, purpose, metrics);
+      narrowRole(role);
+      return role;
+    }
+    const reader = await readerOf(env, repo, principalId, metrics, request);
+    read = reader?.read;
+    if (reader === null) {
+      narrowRole(null);
+      return null;
+    }
+    if ("role" in reader) {
+      narrowRole(reader.role);
+      return reader.role;
+    }
+    publicGens.push(reader.publicGen);
+    narrowRole(null);
+    return "read";
+  };
+  if (!allowedWithRole(auth, repo, permission, await roleFor(auth.principalId)))
+    return { allowed: false };
+  for (const owner of new Set(auth.ceilingIds ?? [])) {
+    if (owner === auth.principalId) continue;
+    if (!allowedWithRole(auth, repo, permission, await roleFor(owner))) return { allowed: false };
+  }
+  for (const gen of publicGens) asPublic?.admit(repo.id, gen);
+  chargeRepositoryOwner(repo.ownerId);
+  if (read && "failed" in read) throw new Error("Repository read failed");
+  return { allowed: true, role: heldRole, ...(read && { read }) };
+}
+
 /**
  * Whether a token may use `permission` on one of its principal's own
  * repositories (a user's own listing): no snapshot is needed. Any other
@@ -1209,25 +1273,7 @@ export async function authorize(
   metrics?: Metrics,
   options: { readonly publicRead?: PublicReads | undefined } = {},
 ): Promise<boolean> {
-  // The token's limits need no call: no role widens them.
-  if (!allowedWithRole(auth, repo, permission, "admin")) return false;
-  const purpose = PERMISSIONS[permission].writes ? "write" : "read";
-  const asPublic = purpose === "read" ? options.publicRead : undefined;
-  const publicGens: number[] = [];
-  const roleFor = async (principalId: string) => {
-    if (!asPublic) return roleOf(env, repo, principalId, purpose, metrics);
-    const reader = await readerOf(env, repo, principalId, metrics);
-    if (reader === null) return null;
-    if ("role" in reader) return reader.role;
-    publicGens.push(reader.publicGen);
-    return "read";
-  };
-  if (!allowedWithRole(auth, repo, permission, await roleFor(auth.principalId))) return false;
-  for (const owner of new Set(auth.ceilingIds ?? []))
-    if (!allowedWithRole(auth, repo, permission, await roleFor(owner))) return false;
-  for (const gen of publicGens) asPublic?.admit(repo.id, gen);
-  chargeRepositoryOwner(repo.ownerId);
-  return true;
+  return (await authorizeWithRole(env, auth, repo, permission, metrics, options)).allowed;
 }
 
 /**
@@ -1259,40 +1305,20 @@ async function readerOf(
   repo: Pick<RepoEntry, "id" | "ownerId">,
   principalId: string,
   metrics?: Metrics,
-): Promise<{ readonly role: RepoRole } | { readonly publicGen: number } | null> {
+  request?: RepoRead,
+): Promise<RepoReader | null> {
   if (currentOwner.has(repo) && principalId === repo.ownerId) return { role: "admin" };
   metrics?.count("do.request", { class: "RepoDO", method: "readerOf" });
   try {
-    return await env.REPO.getByName(repo.id).readerOf(principalId, repo.ownerId);
+    return await env.REPO.getByName(repo.id).readerOf(principalId, repo.ownerId, request);
   } catch {
-    // An earlier object (while a deploy rolls out) has no readerOf: its role alone, no public read.
+    if (request) {
+      const access = await readerOf(env, repo, principalId, metrics);
+      return access && { ...access, read: { failed: true } };
+    }
     const role = await roleOf(env, repo, principalId, "read", metrics);
     return role === null ? null : { role };
   }
-}
-
-/**
- * The role the caller acts with on `repo`: its principal's, never above
- * any acting agent's owner's (as `authorize` caps it); null for none. What
- * a token's scopes allow is apart (`authorize` decides each operation).
- */
-export async function effectiveRole(
-  env: Env,
-  auth: Caller,
-  repo: Pick<RepoEntry, "id" | "ownerId">,
-  metrics?: Metrics,
-): Promise<RepoRole | null> {
-  const roles = await Promise.all(
-    [auth.principalId, ...new Set(auth.ceilingIds ?? [])].map((id) =>
-      roleOf(env, repo, id, "read", metrics),
-    ),
-  );
-  if (roles.some((r) => r === null)) return null;
-  return roles.reduce<RepoRole>(
-    (low, r) =>
-      REPO_ROLES.indexOf(r as RepoRole) < REPO_ROLES.indexOf(low) ? (r as RepoRole) : low,
-    "admin",
-  );
 }
 
 /** Every repository starts with HEAD at this branch; the branch exists after the first push. */

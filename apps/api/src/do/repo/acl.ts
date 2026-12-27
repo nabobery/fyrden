@@ -104,13 +104,14 @@ export class RepoAcl {
 
   /**
    * `allows` for many decisions from one read of the snapshot (a pull
-   * request's reviewers by the thousand): a function answering as `allows`
-   * answers now.
+   * request's reviewers by the thousand), within the write window by default
+   * or the read TTL for `"read"`.
    */
-  allowsNow(): (principalId: string, min: RepoRole) => boolean {
+  allowsNow(purpose: AclPurpose = "write"): (principalId: string, min: RepoRole) => boolean {
     const account = this.deps.account();
     if (!account) return () => true;
-    const row = this.#usable(account.accountId, ACL_POLICY.writeWindowMs);
+    const limit = purpose === "write" ? ACL_POLICY.writeWindowMs : ACL_POLICY.readTtlMs;
+    const row = this.#usable(account.accountId, limit);
     const roles = row && this.#roles(row);
     return (principalId, min) =>
       ownsUserAccount(principalId, account.ownerId) ||

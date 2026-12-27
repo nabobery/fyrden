@@ -3,7 +3,7 @@ import { Message } from "../components/message.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { StatusBadge } from "../components/status-badge.js";
-import { apiCall, apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
+import { apiCall, apiGet, assertSameOrigin, readForm, withSecondary } from "../lib/api.server.js";
 import { ENFORCEMENT_TONE, type Ruleset } from "../lib/rulesets.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.settings";
@@ -16,12 +16,10 @@ const repoPath = (owner: string, repo: string) =>
   `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const repo = await apiGet<Repo>(context, request, repoPath(params.owner, params.repo));
-  const rulesets = await apiCall<{ rulesets: Ruleset[] }>(
-    context,
-    request,
-    "GET",
-    `${repoPath(params.owner, params.repo)}/rulesets`,
+  const path = repoPath(params.owner, params.repo);
+  const [repo, rulesets] = await withSecondary(
+    apiGet<Repo>(context, request, path),
+    apiCall<{ rulesets: Ruleset[] }>(context, request, "GET", `${path}/rulesets`),
   );
   return {
     repo,

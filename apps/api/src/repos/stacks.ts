@@ -9,11 +9,10 @@ import type {
 } from "@fyrden/api-contract";
 import type { CommitIdentity, StackDiagnostic, StackLandState } from "@fyrden/domain";
 import type { StackLandView } from "../do/repo/stack-lands.js";
-import { repoFor } from "../git/chunked/operations.js";
+import { mayUseAuthorized, repoFor, repoForRole } from "../git/chunked/operations.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import type { RepoEntry } from "./directory.js";
 import { commitIdentityFor, commitIdentityOf } from "./file-writes.js";
-import { mayRead } from "./pull-status.js";
 import { actorOf } from "./pulls.js";
 
 type Land = Output<typeof getStackLand>;
@@ -111,8 +110,9 @@ export async function getStackOperation(
   ctx: OpContext,
   input: Input<typeof getStack>,
 ): Promise<Output<typeof getStack>> {
-  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
-  const checks = await mayRead(ctx, entry, "statuses:read");
+  const authorized = await repoForRole(ctx, input.owner, input.repo, "pull_requests:read");
+  const { entry } = authorized;
+  const checks = mayUseAuthorized(ctx, authorized, "statuses:read");
   ctx.metrics.count("do.request", { class: "RepoDO", method: "stackOf" });
   const found = await ctx.env.REPO.getByName(entry.id).stackOf(input.pull_number, {
     checks,
@@ -235,15 +235,16 @@ export async function landStackOperation(
 ): Promise<Output<typeof landStack>> {
   const refused = guardRefusal(input);
   if (refused) throw new OperationError(422, "invalid_input", refused);
-  const entry = await repoFor(ctx, input.owner, input.repo, "contents:write");
+  const authorized = await repoForRole(ctx, input.owner, input.repo, "contents:write");
+  const { entry } = authorized;
   const pulls = input.dry_run ? "pull_requests:read" : "pull_requests:write";
-  if (!(await mayRead(ctx, entry, pulls)))
+  if (!mayUseAuthorized(ctx, authorized, pulls))
     throw new OperationError(
       403,
       "missing_permission",
       `stacks.land needs the ${pulls} permission too.`,
     );
-  const checks = await mayRead(ctx, entry, "statuses:read");
+  const checks = mayUseAuthorized(ctx, authorized, "statuses:read");
   const identities = await identitiesFor(
     ctx,
     entry,

@@ -1,7 +1,13 @@
-import { Form, redirect, useActionData } from "react-router";
+import { Form, useActionData } from "react-router";
 import { Message } from "../components/message.js";
 import { AccountSettings } from "../components/settings-shell.js";
-import { apiCall, assertSameOrigin, readForm, signedInUser, signInUrl } from "../lib/api.server.js";
+import {
+  apiCall,
+  assertSameOrigin,
+  readForm,
+  signedInUser,
+  signInRedirect,
+} from "../lib/api.server.js";
 import type { Route } from "./+types/settings.emails.confirm";
 
 /*
@@ -17,7 +23,7 @@ export function meta(): Route.MetaDescriptors {
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const user = await signedInUser(context, request);
-  if (!user) throw redirect(signInUrl(request));
+  if (!user) throw signInRedirect(request);
   const token = new URL(request.url).searchParams.get("token") ?? "";
   return { token, handle: user.handle };
 }

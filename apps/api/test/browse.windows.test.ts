@@ -217,6 +217,8 @@ describe("line windows", () => {
           return (name: string) =>
             new Proxy(target.getByName(name), {
               get(inner, key) {
+                if (key === "readerOf")
+                  return (id: string, owner: string) => inner.readerOf(id, owner);
                 const method = Reflect.get(inner, key);
                 if (key !== "browseContents") return method;
                 return ({ window: _, ...input }: { window?: unknown }) => method(input);

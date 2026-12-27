@@ -214,18 +214,18 @@ export function RepoActions({
           <AgentIcon />
           Connect agent
         </Link>
-        <Link className="button repo-action" to={signIn}>
+        <a className="button repo-action" href={signIn}>
           <StarIcon />
           Star{stars}
-        </Link>
-        <Link className="button repo-action" to={signIn}>
+        </a>
+        <a className="button repo-action" href={signIn}>
           <ForkIcon />
           Fork
-        </Link>
+        </a>
         {repo.is_template && (
-          <Link className="button repo-action" to={signIn}>
+          <a className="button repo-action" href={signIn}>
             Use template
-          </Link>
+          </a>
         )}
       </>
     );

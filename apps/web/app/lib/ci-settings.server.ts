@@ -16,7 +16,7 @@ import {
   bodyOf,
   type Problem,
   readForm,
-  signInUrl,
+  signInRedirect,
 } from "./api.server.js";
 import {
   type AccessRepository,
@@ -180,7 +180,7 @@ export async function write(
 
 /** A failed write's problem; signed out, a redirect to sign in instead. */
 export function problemOf(result: WriteResult, request: Request): Problem | null {
-  if (result.status === 401) throw redirect(signInUrl(request));
+  if (result.status === 401) throw signInRedirect(request);
   return result.problem;
 }
 
@@ -312,7 +312,7 @@ export async function changeAccess(
       "GET",
       `/repos/${encodeURIComponent(scope.org)}/${encodeURIComponent(repository)}`,
     );
-    if (found.status === 401) throw redirect(signInUrl(request));
+    if (found.status === 401) throw signInRedirect(request);
     if (found.status === 404)
       return { errors: { repository: "Not a repository of this organization." } };
     if (found.status !== 200)

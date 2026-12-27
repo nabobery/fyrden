@@ -685,8 +685,18 @@ describe("the web UI", () => {
     if (!context) throw new Error("no browser");
     try {
       const anyone = await context.newPage();
+      await anyone.emulateMedia({ colorScheme: "light" });
       const answer = await anyone.goto(unknown);
       expect(answer?.status()).toBe(404);
+      const header = anyone.getByRole("banner");
+      for (const link of ["Fyrden", "Sign in"])
+        await see(header.getByRole("link", { name: link })).toHaveCSS(
+          "color",
+          rgbOf(FJORD.light.chrome.mastFg),
+        );
+      const pressed = header.locator('button[aria-pressed="true"]');
+      await see(pressed).toHaveCSS("background-color", rgbOf(FJORD.light.chrome.face));
+      await see(pressed).toHaveCSS("color", rgbOf(FJORD.light.chrome.faceFg));
       const content = anyone.getByRole("main");
       await see(content.getByRole("heading", { level: 1, name: "Not found" })).toBeVisible();
       await see(

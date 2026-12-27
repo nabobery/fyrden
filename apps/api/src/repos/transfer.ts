@@ -195,7 +195,7 @@ async function outputOf(ctx: OpContext, entry: RepoEntry) {
   const { env, auth, metrics } = ctx;
   const [details, stars, parents] = await Promise.all([
     readModelDetails(env, [entry.id], metrics),
-    starCounts(env, [entry.id], metrics),
+    starCounts(env.DIRECTORY.withSession("first-primary"), [entry.id], metrics),
     visibleParents(env, auth, [entry], metrics),
   ]);
   return repoOutput(entry, {

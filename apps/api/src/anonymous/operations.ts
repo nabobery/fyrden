@@ -34,7 +34,7 @@ async function getPublicRepo(
     entry = await resolveRepo(env, owner, repo, { metrics });
     if (!entry) throw notFound;
     // Counted before the object says it is public: no star given after it was made private shows.
-    stars = await starCounts(env, [entry.id], metrics);
+    stars = await starCounts(env.DIRECTORY.withSession(), [entry.id], metrics);
   } catch (error) {
     if (error === notFound) throw notFound;
     log.warn("an anonymous repository lookup failed", {

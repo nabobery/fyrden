@@ -77,7 +77,7 @@ export async function listForksOperation(
     ctx.metrics,
   );
   const stars = await starCounts(
-    ctx.env,
+    ctx.env.DIRECTORY.withSession(),
     page.map((entry) => entry.id),
     ctx.metrics,
   );

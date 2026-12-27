@@ -28,7 +28,7 @@ import {
 } from "../do/repo/contents.js";
 import type { PathCursor } from "../do/repo/path-lists.js";
 import type { DiffFilesCursor, PullFileView } from "../do/repo/pull-files.js";
-import { repoFor } from "../git/chunked/operations.js";
+import { repoFor, repoForRole } from "../git/chunked/operations.js";
 import {
   decodeBytesCursor,
   decodeCursor,
@@ -67,10 +67,16 @@ export async function listBranchesOperation(
   const rows = await stub.browseBranches(after, input.per_page + 1);
   const page = rows.slice(0, input.per_page);
   const last = page.at(-1);
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "protectedBranches" });
-  const protection = await stub.protectedBranches(page.map((b) => b.name));
+  let protection: boolean[] | undefined;
+  if (page.some((b) => typeof (b as { protected?: unknown }).protected !== "boolean")) {
+    ctx.metrics.count("do.request", { class: "RepoDO", method: "protectedBranches" });
+    protection = await stub.protectedBranches(page.map((b) => b.name));
+  }
   return {
-    branches: page.map((b, i) => ({ ...b, protected: protection[i] ?? false })),
+    branches: page.map((b, i) => ({
+      ...b,
+      protected: protection ? (protection[i] ?? false) : b.protected,
+    })),
     next_cursor: rows.length > input.per_page && last ? encodeCursor(last.name) : null,
   };
 }
@@ -84,12 +90,17 @@ export async function getBranchOperation(
   const branch = value(await stub.browseBranch(input.branch));
   ctx.metrics.count("do.request", { class: "RepoDO", method: "browseCommit" });
   const commit = value(await stub.browseCommit(branch.commit.sha));
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "protectedBranches" });
-  const [isProtected] = await stub.protectedBranches([branch.name]);
+  let isProtected: boolean;
+  if (typeof (branch as { protected?: unknown }).protected === "boolean") {
+    isProtected = branch.protected;
+  } else {
+    ctx.metrics.count("do.request", { class: "RepoDO", method: "protectedBranches" });
+    isProtected = (await stub.protectedBranches([branch.name]))[0] ?? false;
+  }
   return {
     name: branch.name,
     commit: await resolveOne(ctx, commit),
-    protected: isProtected ?? false,
+    protected: isProtected,
   };
 }
 
@@ -340,27 +351,42 @@ function contentsOutput(
   }
 }
 
+function browseStub(ctx: OpContext, id: string, method: string) {
+  ctx.metrics.count("do.request", { class: "RepoDO", method });
+  return ctx.env.REPO.getByName(id);
+}
+
 async function contentsOf(
   ctx: OpContext,
   input: Input<typeof getRootContents> &
     Partial<Pick<Input<typeof getContents>, "path" | "start_line" | "max_lines">>,
 ): Promise<Output<typeof getContents>> {
-  const stub = await repoStub(ctx, input.owner, input.repo);
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "browseContents" });
+  const query = {
+    ...(input.ref !== undefined && { ref: input.ref }),
+    path: input.path ?? "",
+    limit: input.per_page,
+    ...((input.start_line !== undefined || input.max_lines !== undefined) && {
+      window: {
+        start: input.start_line ?? 1,
+        ...(input.max_lines !== undefined && { max: input.max_lines }),
+      },
+    }),
+  };
+  const { entry, read } = await repoForRole(
+    ctx,
+    input.owner,
+    input.repo,
+    "contents:read",
+    input.cursor === undefined ? { method: "browseContents", args: [query] } : undefined,
+  );
   const after = decodeDirCursor(input.cursor);
   const found = value(
-    await stub.browseContents({
-      ...(input.ref !== undefined && { ref: input.ref }),
-      path: input.path ?? "",
-      ...(after !== undefined && { after }),
-      limit: input.per_page,
-      ...((input.start_line !== undefined || input.max_lines !== undefined) && {
-        window: {
-          start: input.start_line ?? 1,
-          ...(input.max_lines !== undefined && { max: input.max_lines }),
-        },
-      }),
-    }),
+    read?.method === "browseContents"
+      ? read.value
+      : await browseStub(ctx, entry.id, "browseContents").browseContents({
+          ...query,
+          ...(after !== undefined && { after }),
+        }),
   );
   // An earlier object (while a deploy rolls out) reads the whole file: try again.
   if (input.start_line !== undefined || input.max_lines !== undefined)
@@ -387,9 +413,15 @@ export async function getReadmeOperation(
   ctx: OpContext,
   input: Input<typeof getReadme>,
 ): Promise<Output<typeof getReadme>> {
-  const stub = await repoStub(ctx, input.owner, input.repo);
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "browseReadme" });
-  return contentsOutput(ctx, input, value(await stub.browseReadme(input.ref)));
+  const { entry, read } = await repoForRole(ctx, input.owner, input.repo, "contents:read", {
+    method: "browseReadme",
+    args: [input.ref],
+  });
+  const result =
+    read?.method === "browseReadme"
+      ? read.value
+      : await browseStub(ctx, entry.id, "browseReadme").browseReadme(input.ref);
+  return contentsOutput(ctx, input, value(result));
 }
 
 /** The `repos.codeowners.errors` operation (GitHub's). */

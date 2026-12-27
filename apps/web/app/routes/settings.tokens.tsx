@@ -1,4 +1,4 @@
-import { Form, redirect, useActionData } from "react-router";
+import { Form, useActionData } from "react-router";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
@@ -11,7 +11,7 @@ import {
   assertSameOrigin,
   readForm,
   signedInUser,
-  signInUrl,
+  signInRedirect,
 } from "../lib/api.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import type { Route } from "./+types/settings.tokens";
@@ -32,7 +32,7 @@ interface Token {
 }
 
 export async function loader({ request, context }: Route.LoaderArgs) {
-  if (!(await signedInUser(context, request))) throw redirect(signInUrl(request));
+  if (!(await signedInUser(context, request))) throw signInRedirect(request);
   const url = new URL(request.url);
   const page = await apiGet<{ tokens: Token[]; next_cursor: string | null }>(
     context,

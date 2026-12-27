@@ -4,13 +4,15 @@
 import fc from "fast-check";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FilePreview } from "../app/components/file-preview.js";
+import * as markdown from "../app/components/markdown.js";
 import { IMAGE_MAX_BYTES, SNIFF_MAX_BYTES } from "../app/lib/raster.js";
-import { loader as blobLoader } from "../app/routes/repo.blob.js";
+import Blob, { loader as blobLoader } from "../app/routes/repo.blob.js";
 import { loader } from "../app/routes/repo.preview.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
 import { base64, chunked, gif, jpeg, png } from "./helpers/raster.js";
+import { renderPage, SIGNED_IN } from "./helpers/render.js";
 
 const SESSION = "__Host-fyrden_session=s";
 
@@ -313,18 +315,30 @@ describe("the file page", () => {
     expect(await blob("a.png", new TextEncoder().encode("text"))).toMatchObject({ preview: null });
   });
 
-  it("asks a visitor without the session to sign in in place of an image's preview", async () => {
-    // The preview's bytes come from the raw endpoint, which needs a role.
-    expect(await blob("logo.png", png(3, 2), null)).toMatchObject({
-      preview: { kind: "image-sign-in" },
-      signIn: `/auth/sign-in?return_to=${encodeURIComponent("/ada/demo/blob/main/logo.png")}`,
-    });
-    expect(await blob("logo.png", png(3, 2), "other=1")).toMatchObject({
-      preview: { kind: "image-sign-in" },
-    });
-    expect(await blob("a.txt", new TextEncoder().encode("text"), null)).toMatchObject({
-      preview: null,
-    });
+  it.each([null, "other=1", SESSION])(
+    "uses the viewer for preview access with cookie %s",
+    async (cookie) => {
+      const path = "/ada/demo/blob/main/logo.png";
+      const data = await blob("logo.png", png(3, 2), cookie);
+      const html = renderPage(Blob, path, data, undefined, null);
+      expect(html).toContain(`href="/auth/sign-in?return_to=${encodeURIComponent(path)}"`);
+      expect(html).toContain("to preview this image");
+      expect(html).not.toContain("<img");
+    },
+  );
+
+  it("uses the root viewer for Markdown images even with a stale session cookie", async () => {
+    const path = "/ada/demo/blob/main/README.md";
+    const data = await blob("README.md", new TextEncoder().encode("![Logo](logo.png)"));
+    const render = vi.spyOn(markdown, "Markdown");
+    try {
+      for (const viewer of [null, SIGNED_IN]) {
+        renderPage(Blob, path, data, undefined, viewer);
+        expect(render.mock.lastCall?.[0].at?.rawImages).toBe(viewer !== null);
+      }
+    } finally {
+      render.mockRestore();
+    }
   });
 
   it("shows text as text, though it starts like an image, whatever its name", async () => {
