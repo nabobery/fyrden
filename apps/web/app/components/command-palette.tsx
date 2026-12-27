@@ -12,6 +12,7 @@ export function CommandPalette() {
   const { pathname, search } = useLocation();
   const [apple, setApple] = useState<boolean | null>(null);
   const [Dialog, setDialog] = useState<Dialog | null>(null);
+  const form = useRef<HTMLFormElement>(null);
   const nextId = useRef(0);
   const [place, setPlace] = useState<(PalettePlace & { id: number; dismiss: () => void }) | null>(
     null,
@@ -22,11 +23,23 @@ export function CommandPalette() {
     const id = ++nextId.current;
     const dismiss = () => setPlace((current) => (current?.id === id ? null : current));
     setPlace({ id, dismiss, owner, repo, org, fileFinder });
-    if (!Dialog)
-      void import("./palette-dialog.js")
-        .then(({ PaletteDialog }) => setDialog(() => PaletteDialog))
-        .catch(dismiss);
-  }, [owner, repo, org, Dialog]);
+  }, [owner, repo, org]);
+  useEffect(() => {
+    if (!place || Dialog) return;
+    let cancelled = false;
+    void import("./palette-dialog.js")
+      .then(({ PaletteDialog }) => {
+        if (!cancelled) setDialog(() => PaletteDialog);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        place.dismiss();
+        form.current?.requestSubmit();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [place, Dialog]);
   useEffect(() => {
     const onThis = onApple();
     const onKey = (event: KeyboardEvent) => {
@@ -50,7 +63,7 @@ export function CommandPalette() {
   }
   return (
     <>
-      <form method="get" action="/search" className="site-palette-form">
+      <form ref={form} method="get" action="/search" className="site-palette-form">
         <button
           type="submit"
           className="site-palette"

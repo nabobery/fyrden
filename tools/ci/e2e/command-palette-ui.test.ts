@@ -62,6 +62,25 @@ describe("the command palette", () => {
     }
   });
 
+  it("opens search when the palette chunk is unavailable", async () => {
+    const { page: fresh, close } = await stack.open({
+      storageState: await page.context().storageState(),
+    });
+    try {
+      let blocked = false;
+      await route(fresh, /\/assets\/palette-dialog-[^/]+\.js$/, (chunk) => {
+        blocked = true;
+        return chunk.abort();
+      });
+      await visit(fresh, `${stack.origin}/`);
+      await opener(fresh).click();
+      await see(fresh).toHaveURL(/\/search\??$/);
+      expect(blocked).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
   it("opens from its button with the site's pages, and goes to one chosen with the arrows", async () => {
     await visit(page, `${stack.origin}/`);
     await see(dialog()).toHaveCount(0);
