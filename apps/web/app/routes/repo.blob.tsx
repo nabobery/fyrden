@@ -15,7 +15,6 @@ import {
   apiCall,
   asksToSignIn,
   bodyOf,
-  hasSessionCookie,
   type Problem,
   signInRedirect,
   signInUrl,
@@ -23,7 +22,7 @@ import {
 import { countOf } from "../lib/counts.js";
 import { type FileState, fileState, gotoTarget, rawBytesUrl } from "../lib/file-view.js";
 import { dirOf } from "../lib/markdown-place.js";
-import { type FilePreviewState, previewOf, previewUrl } from "../lib/raster.js";
+import { previewOf, previewUrl } from "../lib/raster.js";
 import { readRefChoices } from "../lib/refs.server.js";
 import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { pageUrl, refAndPath } from "../lib/target.js";
@@ -154,12 +153,10 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     // Bytes that decode as text are shown as text, though they start like an image: a browser
     // draws text with a GIF's header as a blank image. PNG and JPEG never decode so; a GIF with
     // no frames or no final NUL can, and is left to Raw.
-    preview: shownPreview(
+    preview:
       contents.type === "file" && file.state !== "text" && file.state !== "markdown"
         ? previewOf(contents, path)
         : null,
-      request,
-    ),
     signIn: signInUrl(request),
     // Rendered in the browser (see components/markdown.tsx), with its links into the repository.
     markdownAt:
@@ -168,24 +165,9 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
             base: `/${heading.owner}/${heading.name}`,
             ref: encodeURIComponent(ref),
             dir: dirOf(path),
-            rawImages: hasSessionCookie(request),
           }
         : null,
   };
-}
-
-/**
- * A preview the page can draw: an image's bytes come from the raw endpoint,
- * which needs a role, so a visitor without the session is asked to sign in
- * in its place.
- */
-function shownPreview(
-  preview: FilePreviewState | null,
-  request: Request,
-): FilePreviewState | { readonly kind: "image-sign-in" } | null {
-  return preview?.kind === "image" && !hasSessionCookie(request)
-    ? { kind: "image-sign-in" }
-    : preview;
 }
 
 const MESSAGES: Partial<Record<FileState["state"], string>> = {
@@ -338,14 +320,14 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
         </div>
       </div>
       {codeOwners && <CodeOwnersNotes notes={codeOwners} owner={owner} repo={repo} gitRef={ref} />}
-      {preview?.kind === "image" ? (
+      {preview?.kind === "image" && viewer !== null ? (
         <FilePreview
           src={previewUrl(base, preview.commit, path)}
           alt={path}
           width={preview.width}
           height={preview.height}
         />
-      ) : preview?.kind === "image-sign-in" ? (
+      ) : preview?.kind === "image" ? (
         <SignInPrompt signIn={signIn} to="to preview this image." />
       ) : preview?.kind === "image-too-large" ? (
         <p className="muted">This image is too large to preview.</p>
@@ -359,7 +341,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
         </p>
       ) : file.state === "markdown" && markdownAt !== null ? (
         <div className="panel">
-          <Markdown source={file.source} at={markdownAt} />
+          <Markdown source={file.source} at={{ ...markdownAt, rawImages: viewer !== null }} />
         </div>
       ) : file.state === "text" ? (
         <NumberedFile
