@@ -4,7 +4,7 @@
 // write but signing in, and a private repository sends the visitor to sign
 // in exactly as a missing one does.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { see, startWebStack, visit, type WebStack } from "./web-stack.js";
+import { holdRoute, see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
 const OWNER = "ada";
 
@@ -127,11 +127,43 @@ describe("signed-out browsing", () => {
     }
   });
 
-  it("requests only the new list when switching repository tabs", async () => {
+  it("delays navigation progress until 180 ms and cancels it on fast transitions", async () => {
+    const { page, close } = await stack.open();
+    try {
+      await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+      await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
+      await visit(page, `${stack.origin}/${OWNER}/shown/issues`);
+      const tabs = page.getByRole("navigation", { name: "Repository" });
+      const openTab = (name: string) => tabs.getByRole("link", { name }).dispatchEvent("click");
+      const progress = page.getByRole("progressbar", { name: "Loading page" });
+      const held = await holdRoute(page, /\/pulls\.data(?:\?|$)/);
+      try {
+        await openTab("Pull requests");
+        await held.arrived;
+        await page.clock.runFor(179);
+        expect(await progress.count()).toBe(0);
+        await page.clock.runFor(1);
+        await see(progress).toHaveCount(1);
+      } finally {
+        await held.release();
+      }
+      await see(page.getByRole("link", { name: "Change shown" })).toBeVisible();
+      await see(progress).toHaveCount(0);
+      await openTab("Issues");
+      await see(page.getByRole("link", { name: "Broken shown" })).toBeVisible();
+      await page.clock.runFor(180);
+      expect(await progress.count()).toBe(0);
+    } finally {
+      await close();
+    }
+  });
+
+  it("refreshes the viewer and new list while reusing repository data across tabs", async () => {
     const { page, close } = await stack.open();
     try {
       await visit(page, `${stack.origin}/${OWNER}/shown/issues`);
       await see(page.getByRole("link", { name: "Broken shown" })).toBeVisible();
+      await see(page.locator("footer.site")).toContainText(/API RPC version \d+/);
       const requests: URL[] = [];
       page.on("request", (request) => {
         const url = new URL(request.url());
@@ -142,7 +174,10 @@ describe("signed-out browsing", () => {
         .getByRole("link", { name: "Pull requests" })
         .click();
       await see(page.getByRole("link", { name: "Change shown" })).toBeVisible();
-      expect(requests.map((url) => url.searchParams.get("_routes"))).toEqual(["routes/repo.pulls"]);
+      await see(page.locator("footer.site")).toContainText("API RPC version ?");
+      expect(requests.map((url) => url.searchParams.get("_routes"))).toEqual([
+        "root,routes/repo.pulls",
+      ]);
     } finally {
       await close();
     }

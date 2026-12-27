@@ -25,7 +25,7 @@ import "./app.css";
 import { AccountMenu } from "./components/account-menu.js";
 import { CommandPalette } from "./components/command-palette.js";
 import { Message } from "./components/message.js";
-import { type SessionUser, signedInUser } from "./lib/api.server.js";
+import { checkSession, type SessionUser } from "./lib/api.server.js";
 import { BRAND_MARK } from "./lib/brand-mark.js";
 import { api } from "./lib/cloudflare.server.js";
 import { logServerError } from "./lib/log-error.server.js";
@@ -44,11 +44,18 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     logServerError(error, request);
     return null;
   };
-  const [user, apiRpcVersion] = await Promise.all([
-    signedInUser(context, request).catch(logged),
-    api(context).rpcVersion().catch(logged),
+  const [session, apiRpcVersion] = await Promise.all([
+    checkSession(context, request, logged),
+    new URL(request.url).pathname.endsWith(".data")
+      ? null
+      : api(context).rpcVersion().catch(logged),
   ]);
-  return { user, apiRpcVersion, theme: themePreference(request) };
+  return {
+    user: session.state === "signed-in" ? session.user : null,
+    signedOut: session.state === "signed-out",
+    apiRpcVersion,
+    theme: themePreference(request),
+  };
 }
 
 export function shouldRevalidate({
@@ -61,8 +68,9 @@ export function shouldRevalidate({
   // A failed session refresh must not discard unsaved conflict edits after a refused resolution.
   if (samePath && matchPath("/:owner/:repo/pull/:number/conflicts", currentUrl.pathname))
     return false;
+  if (!samePath) return defaultShouldRevalidate;
   if (formMethod) return formMethod !== "GET" && defaultShouldRevalidate;
-  return samePath && currentUrl.search === nextUrl.search && defaultShouldRevalidate;
+  return currentUrl.search === nextUrl.search && defaultShouldRevalidate;
 }
 
 const NAV_PROGRESS_DELAY_MS = 180;
@@ -226,11 +234,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.hydrated = "";
   }, []);
-  // The last viewer known: a session check that failed reads as no one, and signing in or out
-  // loads a whole page, so the tab's live hints outlast a failed check (and an error page).
-  const data = useRouteLoaderData("root") as { user: SessionUser | null } | undefined;
+  const data = useRouteLoaderData<typeof loader>("root");
   const viewer = useRef<string | null>(null);
   if (data?.user) viewer.current = data.user.id;
+  else if (data?.signedOut) viewer.current = null;
   const mode = useThemeMode();
   return (
     <html lang="en" data-theme={mode === "system" ? undefined : mode}>

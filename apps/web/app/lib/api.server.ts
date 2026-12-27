@@ -382,11 +382,13 @@ export type SessionCheck =
 export async function checkSession(
   context: Readonly<RouterContextProvider>,
   request: Request,
+  onError?: (error: unknown) => void,
 ): Promise<SessionCheck> {
   let res: ParsedSession | null;
   try {
     res = await fetchSession(context, request);
-  } catch {
+  } catch (error) {
+    onError?.(error);
     return { state: "unknown" };
   }
   if (res === null || res.status === 401) return { state: "signed-out" };
