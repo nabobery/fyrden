@@ -4,7 +4,7 @@
 // write but signing in, and a private repository sends the visitor to sign
 // in exactly as a missing one does.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { see, startWebStack, type WebStack } from "./web-stack.js";
+import { see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
 const OWNER = "ada";
 
@@ -85,6 +85,48 @@ describe("signed-out browsing", () => {
     }
   });
 
+  it("offers sign-in for restricted file actions and copies visible text without a raw request", async () => {
+    const { page, close } = await stack.open();
+    try {
+      const home = `${stack.origin}/${OWNER}/shown`;
+      await visit(page, home);
+      await page.getByRole("link", { name: "Go to file" }).click();
+      const finder = page.getByRole("dialog", { name: "Go to file" });
+      await see(finder.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+        "href",
+        /^\/auth\/sign-in\?/,
+      );
+      await see(finder).not.toContainText("No files match");
+      await see(finder.getByRole("button", { name: "Retry" })).toHaveCount(0);
+      await finder.getByRole("button", { name: "Close" }).click();
+      const raw: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().startsWith(`${home}/raw/`)) raw.push(request.url());
+      });
+      await page.getByRole("link", { name: "a.txt" }).click();
+      const copy = page.getByRole("button", { name: "Copy file" });
+      await see(copy).toBeVisible();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async (text: string) => {
+              if (text !== "a\n") throw new Error("Unexpected copy text");
+            },
+          },
+        });
+      });
+      await copy.click();
+      await see(page.getByText("Copied.", { exact: true })).toBeAttached();
+      expect(raw).toEqual([]);
+      await page.getByRole("link", { name: "Sign in for raw" }).click();
+      await see(page).toHaveURL(/\/auth\/sign-in\?/);
+      const target = new URL(page.url()).searchParams.get("return_to");
+      expect(target).toBe(`/${OWNER}/shown/raw/main/a.txt/`);
+    } finally {
+      await close();
+    }
+  });
+
   it("sends a signed-out visitor to sign in from a private repository, as from a missing one", async () => {
     const { page, close } = await stack.open();
     try {
@@ -95,13 +137,13 @@ describe("signed-out browsing", () => {
         `/${OWNER}/missing`,
         `/${OWNER}/missing/pull/1`,
       ]) {
-        const answered = await fetch(`${stack.origin}${path}`, { redirect: "manual" });
-        expect([path, answered.status, answered.headers.get("Location")]).toEqual([
+        const url = `${stack.origin}${path}`;
+        const [answered] = await Promise.all([page.waitForResponse(url), page.goto(url)]);
+        expect([path, answered.status(), await answered.headerValue("Location")]).toEqual([
           path,
           302,
           `/auth/sign-in?return_to=${encodeURIComponent(path)}`,
         ]);
-        await page.goto(`${stack.origin}${path}`);
         expect(new URL(page.url()).pathname).toBe("/auth/sign-in");
         expect(await page.content()).not.toContain("Read me first.");
       }

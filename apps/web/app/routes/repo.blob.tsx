@@ -302,7 +302,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
               what="file"
               write={
                 viewer === null
-                  ? copyText(file.text)
+                  ? copyText(file.text + file.finalEnding)
                   : copyRaw(rawBytesUrl(owner, repo, file.commit ?? ref, path))
               }
             />

@@ -342,9 +342,11 @@ describe("line links", () => {
   it("goes to a line from the keyboard, with and without JavaScript", async () => {
     await visit(page, blob("lines.ts"));
     const view = await drawn();
+    await view.evaluate((element) => element.setAttribute("data-before-jump", ""));
     await page.getByLabel("Go to line").fill("150");
     await arrives("?line=150#L150", () => page.keyboard.press("Enter"));
     await see(row(await drawn(), 150)).toBeInViewport();
+    await see(view).toHaveAttribute("data-before-jump", "");
     await see(row(view, 150)).toHaveAttribute("data-selected-line");
     await page.getByLabel("Go to line").fill("99999");
     await arrives("?line=200#L200", () => page.keyboard.press("Enter"));

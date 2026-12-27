@@ -55,6 +55,7 @@ export interface TextFile {
   readonly state: "text";
   /** The lines shown, with no final line ending. */
   readonly text: string;
+  readonly finalEnding: string;
   readonly firstLine: number;
   readonly totalLines: number;
   readonly whole: boolean;
@@ -347,6 +348,7 @@ export function fileState(
   return {
     state: "text",
     text: block ? text.slice(block.start, block.end) : text,
+    finalEnding: whole ? bytes.text.slice(text.length) : "",
     firstLine: block?.firstLine ?? 1,
     totalLines,
     whole,

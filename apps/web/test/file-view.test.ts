@@ -435,6 +435,7 @@ describe("the go-to-line target", () => {
     const file = {
       state: "text" as const,
       text: "a\nb\nc",
+      finalEnding: "",
       firstLine: 1,
       totalLines: 3,
       whole: true,
@@ -561,6 +562,17 @@ describe("a file's state", () => {
       }),
     ).toEqual({ state: "symlink", target: "x" });
   });
+
+  it.each(["", "\n", "\r", "\r\n"])(
+    "keeps the final ending %j for copying a whole file",
+    (ending) => {
+      const source = `first\nlast${ending}`;
+      const state = stateOf(file(source));
+      if (state.state !== "text") throw new Error("expected text");
+      expect(state.text).toBe("first\nlast");
+      expect(state.text + state.finalEnding).toBe(source);
+    },
+  );
 
   it("sends a small file whole, its final ending off", () => {
     expect(stateOf(file("a\nb\n"))).toMatchObject({
