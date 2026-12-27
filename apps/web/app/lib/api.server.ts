@@ -114,7 +114,7 @@ export const API_MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
  * `Idempotency-Key`, or with `key`, the one its caller keeps to retry that
  * same request (the API answers a retry with the first answer).
  */
-export function apiFetch(
+export async function apiFetch(
   context: Readonly<RouterContextProvider>,
   request: Request,
   method: string,
@@ -126,14 +126,19 @@ export function apiFetch(
   if (method !== "GET") {
     headers.set("Content-Type", "application/json");
     headers.set("Idempotency-Key", key ?? crypto.randomUUID());
+    getCache.get(request)?.get(context)?.clear();
   }
-  return binding(context).fetch(
-    new Request(`${new URL(request.url).origin}/api${path}`, {
-      method,
-      headers,
-      ...(json !== undefined && { body: json }),
-    }),
-  );
+  try {
+    return await binding(context).fetch(
+      new Request(`${new URL(request.url).origin}/api${path}`, {
+        method,
+        headers,
+        ...(json !== undefined && { body: json }),
+      }),
+    );
+  } finally {
+    if (method !== "GET") getCache.get(request)?.get(context)?.clear();
+  }
 }
 
 export async function apiCall<T>(
@@ -190,13 +195,7 @@ export function apiCallJson<T>(
     const text = await res.text();
     return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
   };
-  if (method !== "GET") {
-    getCache.get(request)?.get(context)?.clear();
-    return send().finally(() => {
-      getCache.get(request)?.get(context)?.clear();
-    });
-  }
-  if (json !== undefined) return send();
+  if (method !== "GET" || json !== undefined) return send();
   const cache = requestGetCache(request, context);
   const cached = cache.get(path);
   if (cached) return cached as Promise<ApiResult<T>>;

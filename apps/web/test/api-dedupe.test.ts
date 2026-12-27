@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apiCall, apiGet } from "../app/lib/api.server.js";
+import { apiCall, apiFetch, apiGet } from "../app/lib/api.server.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
 
 describe("per-request GET memoization", () => {
@@ -77,6 +77,29 @@ describe("per-request GET memoization", () => {
       expect(calls).toHaveLength(3);
       expect(before.body.version).toBe(1);
       expect(after.body.version).toBe(2);
+    },
+  );
+
+  it.each([true, false])(
+    "clears GETs on both sides of a direct write (failure: %s)",
+    async (fails) => {
+      const gate = Promise.withResolvers<void>();
+      let reads = 0;
+      const { context } = fakeApi(async (req) => {
+        if (req.method === "GET") return json(++reads);
+        await gate.promise;
+        if (fails) throw new Error("write failed");
+        return json({});
+      });
+      const request = new Request(ORIGIN);
+      const read = () => apiGet<number>(context, request, "/repo");
+      expect(await read()).toBe(1);
+      const write = apiFetch(context, request, "POST", "/repo");
+      const during = await read();
+      gate.resolve();
+      if (fails) await expect(write).rejects.toThrow("write failed");
+      else await write;
+      expect([during, await read()]).toEqual([2, 3]);
     },
   );
 
