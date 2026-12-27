@@ -8,13 +8,13 @@ export function revalidateTab({
   formMethod,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs) {
-  if (formMethod && formMethod !== "GET") return true;
   if (
     currentParams.owner !== nextParams.owner ||
     currentParams.repo !== nextParams.repo ||
     currentParams.number !== nextParams.number
   )
     return true;
+  if (formMethod && formMethod !== "GET") return defaultShouldRevalidate;
   return (
     currentUrl.pathname === nextUrl.pathname &&
     currentUrl.search === nextUrl.search &&

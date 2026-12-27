@@ -99,6 +99,22 @@ it("shares a pull only within its panels and checks access again when code owner
   router.dispose();
 });
 
+it("respects a failed action's revalidation decision on the same tab", () => {
+  const url = new URL("https://fyrden.test/ada/demo/issues");
+  const params = { owner: "ada", repo: "demo" };
+  expect(
+    repository.shouldRevalidate({
+      currentParams: params,
+      nextParams: params,
+      currentUrl: url,
+      nextUrl: url,
+      formMethod: "POST",
+      actionStatus: 422,
+      defaultShouldRevalidate: false,
+    }),
+  ).toBe(false);
+});
+
 it("nests only the intended tabs and leaves resources and edit targets flat", () => {
   for (const [path, files] of [
     ["issues", ["repo.layout.tsx", "repo.issues.tsx"]],
