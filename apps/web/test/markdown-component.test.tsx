@@ -3,6 +3,7 @@
 // browser runs keeps hostile comments, reviews and READMEs inert.
 
 import { renderToString } from "react-dom/server";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { Markdown } from "../app/components/markdown.js";
 import { renderMarkdown } from "../app/lib/markdown.client.js";
@@ -11,7 +12,11 @@ import { ACTIVE_TAG, escaped, HOSTILE } from "./helpers/render.js";
 describe("Markdown on the server's page", () => {
   it("is its source as escaped plain text, whitespace kept and reachable by keyboard, until the browser renders it", () => {
     const source = `# Title\n\n    indented\n${HOSTILE}\n[x](javascript:alert(1))`;
-    const html = renderToString(<Markdown source={source} />);
+    const html = renderToString(
+      <MemoryRouter>
+        <Markdown source={source} />
+      </MemoryRouter>,
+    );
     expect(html).toBe(
       `<div class="markdown"><pre class="markdown-source" role="region" aria-label="Markdown source" tabindex="0">${escaped(source)}</pre></div>`,
     );
@@ -21,7 +26,9 @@ describe("Markdown on the server's page", () => {
 
   it("keeps a README's place for the browser, without rendering it", () => {
     const html = renderToString(
-      <Markdown source="[a](guide.md)" at={{ base: "/ada/demo", ref: "main", dir: "docs" }} />,
+      <MemoryRouter>
+        <Markdown source="[a](guide.md)" at={{ base: "/ada/demo", ref: "main", dir: "docs" }} />
+      </MemoryRouter>,
     );
     expect(html).toContain("[a](guide.md)");
     expect(html).not.toContain("href");

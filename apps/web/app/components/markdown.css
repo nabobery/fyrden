@@ -5,15 +5,16 @@
   .markdown pre:focus-visible {
     outline-offset: 0;
   }
+  /* Highlighted code: each token's colour for the scheme in use (lib/highlight-palette.ts). */
   pre.highlights span {
-    color: var(--diffs-token-light, var(--fg));
+    color: var(--hls-light, var(--fg));
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) pre.highlights span {
-      color: var(--diffs-token-dark, var(--fg));
+      color: var(--hls-dark, var(--fg));
     }
   }
   :root[data-theme="dark"] pre.highlights span {
-    color: var(--diffs-token-dark, var(--fg));
+    color: var(--hls-dark, var(--fg));
   }
 }

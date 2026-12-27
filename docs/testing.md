@@ -412,8 +412,9 @@ repetition at the limit. The script timed only the synchronous render with
 
 Even the prose median used the full 10 ms target before React rendering or
 other request work. A 32 KiB limit alone gives too little headroom for SSR.
-Repository Markdown stays client-rendered. These local timings do not measure
-deployed CPU.
+Repository Markdown stays client-rendered. The browser highlights up to 200
+code blocks and 64 KiB of code per page on the main thread. These timings
+measure neither browser highlighting nor deployed CPU.
 
 ## Blame's limits and how they were measured
 

@@ -1,24 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { useLocation } from "react-router";
 import { fenceLanguage } from "../lib/highlight-languages.js";
 import type { MarkdownPlace } from "../lib/markdown-place.js";
 import "./markdown.css";
 
 export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | undefined }) {
   const [rendered, setRendered] = useState<{ scope: string; html: string } | null>(null);
-  const [highlighting, setHighlighting] = useState<{
-    html: string;
-    blocks: Element[];
-    Highlight: typeof import("../lib/highlight.client.js").Highlight;
-  } | null>(null);
   const [drawnFor, setDrawnFor] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const base = at?.base;
   const gitRef = at?.ref;
   const dir = at?.dir;
   const rawImages = at?.rawImages;
-  const { owner, repo, number } = useParams();
-  const scope = JSON.stringify([owner, repo, number, base, gitRef, dir, rawImages]);
+  const { pathname } = useLocation();
+  const scope = JSON.stringify([pathname, base, gitRef, dir, rawImages]);
   const html = rendered?.scope === scope ? rendered.html : null;
   const drawn = html !== null && drawnFor === html;
   useEffect(() => {
@@ -88,22 +83,14 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
     };
   }, [html, drawn]);
   useEffect(() => {
-    if (html === null) {
-      setHighlighting(null);
-      return;
-    }
+    if (html === null) return;
     const blocks = [...(ref.current?.querySelectorAll("pre > code") ?? [])].filter(
       (code) => fenceLanguage(code.className) !== null,
     );
-    if (blocks.length === 0) {
-      setHighlighting(null);
-      return;
-    }
+    if (blocks.length === 0) return;
     let cancelled = false;
     void import("../lib/highlight.client.js")
-      .then(({ Highlight }) => {
-        if (!cancelled) setHighlighting({ html, blocks, Highlight });
-      })
+      .then(({ highlightBlocks }) => highlightBlocks(blocks, () => cancelled))
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -124,13 +111,8 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
         </pre>
       </div>
     );
-  return (
-    <>
-      {/* biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by micromark with raw HTML escaped and unsafe URLs dropped. */}
-      <div ref={ref} className="markdown" dangerouslySetInnerHTML={{ __html: html }} />
-      {highlighting?.html === html && <highlighting.Highlight blocks={highlighting.blocks} />}
-    </>
-  );
+  // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by micromark with raw HTML escaped and unsafe URLs dropped.
+  return <div ref={ref} className="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function markScrolling(
