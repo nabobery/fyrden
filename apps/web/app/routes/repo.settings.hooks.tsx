@@ -4,7 +4,15 @@ import { Message } from "../components/message.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { StatusBadge } from "../components/status-badge.js";
-import { apiCall, assertSameOrigin, bodyOf, type Problem, readForm } from "../lib/api.server.js";
+import {
+  apiCall,
+  apiGet,
+  assertSameOrigin,
+  bodyOf,
+  type Problem,
+  readForm,
+  withSecondary,
+} from "../lib/api.server.js";
 import {
   chosenEvents,
   type Hook,
@@ -24,16 +32,14 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 }
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const [repoRes, listed] = await Promise.all([
-    apiCall<Repo>(
+  const [repo, listed] = await withSecondary(
+    apiGet<Repo>(
       context,
       request,
-      "GET",
       `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`,
     ),
     apiCall<Hook[]>(context, request, "GET", hooksPath(params.owner, params.repo)),
-  ]);
-  const repo = bodyOf(repoRes, request);
+  );
   const opKey = crypto.randomUUID();
   // The repository was read: a 404 here, as a 403, is the caller's want of the hook permissions.
   if (listed.status === 403 || listed.status === 404)

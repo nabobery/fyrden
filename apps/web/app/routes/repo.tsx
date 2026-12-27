@@ -11,14 +11,15 @@ import { RepoActions, RepoHeader, type RepoIntent } from "../components/repo-hea
 import {
   type ApiResult,
   apiCall,
+  apiGet,
   assertSameOrigin,
-  bodyOf,
   hasSessionCookie,
   type Problem,
   readForm,
   signedInUser,
   signInRedirect,
   signInUrl,
+  withSecondary,
 } from "../lib/api.server.js";
 import { countOf } from "../lib/counts.js";
 import { logServerError } from "../lib/log-error.server.js";
@@ -50,25 +51,26 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const base = repoApiPath(params.owner, params.repo);
   const cursor = new URL(request.url).searchParams.get("cursor");
   const page = `per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-  const [viewer, repoRes, root, readme, refs, starredPage] = await Promise.all([
-    signedInUser(context, request).catch((error: unknown) => {
-      logServerError(error, request);
-      return null;
-    }),
-    apiCall<Repo>(context, request, "GET", base),
-    apiCall<Contents>(context, request, "GET", `${base}/contents?${page}`),
-    apiCall<Contents>(context, request, "GET", `${base}/readme`),
-    readRefChoices(context, request, params.owner, params.repo),
-    hasSessionCookie(request)
-      ? apiCall<Output<typeof listStarred>>(
-          context,
-          request,
-          "GET",
-          `/user/starred?per_page=${STARS_READ}`,
-        ).catch(() => null)
-      : null,
-  ]);
-  const repo = bodyOf(repoRes, request);
+  const [repo, [viewer, root, readme, refs, starredPage]] = await withSecondary(
+    apiGet<Repo>(context, request, base),
+    Promise.all([
+      signedInUser(context, request).catch((error: unknown) => {
+        logServerError(error, request);
+        return null;
+      }),
+      apiCall<Contents>(context, request, "GET", `${base}/contents?${page}`),
+      apiCall<Contents>(context, request, "GET", `${base}/readme`),
+      readRefChoices(context, request, params.owner, params.repo),
+      hasSessionCookie(request)
+        ? apiCall<Output<typeof listStarred>>(
+            context,
+            request,
+            "GET",
+            `/user/starred?per_page=${STARS_READ}`,
+          ).catch(() => null)
+        : null,
+    ]),
+  );
   const empty =
     root.status === 404 ||
     (root.status === 409 && (root.body as unknown as Problem | null)?.code === "repo_empty");

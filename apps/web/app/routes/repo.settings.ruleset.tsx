@@ -11,6 +11,7 @@ import {
   bodyOf,
   type Problem,
   readForm,
+  withSecondary,
 } from "../lib/api.server.js";
 import { positiveId } from "../lib/pages.js";
 import {
@@ -58,11 +59,10 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     if (!admin) throw data("Not found", { status: 404 });
     return { repo, admin, ruleset: null };
   }
-  const [repoRes, rulesetRes] = await Promise.all([
-    apiCall<Repo>(context, request, "GET", repoPath),
+  const [repo, rulesetRes] = await withSecondary(
+    apiGet<Repo>(context, request, repoPath),
     apiCall<Ruleset>(context, request, "GET", `${rulesetsPath(params.owner, params.repo)}/${id}`),
-  ]);
-  const repo = bodyOf(repoRes, request);
+  );
   const admin = repo.permissions?.admin === true;
   const ruleset = bodyOf(rulesetRes, request);
   return { repo, admin, ruleset };

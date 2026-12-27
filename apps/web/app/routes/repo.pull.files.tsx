@@ -38,7 +38,15 @@ import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { PullHeader } from "../components/pull-header.js";
 import { ReviewForm } from "../components/review-form.js";
-import { apiCall, assertSameOrigin, bodyOf, checkSession, readForm } from "../lib/api.server.js";
+import {
+  apiCall,
+  apiGet,
+  assertSameOrigin,
+  bodyOf,
+  checkSession,
+  readForm,
+  withSecondary,
+} from "../lib/api.server.js";
 import { utf8Length } from "../lib/continuation.js";
 import { countOf } from "../lib/counts.js";
 import { viewerRefusal } from "../lib/edits.server.js";
@@ -154,18 +162,19 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const commentsAt = url.searchParams.get("comments");
   const query = new URLSearchParams({ per_page: String(FILES_PER_PAGE) });
   if (cursor) query.set("cursor", cursor);
-  const [pullRes, session, filesRes, commentsRes] = await Promise.all([
-    apiCall<PullRequest>(context, request, "GET", api),
-    checkSession(context, request),
-    apiCall<PullFilesPage>(context, request, "GET", `${api}/files?${query.toString()}`),
-    apiCall<ReviewCommentsPage>(
-      context,
-      request,
-      "GET",
-      `${api}/comments?${commentsPageQuery(commentsAt)}`,
-    ),
-  ]);
-  const pull = bodyOf(pullRes, request);
+  const [pull, [session, filesRes, commentsRes]] = await withSecondary(
+    apiGet<PullRequest>(context, request, api),
+    Promise.all([
+      checkSession(context, request),
+      apiCall<PullFilesPage>(context, request, "GET", `${api}/files?${query.toString()}`),
+      apiCall<ReviewCommentsPage>(
+        context,
+        request,
+        "GET",
+        `${api}/comments?${commentsPageQuery(commentsAt)}`,
+      ),
+    ]),
+  );
   const page = bodyOf(filesRes, request);
   const commentsPage = bodyOf(commentsRes, request);
   const { threads, next } = threadsFromPage(

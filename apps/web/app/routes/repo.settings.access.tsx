@@ -5,7 +5,15 @@ import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
-import { apiCall, assertSameOrigin, bodyOf, type Problem, readForm } from "../lib/api.server.js";
+import {
+  apiCall,
+  apiGet,
+  assertSameOrigin,
+  bodyOf,
+  type Problem,
+  readForm,
+  withSecondary,
+} from "../lib/api.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.settings.access";
@@ -43,16 +51,15 @@ const repoPath = (owner: string, repo: string) =>
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const base = repoPath(params.owner, params.repo);
   const url = new URL(request.url);
-  const [repoRes, pageRes] = await Promise.all([
-    apiCall<Repo>(context, request, "GET", base),
+  const [repo, pageRes] = await withSecondary(
+    apiGet<Repo>(context, request, base),
     apiCall<CollaboratorPage>(
       context,
       request,
       "GET",
       `${base}/collaborators?${pageQuery(url, "cursor", PER_PAGE)}`,
     ),
-  ]);
-  const repo = bodyOf(repoRes, request);
+  );
   const page = bodyOf(pageRes, request);
   return {
     repo,

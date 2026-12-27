@@ -3,7 +3,7 @@ import { Message } from "../components/message.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { StatusBadge } from "../components/status-badge.js";
-import { apiCall, assertSameOrigin, bodyOf, readForm } from "../lib/api.server.js";
+import { apiCall, apiGet, assertSameOrigin, readForm, withSecondary } from "../lib/api.server.js";
 import { ENFORCEMENT_TONE, type Ruleset } from "../lib/rulesets.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.settings";
@@ -17,11 +17,10 @@ const repoPath = (owner: string, repo: string) =>
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const path = repoPath(params.owner, params.repo);
-  const [repoRes, rulesets] = await Promise.all([
-    apiCall<Repo>(context, request, "GET", path),
+  const [repo, rulesets] = await withSecondary(
+    apiGet<Repo>(context, request, path),
     apiCall<{ rulesets: Ruleset[] }>(context, request, "GET", `${path}/rulesets`),
-  ]);
-  const repo = bodyOf(repoRes, request);
+  );
   return {
     repo,
     rulesets: rulesets.status === 200 ? rulesets.body.rulesets : [],

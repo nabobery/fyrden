@@ -265,6 +265,15 @@ export async function apiReadBounded<T>(
   return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
 }
 
+/** Start both reads together, but a redirect or refusal from the primary always wins. */
+export async function withSecondary<T, U>(
+  primary: Promise<T>,
+  secondary: Promise<U>,
+): Promise<[T, U]> {
+  void secondary.catch(() => undefined);
+  return [await primary, await secondary];
+}
+
 /**
  * A GET that must succeed: its body; signed out, a redirect to sign in;
  * else the page answers its status (404 for missing or hidden).

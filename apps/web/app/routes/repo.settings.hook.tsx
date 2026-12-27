@@ -6,7 +6,15 @@ import { Pager } from "../components/pager.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { StatusBadge } from "../components/status-badge.js";
-import { apiCall, assertSameOrigin, bodyOf, type Problem, readForm } from "../lib/api.server.js";
+import {
+  apiCall,
+  apiGet,
+  assertSameOrigin,
+  bodyOf,
+  type Problem,
+  readForm,
+  withSecondary,
+} from "../lib/api.server.js";
 import {
   chosenEvents,
   DELIVERY_ID,
@@ -44,16 +52,14 @@ function hookId(params: { hook_id: string }): number {
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const id = hookId(params);
   const path = `${hooksPath(params.owner, params.repo)}/${id}`;
-  const [repoRes, got] = await Promise.all([
-    apiCall<Repo>(
+  const [repo, got] = await withSecondary(
+    apiGet<Repo>(
       context,
       request,
-      "GET",
       `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`,
     ),
     apiCall<Hook>(context, request, "GET", path),
-  ]);
-  const repo = bodyOf(repoRes, request);
+  );
   const problem = got.body as unknown as Problem | null;
   // The repository was read: its 404 here is the caller's want of the hook permissions.
   if (got.status === 403 || (got.status === 404 && problem?.code === "repo_not_found"))

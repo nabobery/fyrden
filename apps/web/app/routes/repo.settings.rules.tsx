@@ -3,7 +3,7 @@ import { SavedNotice } from "../components/ci-settings-ui.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { StatusBadge } from "../components/status-badge.js";
-import { apiGet } from "../lib/api.server.js";
+import { apiGet, withSecondary } from "../lib/api.server.js";
 import {
   appliesToText,
   BYPASS_TEXT,
@@ -23,14 +23,14 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 }
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const [repo, listed] = await Promise.all([
+  const [repo, listed] = await withSecondary(
     apiGet<Repo>(
       context,
       request,
       `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`,
     ),
     apiGet<{ rulesets: Ruleset[] }>(context, request, rulesetsPath(params.owner, params.repo)),
-  ]);
+  );
   return { repo, rulesets: listed.rulesets };
 }
 
