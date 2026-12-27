@@ -1119,6 +1119,69 @@ export function allowedWithRole(
   }).allow;
 }
 
+export type AuthorizationResult =
+  | { readonly allowed: false }
+  | { readonly allowed: true; readonly role: RepoRole | null; readonly read?: RepoReadResult };
+
+export async function authorizeWithRole(
+  env: Env,
+  auth: Caller,
+  repo: Pick<RepoEntry, "id" | "ownerId">,
+  permission: RepoPermission,
+  metrics?: Metrics,
+  options: {
+    readonly publicRead?: PublicReads | undefined;
+    readonly read?: RepoRead | undefined;
+  } = {},
+): Promise<AuthorizationResult> {
+  // The token's limits need no call: no role widens them.
+  if (!allowedWithRole(auth, repo, permission, "admin")) return { allowed: false };
+  const purpose = PERMISSIONS[permission].writes ? "write" : "read";
+  const asPublic = purpose === "read" ? options.publicRead : undefined;
+  const publicGens: number[] = [];
+  let read: RepoReader["read"];
+  const request =
+    !options.read || auth.ceilingIds?.length || !allowedWithRole(auth, repo, permission, "read")
+      ? undefined
+      : options.read;
+  let heldRole: RepoRole | null = "admin";
+  const narrowRole = (role: RepoRole | null) => {
+    if (role === null) heldRole = null;
+    else if (heldRole !== null && REPO_ROLES.indexOf(role) < REPO_ROLES.indexOf(heldRole))
+      heldRole = role;
+  };
+  const roleFor = async (principalId: string): Promise<RepoRole | null> => {
+    if (!asPublic) {
+      const role = await roleOf(env, repo, principalId, purpose, metrics);
+      narrowRole(role);
+      return role;
+    }
+    const reader = await readerOf(env, repo, principalId, metrics, request);
+    read = reader?.read;
+    if (reader === null) {
+      narrowRole(null);
+      return null;
+    }
+    if ("role" in reader) {
+      narrowRole(reader.role);
+      return reader.role;
+    }
+    publicGens.push(reader.publicGen);
+    narrowRole(null);
+    return "read";
+  };
+  if (!allowedWithRole(auth, repo, permission, await roleFor(auth.principalId)))
+    return { allowed: false };
+  for (const owner of new Set(auth.ceilingIds ?? [])) {
+    if (owner === auth.principalId) continue;
+    if (!allowedWithRole(auth, repo, permission, await roleFor(owner))) return { allowed: false };
+  }
+  for (const gen of publicGens) asPublic?.admit(repo.id, gen);
+  chargeRepositoryOwner(repo.ownerId);
+  if (read && "failed" in read) throw new Error("Repository read failed");
+  return { allowed: true, role: heldRole, ...(read && { read }) };
+}
+
 /**
  * Whether a token may use `permission` on one of its principal's own
  * repositories (a user's own listing): no snapshot is needed. Any other
@@ -1202,69 +1265,6 @@ export async function ownListable(
  * (see `PublicReads`). An anonymous read comes here as the public reader
  * (`asPublicReader`), whose role is never looked up, so only this way.
  */
-export type AuthorizationResult =
-  | { readonly allowed: false }
-  | { readonly allowed: true; readonly role: RepoRole | null; readonly read?: RepoReadResult };
-
-export async function authorizeWithRole(
-  env: Env,
-  auth: Caller,
-  repo: Pick<RepoEntry, "id" | "ownerId">,
-  permission: RepoPermission,
-  metrics?: Metrics,
-  options: {
-    readonly publicRead?: PublicReads | undefined;
-    readonly read?: RepoRead | undefined;
-  } = {},
-): Promise<AuthorizationResult> {
-  // The token's limits need no call: no role widens them.
-  if (!allowedWithRole(auth, repo, permission, "admin")) return { allowed: false };
-  const purpose = PERMISSIONS[permission].writes ? "write" : "read";
-  const asPublic = purpose === "read" ? options.publicRead : undefined;
-  const publicGens: number[] = [];
-  let read: RepoReader["read"];
-  const request =
-    !options.read || auth.ceilingIds?.length || !allowedWithRole(auth, repo, permission, "read")
-      ? undefined
-      : options.read;
-  let heldRole: RepoRole | null = "admin";
-  const narrowRole = (role: RepoRole | null) => {
-    if (role === null) heldRole = null;
-    else if (heldRole !== null && REPO_ROLES.indexOf(role) < REPO_ROLES.indexOf(heldRole))
-      heldRole = role;
-  };
-  const roleFor = async (principalId: string): Promise<RepoRole | null> => {
-    if (!asPublic) {
-      const role = await roleOf(env, repo, principalId, purpose, metrics);
-      narrowRole(role);
-      return role;
-    }
-    const reader = await readerOf(env, repo, principalId, metrics, request);
-    read = reader?.read;
-    if (reader === null) {
-      narrowRole(null);
-      return null;
-    }
-    if ("role" in reader) {
-      narrowRole(reader.role);
-      return reader.role;
-    }
-    publicGens.push(reader.publicGen);
-    narrowRole(null);
-    return "read";
-  };
-  if (!allowedWithRole(auth, repo, permission, await roleFor(auth.principalId)))
-    return { allowed: false };
-  for (const owner of new Set(auth.ceilingIds ?? [])) {
-    if (owner === auth.principalId) continue;
-    if (!allowedWithRole(auth, repo, permission, await roleFor(owner))) return { allowed: false };
-  }
-  for (const gen of publicGens) asPublic?.admit(repo.id, gen);
-  chargeRepositoryOwner(repo.ownerId);
-  if (read && "error" in read) throw read.error;
-  return { allowed: true, role: heldRole, ...(read && { read }) };
-}
-
 export async function authorize(
   env: Env,
   auth: Caller,
@@ -1312,7 +1312,10 @@ async function readerOf(
   try {
     return await env.REPO.getByName(repo.id).readerOf(principalId, repo.ownerId, request);
   } catch {
-    // An earlier object (while a deploy rolls out) has no readerOf: its role alone, no public read.
+    if (request) {
+      const access = await readerOf(env, repo, principalId, metrics);
+      return access && { ...access, read: { failed: true } };
+    }
     const role = await roleOf(env, repo, principalId, "read", metrics);
     return role === null ? null : { role };
   }

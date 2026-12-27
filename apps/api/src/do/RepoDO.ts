@@ -520,7 +520,7 @@ export type RepoReadResult = {
 }[ReadMethod];
 
 export type RepoReader = ({ role: RepoRole } | { publicGen: number }) & {
-  read?: RepoReadResult | { error: Error };
+  read?: RepoReadResult | { failed: true };
 };
 
 /** One repository: refs, packs, its events and audit log. Keyed by the immutable repo id. */
@@ -1678,7 +1678,9 @@ export class RepoDO extends MigratingDO {
    * reads it), or, with none, while the repository is public now as this
    * object has it (the commit point of visibility), at the count of its
    * visibility changes then: what such a read shows stands only while that
-   * count holds (`PublicReads`). Null for neither.
+   * count holds (`PublicReads`). With `request`, the read or its failure
+   * travels with that decision. Null for no access or a public generation
+   * that changed during the read.
    */
   readerOf(
     principalId: string,
@@ -1697,9 +1699,10 @@ export class RepoDO extends MigratingDO {
         reader = { publicGen };
       }
       if (!request) return reader;
-      const read = await this.#readFor(request).catch((error: unknown) => ({
-        error: error instanceof Error ? error : new Error("Repository read failed"),
-      }));
+      const read = await this.#readFor(request).catch((error: unknown) => {
+        this.#log().warn("repository read failed", { method: request.method, error });
+        return { failed: true } as const;
+      });
       if ("publicGen" in reader && reader.publicGen !== this.#publicGeneration()) return null;
       return { ...reader, read };
     });

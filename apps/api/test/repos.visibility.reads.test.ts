@@ -462,6 +462,44 @@ describe("repository reads in the access check", () => {
     },
   );
 
+  it.each(["anonymous", "signed-in", "collaborator", "private", "unreachable"])(
+    "checks access without repeating a rejected contents RPC for %s",
+    async (caller) => {
+      if (caller === "collaborator") {
+        const added = await api("PUT", `${path}/collaborators/${stranger.handle}`, owner.token, {
+          permission: "pull",
+        });
+        expect(added.status).toBeLessThan(300);
+      }
+      if (caller === "private")
+        await ok(api("PUT", `${path}/visibility`, owner.token, { visibility: "private" }));
+      const calls: string[] = [];
+      const REPO = rerouted((key, method) => async (...args) => {
+        const combined = key === "readerOf" && args[2] !== undefined;
+        calls.push(combined ? "combined" : key);
+        if (combined || caller === "unreachable") throw new Error("RPC unavailable");
+        return method(...args);
+      });
+      const init =
+        caller === "anonymous"
+          ? { headers: { "CF-Connecting-IP": clientIp } }
+          : bearer(stranger.token);
+      const answer = await call(`/api${path}/contents/a.txt`, init, {
+        REPO,
+        FYRDEN_ANONYMOUS_READS: "on",
+      });
+      expect(answer.status).toBe(caller === "private" || caller === "unreachable" ? 404 : 500);
+      expect(answer.text).not.toContain("RPC unavailable");
+      const extra =
+        caller === "unreachable"
+          ? ["roleOf"]
+          : caller === "anonymous" || caller === "signed-in"
+            ? ["visibilityState"]
+            : [];
+      expect(calls).toEqual(["combined", "readerOf", ...extra]);
+    },
+  );
+
   it("conceals a failed contents read after the repository becomes private", async () => {
     const flip = flippedAfterAccessCheck();
     const read = vi
