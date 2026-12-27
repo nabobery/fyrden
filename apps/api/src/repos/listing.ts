@@ -63,7 +63,7 @@ export async function listAccountRepos(
   );
   const parents = await visibleParents(env, auth, visible, metrics);
   const stars = await starCounts(
-    env,
+    env.DIRECTORY.withSession(),
     visible.map((entry) => entry.id),
     metrics,
   );

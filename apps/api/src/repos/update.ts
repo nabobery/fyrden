@@ -204,7 +204,7 @@ async function applyUpdate(
     settings = updated;
   }
   const parents = await visibleParents(env, auth, [entry], metrics);
-  const stars = await starCounts(env, [entry.id], metrics);
+  const stars = await starCounts(env.DIRECTORY.withSession("first-primary"), [entry.id], metrics);
   return repoOutput(
     { ...entry, name: name.value, nameGen: name.gen, ...settings },
     {

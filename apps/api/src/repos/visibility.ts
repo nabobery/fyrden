@@ -55,7 +55,7 @@ export async function setRepoVisibilityOperation(
   const [details, parents, stars] = await Promise.all([
     stub.details(),
     visibleParents(env, auth, [entry], metrics),
-    starCounts(env, [entry.id], metrics),
+    starCounts(env.DIRECTORY.withSession("first-primary"), [entry.id], metrics),
   ]);
   return repoOutput(
     { ...entry, visibility: set.value.visibility },

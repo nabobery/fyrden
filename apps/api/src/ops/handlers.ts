@@ -594,7 +594,7 @@ export const handlers: Handlers = {
     const details = await env.REPO.getByName(entry.id).details();
     const [parents, stars, source] = await Promise.all([
       visibleParents(env, auth, [entry], metrics),
-      starCounts(env, [entry.id], metrics),
+      starCounts(env.DIRECTORY.withSession(), [entry.id], metrics),
       networkSource(env, auth, entry, metrics),
     ]);
     const atLeast = (r: RepoRole) =>

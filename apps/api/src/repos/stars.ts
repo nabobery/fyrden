@@ -110,7 +110,7 @@ export async function listStarredOperation(
   const ids = visible.map(({ entry }) => entry.id);
   const [details, stars, parents] = await Promise.all([
     readModelDetails(env, ids, metrics),
-    starCounts(env, ids, metrics),
+    starCounts(env.DIRECTORY.withSession(), ids, metrics),
     visibleParents(
       env,
       auth,
