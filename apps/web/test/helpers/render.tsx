@@ -12,7 +12,8 @@ export const SIGNED_IN = { id: "usr_viewer", handle: "viewer" } as const;
  * `signedIn`: the site's root route, its loader's user that one (pages
  * reading who is signed in from the root, `useViewer`); without it, no root.
  */
-export function renderPage(
+export function renderTab(
+  outletContext: unknown,
   // biome-ignore lint/suspicious/noExplicitAny: each route's own props
   Component: ComponentType<any>,
   path: string,
@@ -21,8 +22,16 @@ export function renderPage(
   signedIn?: { id: string; handle: string } | null,
 ): string {
   const page = { id: "page", path: path.split("?")[0] ?? path, Component };
+  const route =
+    outletContext === undefined
+      ? page
+      : {
+          id: "layout",
+          Component: () => <Outlet context={outletContext} />,
+          children: [page],
+        };
   const Stub = createRoutesStub(
-    signedIn === undefined ? [page] : [{ id: "root", Component: Outlet, children: [page] }],
+    signedIn === undefined ? [route] : [{ id: "root", Component: Outlet, children: [route] }],
   );
   return renderToString(
     <Stub
@@ -37,6 +46,8 @@ export function renderPage(
     />,
   );
 }
+
+export const renderPage = renderTab.bind(null, undefined);
 
 /** A tag a hostile string must never become: one that runs script or loads anything. */
 export const ACTIVE_TAG = /<(script|img|svg|iframe|object|embed|style|link|meta|base)\b/i;

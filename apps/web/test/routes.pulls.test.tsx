@@ -12,7 +12,7 @@ import {
 import { default as Pulls, loader as pullsLoader } from "../app/routes/repo.pulls.js";
 import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
 import { api, NO_REACTIONS, pathOf, pullRequest, repo, VIEWER } from "./helpers/pulls.js";
-import { ACTIVE_TAG, escaped, HOSTILE, renderPage } from "./helpers/render.js";
+import { ACTIVE_TAG, escaped, HOSTILE, renderPage, renderTab } from "./helpers/render.js";
 
 const params = { owner: "ada", repo: "demo", number: "7" };
 
@@ -60,8 +60,7 @@ describe("the pull request list", () => {
   });
 
   it("shows hostile titles and branch names as text", () => {
-    const html = renderPage(Pulls, "/ada/demo/pulls", {
-      repo,
+    const html = renderTab(repo, Pulls, "/ada/demo/pulls", {
       state: "open",
       pulls: [pullRequest({ title: HOSTILE, head: { ref: HOSTILE, sha: "b".repeat(40) } })],
       pages: { next: null, first: null },
@@ -72,8 +71,7 @@ describe("the pull request list", () => {
   });
 
   it("leads to the compare page to open a new pull request", () => {
-    const html = renderPage(Pulls, "/ada/demo/pulls", {
-      repo,
+    const html = renderTab(repo, Pulls, "/ada/demo/pulls", {
       state: "open",
       pulls: [],
       pages: { next: null, first: null },

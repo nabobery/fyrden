@@ -1,4 +1,4 @@
-import { index, type RouteConfig, route } from "@react-router/dev/routes";
+import { index, layout, type RouteConfig, route } from "@react-router/dev/routes";
 
 export default [
   index("routes/_index.tsx"),
@@ -33,7 +33,10 @@ export default [
   route(":owner/:repo/compare/*", "routes/repo.compare.tsx", { id: "repo.compare.spec" }),
   route(":owner/:repo/blame/:ref/*", "routes/repo.blame.tsx"),
   route(":owner/:repo/blame-ranges/:ref/*", "routes/repo.blame-ranges.ts"),
-  route(":owner/:repo/issues", "routes/repo.issues.tsx"),
+  layout("routes/repo.layout.tsx", [
+    route(":owner/:repo/issues", "routes/repo.issues.tsx"),
+    route(":owner/:repo/pulls", "routes/repo.pulls.tsx"),
+  ]),
   route(":owner/:repo/issues/:number", "routes/repo.issue.tsx"),
   route(":owner/:repo/issues/:number/labels", "routes/repo.issue.labels.tsx"),
   route(":owner/:repo/issues/:number/milestone", "routes/repo.issue.milestone.tsx"),
@@ -47,14 +50,15 @@ export default [
   route(":owner/:repo/releases/edit/*", "routes/repo.release-edit.tsx"),
   route(":owner/:repo/releases/download/*", "routes/repo.release-download.ts"),
   route(":owner/:repo/releases/uploads", "routes/repo.release-uploads.ts"),
-  route(":owner/:repo/pulls", "routes/repo.pulls.tsx"),
   route(":owner/:repo/pull/:number", "routes/repo.pull.tsx"),
   route(":owner/:repo/pull/:number/files", "routes/repo.pull.files.tsx"),
   route(":owner/:repo/pull/:number/files/patches", "routes/repo.pull.patches.ts"),
   route(":owner/:repo/pull/:number/conflicts", "routes/repo.pull.conflicts.tsx"),
   route(":owner/:repo/pull/:number/checks", "routes/repo.pull.checks.tsx"),
-  route(":owner/:repo/pull/:number/reviewers", "routes/repo.pull.reviewers.tsx"),
-  route(":owner/:repo/pull/:number/code-owners", "routes/repo.pull.code-owners.tsx"),
+  layout("routes/repo.pull.layout.tsx", [
+    route(":owner/:repo/pull/:number/reviewers", "routes/repo.pull.reviewers.tsx"),
+    route(":owner/:repo/pull/:number/code-owners", "routes/repo.pull.code-owners.tsx"),
+  ]),
   route(":owner/:repo/actions", "routes/repo.actions.tsx"),
   route(":owner/:repo/actions/workflows/:workflow", "routes/repo.actions.tsx", {
     id: "repo.actions.workflow",

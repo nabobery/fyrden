@@ -19,7 +19,7 @@ import Tree, { loader as treeLoader } from "../app/routes/repo.tree.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
 import { pullRequest, repo } from "./helpers/pulls.js";
 import { base64, png } from "./helpers/raster.js";
-import { renderPage } from "./helpers/render.js";
+import { renderPage, renderTab } from "./helpers/render.js";
 
 const SESSION = "__Host-fyrden_session=s";
 const PUBLIC_REPO = {
@@ -234,7 +234,14 @@ describe("a public repository's pages, signed out", () => {
 
   it("leads from the pull requests to sign in, not to a new one", async () => {
     const path = "/ada/demo/pulls";
-    const html = renderPage(Pulls, path, await page(pullsLoader, path), undefined, null);
+    const html = renderTab(
+      PUBLIC_REPO,
+      Pulls,
+      path,
+      await page(pullsLoader, path),
+      undefined,
+      null,
+    );
     expect(html).toContain(`href="${signInFor(path)}">Sign in to propose changes</a>`);
     expect(html).not.toContain('href="/ada/demo/compare"');
   });
@@ -411,7 +418,14 @@ describe("a public repository's pages, signed out", () => {
         return json({ detail: "A token is required." }, 401);
       return publicApi(r);
     });
-    const ownersHtml = renderPage(CodeOwnersPage, ownersPath, ownersOutcome.value, undefined, null);
+    const ownersHtml = renderTab(
+      pullRequest(),
+      CodeOwnersPage,
+      ownersPath,
+      ownersOutcome.value,
+      undefined,
+      null,
+    );
     expect(ownersHtml).toContain(
       `<a href="${signInFor(ownersPath)}">Sign in</a> <!-- -->to view code owners.`,
     );

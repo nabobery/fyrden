@@ -127,6 +127,27 @@ describe("signed-out browsing", () => {
     }
   });
 
+  it("requests only the new list when switching repository tabs", async () => {
+    const { page, close } = await stack.open();
+    try {
+      await visit(page, `${stack.origin}/${OWNER}/shown/issues`);
+      await see(page.getByRole("link", { name: "Broken shown" })).toBeVisible();
+      const requests: URL[] = [];
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === `/${OWNER}/shown/pulls.data`) requests.push(url);
+      });
+      await page
+        .getByRole("navigation", { name: "Repository" })
+        .getByRole("link", { name: "Pull requests" })
+        .click();
+      await see(page.getByRole("link", { name: "Change shown" })).toBeVisible();
+      expect(requests.map((url) => url.searchParams.get("_routes"))).toEqual(["routes/repo.pulls"]);
+    } finally {
+      await close();
+    }
+  });
+
   it("sends a signed-out visitor to sign in from a private repository, as from a missing one", async () => {
     const { page, close } = await stack.open();
     try {

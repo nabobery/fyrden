@@ -6,6 +6,7 @@ import {
   Link,
   Links,
   Meta,
+  matchPath,
   NavLink,
   Outlet,
   Scripts,
@@ -50,20 +51,18 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   return { user, apiRpcVersion, theme: themePreference(request) };
 }
 
-/**
- * The site's data is read again only on non-GET submissions to another page:
- * same-page forms, re-reads, and GET navigations change neither who is signed
- * in (signing in and out load whole pages) nor the API's version.
- */
 export function shouldRevalidate({
   currentUrl,
   nextUrl,
   formMethod,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs): boolean {
-  if (currentUrl.pathname === nextUrl.pathname) return false;
-  if (!formMethod || formMethod.toUpperCase() === "GET") return false;
-  return defaultShouldRevalidate;
+  const samePath = currentUrl.pathname === nextUrl.pathname;
+  // A failed session refresh must not discard unsaved conflict edits after a refused resolution.
+  if (samePath && matchPath("/:owner/:repo/pull/:number/conflicts", currentUrl.pathname))
+    return false;
+  if (formMethod) return formMethod !== "GET" && defaultShouldRevalidate;
+  return samePath && currentUrl.search === nextUrl.search && defaultShouldRevalidate;
 }
 
 const NAV_PROGRESS_DELAY_MS = 180;

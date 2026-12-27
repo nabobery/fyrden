@@ -17,7 +17,7 @@ import {
 } from "../app/routes/repo.issues.js";
 import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
 import { api, pathOf, repo, VIEWER } from "./helpers/pulls.js";
-import { ACTIVE_TAG, escaped, HOSTILE, renderPage } from "./helpers/render.js";
+import { ACTIVE_TAG, escaped, HOSTILE, renderPage, renderTab } from "./helpers/render.js";
 
 const params = { owner: "ada", repo: "demo", number: "7" };
 const ALL = { admin: true, maintain: true, push: true, triage: true, pull: true };
@@ -117,7 +117,7 @@ describe("the issue list", () => {
     expect(listed).not.toContain("type=");
     expect(listed).toContain("milestone=3");
     expect(data.kind).toBe("all");
-    const html = renderPage(Issues, "/ada/demo/issues", {
+    const html = renderTab(repo, Issues, "/ada/demo/issues", {
       ...data,
       issues: [
         issue({ number: 7 }),
@@ -131,8 +131,7 @@ describe("the issue list", () => {
   });
 
   it("shows hostile titles and label names as text", () => {
-    const html = renderPage(Issues, "/ada/demo/issues", {
-      repo,
+    const html = renderTab(repo, Issues, "/ada/demo/issues", {
       state: "open",
       filters: { labels: HOSTILE },
       issues: [issue({ title: HOSTILE, labels: [{ id: 1, name: HOSTILE, color: "ededed" }] })],
@@ -388,8 +387,7 @@ describe("the issue pages' forms and viewers", () => {
   });
 
   it("clears filters to the state alone", () => {
-    const html = renderPage(Issues, "/ada/demo/issues?state=closed&labels=bug", {
-      repo,
+    const html = renderTab(repo, Issues, "/ada/demo/issues?state=closed&labels=bug", {
       state: "closed",
       filters: { labels: "bug" },
       issues: [],
@@ -495,11 +493,11 @@ describe("an action's answer, in its scope only", () => {
 
   it("shows the new issue form's draft only to who wrote it", () => {
     const list = (viewer: string) =>
-      renderPage(
+      renderTab(
+        repo,
         Issues,
         "/ada/demo/issues",
         {
-          repo,
           state: "open",
           filters: {},
           issues: [],

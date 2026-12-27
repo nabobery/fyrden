@@ -127,7 +127,7 @@ describe("a page holding conflict edits, read again", () => {
     router.dispose();
   });
 
-  it("skips root revalidation on GET navigations, revalidates on cross-page POST, and fails blank instead of with an error page", async () => {
+  it("skips root revalidation on GET navigations, revalidates on submissions and reloads outside conflict edits, and fails blank instead of with an error page", async () => {
     const { state } = stack();
     state.failing = true;
     const context = new RouterContextProvider();
@@ -167,6 +167,11 @@ describe("a page holding conflict edits, read again", () => {
     expect(shouldRevalidate(args(PAGE, "/ada/demo"))).toBe(false);
     expect(shouldRevalidate(args(PAGE, "/ada/demo", "GET"))).toBe(false);
     expect(shouldRevalidate(args("/sign-out", "/", "POST"))).toBe(true);
+    const list = "/ada/demo/issues";
+    expect(shouldRevalidate(args(list, list, "POST"))).toBe(true);
+    expect(shouldRevalidate(args(list, list))).toBe(true);
+    expect(shouldRevalidate(args(list, list, "GET"))).toBe(false);
+    expect(shouldRevalidate(args(list, `${list}?state=closed`))).toBe(false);
   });
 });
 

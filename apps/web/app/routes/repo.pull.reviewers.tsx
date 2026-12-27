@@ -1,6 +1,6 @@
 import type { listRequestedReviewers, Output } from "@fyrden/api-contract";
 import { useRef } from "react";
-import { Form, useActionData, useNavigation } from "react-router";
+import { Form, useActionData, useNavigation, useOutletContext } from "react-router";
 import { ActionPanel } from "../components/action-panel.js";
 import { Message } from "../components/message.js";
 import { PullHeader } from "../components/pull-header.js";
@@ -24,15 +24,13 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const number = pullNumber(params.number);
   const api = pullApiPath(params.owner, params.repo, number);
-  const [pull, requested, repo, session] = await Promise.all([
-    apiGet<PullRequest>(context, request, api),
+  const [requested, repo, session] = await Promise.all([
     apiGet<Requested>(context, request, `${api}/requested_reviewers`),
     apiGet<Repo>(context, request, repoApiPath(params.owner, params.repo)),
     checkSession(context, request),
   ]);
   return {
     at: { owner: params.owner, repo: params.repo, number },
-    pull,
     requested,
     triage: repo.permissions?.triage === true,
     // Only an organization's repository takes team reviewers (not known from an earlier API: offered),
@@ -120,7 +118,8 @@ const DONE: Record<string, string> = {
 export default function Reviewers({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
   const busy = useNavigation().state !== "idle";
-  const { at, pull, requested, triage, teamsOf } = loaderData;
+  const pull = useOutletContext<PullRequest>();
+  const { at, requested, triage, teamsOf } = loaderData;
   const known = useRef(loaderData.viewer);
   if (loaderData.viewerKnown) known.current = loaderData.viewer;
   const viewer = known.current;

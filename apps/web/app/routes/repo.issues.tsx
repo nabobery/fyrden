@@ -1,16 +1,15 @@
 import { useRef } from "react";
-import { Form, Link, redirect, useActionData, useNavigation } from "react-router";
+import { Form, Link, redirect, useActionData, useNavigation, useOutletContext } from "react-router";
 import { FilterTabs } from "../components/filter-tabs.js";
 import { LabelChip } from "../components/label-chip.js";
 import { Pager } from "../components/pager.js";
 import { SubjectColumns, SubjectOpened } from "../components/pull-header.js";
-import { RepoHeader } from "../components/repo-header.js";
+import { RepoHeader, type RepoHeading } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { StatusBadge } from "../components/status-badge.js";
 import {
   apiCall,
   apiCallBounded,
-  apiGet,
   assertSameOrigin,
   bodyOf,
   checkSession,
@@ -28,7 +27,6 @@ import {
 } from "../lib/issues.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import { field, problemDetail, pullPage, rawField, repoApiPath } from "../lib/pulls.js";
-import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.issues";
 import "./repo.pulls.css";
 
@@ -53,8 +51,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     ...(kind === "issues" && { type: "issues" }),
     ...filters,
   });
-  const [repo, page, session] = await Promise.all([
-    apiGet<Repo>(context, request, base),
+  const [page, session] = await Promise.all([
     apiCallBounded<IssuesPage>(
       context,
       request,
@@ -64,7 +61,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   ]);
   const listed = bodyOf(page, request);
   return {
-    repo,
     state,
     kind,
     filters,
@@ -119,7 +115,8 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 export default function Issues({ loaderData }: Route.ComponentProps) {
   const failed = useActionData<typeof action>();
   const navigation = useNavigation();
-  const { repo, state, kind, filters, issues, pages, proposed } = loaderData;
+  const repo = useOutletContext<RepoHeading>();
+  const { state, kind, filters, issues, pages, proposed } = loaderData;
   // A failed session check keeps the viewer last known (its draft with it); a confirmed one is taken.
   const known = useRef(loaderData.viewer);
   if (loaderData.viewerKnown) known.current = loaderData.viewer;
@@ -243,11 +240,7 @@ export default function Issues({ loaderData }: Route.ComponentProps) {
       )}
       {viewer !== null && (
         // Keyed by the repository and who writes: another viewer's page starts empty.
-        <details
-          key={`${repo.full_name}:${viewer}`}
-          className="panel"
-          open={proposed || draft !== undefined}
-        >
+        <details key={`${base}:${viewer}`} className="panel" open={proposed || draft !== undefined}>
           <summary>New issue</summary>
           <Form method="post">
             <input type="hidden" name="viewer" value={viewer} />

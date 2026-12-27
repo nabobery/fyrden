@@ -1,5 +1,5 @@
 import type { getPullCodeOwners, Output } from "@fyrden/api-contract";
-import { Link } from "react-router";
+import { Link, useOutletContext } from "react-router";
 import { ActionPanel } from "../components/action-panel.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
@@ -31,8 +31,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const api = pullApiPath(params.owner, params.repo, number);
   const read = (query: string) =>
     apiCall<CodeOwners>(context, request, "GET", `${api}/code-owners?${query}`);
-  const [pull, first, user] = await Promise.all([
-    apiGet<PullRequest>(context, request, api),
+  const [first, user] = await Promise.all([
     read(pageQuery(url, "cursor", 30)),
     signedInUser(context, request),
   ]);
@@ -47,6 +46,8 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     owners = await read(pageQuery(new URL(url.pathname, url.origin), "cursor", 30));
     restarted = true;
   }
+  // A refusal cannot establish that the viewer still has access to the pull held by the layout.
+  if (owners.status !== 200) await apiGet<PullRequest>(context, request, api);
   const needsSignIn = owners.status === 401;
   // Closed: worked out for open pull requests only. Other refusals are shown as the API says.
   const refused =
@@ -58,7 +59,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const view = owners.status === 200 ? bodyOf(owners, request) : null;
   return {
     at: { owner: params.owner, repo: params.repo, number },
-    pull,
     view,
     needsSignIn,
     signIn: signInUrl(request),
@@ -100,7 +100,8 @@ const TOO_LARGE: Record<NonNullable<CodeOwners["reason"]>, string> = {
  * merge that needs their review is refused by the API, with why.
  */
 export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
-  const { at, pull, view, needsSignIn, signIn, refused, restarted, pages, viewer, viewerHandle } =
+  const pull = useOutletContext<PullRequest>();
+  const { at, view, needsSignIn, signIn, refused, restarted, pages, viewer, viewerHandle } =
     loaderData;
   const base = `/${encodeURIComponent(at.owner)}/${encodeURIComponent(at.repo)}`;
   return (
