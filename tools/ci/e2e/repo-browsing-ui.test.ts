@@ -61,7 +61,7 @@ beforeAll(async () => {
   );
   await writeFile(join(work, "a.txt"), "a\n");
   await writeFile(join(work, "lines.ts"), `${LINES}\n`);
-  await writeFile(join(work, "pinned.ts"), `${LINES}\n`);
+  await writeFile(join(work, "pinned.ts"), `${BLOCKS}\n`);
   await writeFile(join(work, "src", "main.ts"), "export {};\n");
   await writeFile(join(work, "big.ts"), `${BLOCKS}\n`);
   await writeFile(
@@ -379,6 +379,21 @@ describe("a file page", () => {
     await see(bar.locator("[role=status]")).toHaveText("Copied.");
     expect(await clipboard(page)).toBe(`${BLOCKS}\n`);
     await visit(page, `${R()}/blob/main/lines.ts`);
+    const raw: string[] = [];
+    await withRoute(
+      page,
+      /\/raw\//,
+      async (route) => {
+        raw.push(route.request().url());
+        await route.fulfill({ status: 401 });
+      },
+      async () => {
+        await bar.getByRole("button", { name: "Copy file" }).click();
+        await see(bar.locator("[role=status]")).toHaveText("Copied.");
+        expect(await clipboard(page)).toBe(`${LINES}\n`);
+        expect(raw).toEqual([]);
+      },
+    );
     await bar.getByLabel("Go to line").fill("30");
     await bar.getByRole("button", { name: "Go" }).click();
     await see(page).toHaveURL(`${R()}/blob/main/lines.ts?line=30#L30`);
@@ -416,9 +431,9 @@ describe("a file page", () => {
     await page.locator(".file-bar").getByRole("button", { name: "Copy file" }).click();
     const answer = await read;
     expect(new URL(answer.url()).pathname).toMatch(/\/raw\/[0-9a-f]{40}\/pinned\.ts/);
-    expect(await answer.text()).toBe(`${LINES}\n`);
+    expect(await answer.text()).toBe(`${BLOCKS}\n`);
     await see(page.locator(".file-bar [role=status]")).toHaveText("Copied.");
-    expect(await clipboard(page)).toBe(`${LINES}\n`);
+    expect(await clipboard(page)).toBe(`${BLOCKS}\n`);
   });
 
   it("uses the wide container on blob, blame and log pages", async () => {

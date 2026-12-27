@@ -283,7 +283,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
               key={`${owner}/${repo}/${ref}/${file.commit}/${path}`}
               what="file"
               write={
-                viewer === null
+                file.whole
                   ? copyText(file.text + file.finalEnding)
                   : copyRaw(rawBytesUrl(owner, repo, file.commit ?? ref, path))
               }
