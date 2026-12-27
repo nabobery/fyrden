@@ -710,6 +710,8 @@ describe("issues in the web UI", () => {
   it("highlights a known language's code, leaves others plain, and loads nothing for them", async () => {
     const path = `/repos/${handle}/${name}/issues`;
     const loaded: string[] = [];
+    const workers: string[] = [];
+    page.on("worker", (worker) => workers.push(worker.url()));
     page.on("request", (request) => loaded.push(request.url()));
     // Unknown fences only: the highlighter is never asked for.
     const plain = await stack.rest<{ number: number }>("POST", path, {
@@ -728,6 +730,8 @@ describe("issues in the web UI", () => {
     await visit(page, `${stack.origin}/${handle}/${name}/issues/${known.number}`);
     const highlighted = page.locator(".markdown pre.highlights code.language-ts");
     await see(highlighted.locator("span").first()).toBeVisible();
+    expect(workers.length).toBeGreaterThan(0);
+    await see(highlighted.locator("span[style*='--diffs-token-light']").first()).toBeVisible();
     expect(await highlighted.textContent()).toBe(`${code}\n`);
     await see(page.locator(".markdown pre code.language-nope span")).toHaveCount(0);
     expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();

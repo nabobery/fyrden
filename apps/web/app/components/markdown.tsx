@@ -1,33 +1,28 @@
 import { useEffect, useRef, useState } from "react";
+import { useParams } from "react-router";
 import { fenceLanguage } from "../lib/highlight-languages.js";
 import type { MarkdownPlace } from "../lib/markdown-place.js";
-import { drawDiagrams } from "../lib/mermaid.client.js";
 import "./markdown.css";
 
-/**
- * Markdown, rendered in the browser: the server never parses it (Markdown
- * is costly to render, and the server's CPU budget is small), so a page
- * shows the source as plain text, whitespace kept, until it is hydrated;
- * then the renderer (`lib/markdown.client.ts`, loaded on demand and never
- * in the server build) turns it into safe HTML: raw HTML escaped, only safe
- * link protocols, and with `at` a README's links into the repository. Its Mermaid code blocks are then
- * drawn (`lib/mermaid.client.ts`, which loads Mermaid only when there is a
- * diagram), and its code blocks fenced with a language the highlighter
- * knows highlighted (`lib/highlight.client.ts`, loaded only when there is
- * such a block).
- */
 export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | undefined }) {
-  const [html, setHtml] = useState<string | null>(null);
+  const [rendered, setRendered] = useState<{ scope: string; html: string } | null>(null);
+  const [highlighting, setHighlighting] = useState<{
+    html: string;
+    blocks: Element[];
+    Highlight: typeof import("../lib/highlight.client.js").Highlight;
+  } | null>(null);
   const [drawnFor, setDrawnFor] = useState<string | null>(null);
-  const drawn = html !== null && drawnFor === html;
   const ref = useRef<HTMLDivElement>(null);
   const base = at?.base;
   const gitRef = at?.ref;
   const dir = at?.dir;
   const rawImages = at?.rawImages;
+  const { owner, repo, number } = useParams();
+  const scope = JSON.stringify([owner, repo, number, base, gitRef, dir, rawImages]);
+  const html = rendered?.scope === scope ? rendered.html : null;
+  const drawn = html !== null && drawnFor === html;
   useEffect(() => {
     let live = true;
-    setHtml(null);
     void import("../lib/markdown.client.js")
       .then(({ renderMarkdown }) => {
         const place =
@@ -39,13 +34,15 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
                 ...(rawImages !== undefined && { rawImages }),
               }
             : undefined;
-        if (live) setHtml(renderMarkdown(source, place));
+        if (live) setRendered({ scope, html: renderMarkdown(source, place) });
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setRendered(null);
+      });
     return () => {
       live = false;
     };
-  }, [source, base, gitRef, dir, rawImages]);
+  }, [source, base, gitRef, dir, rawImages, scope]);
   useEffect(() => {
     if (html === null) return;
     const blocks = [...(ref.current?.querySelectorAll("pre > code.language-mermaid") ?? [])];
@@ -54,7 +51,8 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
       return;
     }
     let cancelled = false;
-    void drawDiagrams(blocks, () => cancelled)
+    void import("../lib/mermaid.client.js")
+      .then(({ drawDiagrams }) => (cancelled ? undefined : drawDiagrams(blocks, () => cancelled)))
       .catch(() => undefined)
       .then(() => cancelled || setDrawnFor(html));
     return () => {
@@ -90,14 +88,22 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
     };
   }, [html, drawn]);
   useEffect(() => {
-    if (html === null) return;
+    if (html === null) {
+      setHighlighting(null);
+      return;
+    }
     const blocks = [...(ref.current?.querySelectorAll("pre > code") ?? [])].filter(
       (code) => fenceLanguage(code.className) !== null,
     );
-    if (blocks.length === 0) return;
+    if (blocks.length === 0) {
+      setHighlighting(null);
+      return;
+    }
     let cancelled = false;
     void import("../lib/highlight.client.js")
-      .then(({ highlightBlocks }) => highlightBlocks(blocks, () => cancelled))
+      .then(({ Highlight }) => {
+        if (!cancelled) setHighlighting({ html, blocks, Highlight });
+      })
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -118,8 +124,13 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
         </pre>
       </div>
     );
-  // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by micromark with raw HTML escaped and unsafe URLs dropped.
-  return <div ref={ref} className="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <>
+      {/* biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by micromark with raw HTML escaped and unsafe URLs dropped. */}
+      <div ref={ref} className="markdown" dangerouslySetInnerHTML={{ __html: html }} />
+      {highlighting?.html === html && <highlighting.Highlight blocks={highlighting.blocks} />}
+    </>
+  );
 }
 
 function markScrolling(

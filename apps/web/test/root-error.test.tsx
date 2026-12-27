@@ -125,6 +125,14 @@ describe("the error page", () => {
     const sheetIndex = html.indexOf('<link rel="stylesheet"');
     expect(layerIndex).toBeGreaterThan(-1);
     expect(sheetIndex).toBeGreaterThan(layerIndex);
+    const fonts = html.match(/<link[^>]+as="font"[^>]*>/g);
+    expect(fonts).toHaveLength(2);
+    for (const font of fonts ?? []) {
+      expect(font).toContain('rel="preload"');
+      expect(font).toContain('type="font/woff2"');
+      expect(font).toContain('crossorigin="anonymous"');
+      expect(font).toContain("-latin-wght-normal.woff2");
+    }
     expect(html).toContain('<header class="site">');
     expect(html).toContain('class="brand"');
     expect(html).toContain('class="site-sign-in"');

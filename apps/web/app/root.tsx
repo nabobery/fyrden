@@ -18,6 +18,8 @@ import {
 import type { Route } from "./+types/root";
 import "@fontsource-variable/schibsted-grotesk/wght.css";
 import "@fontsource-variable/geist-mono/wght.css";
+import monoUrl from "@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url";
+import sansUrl from "@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2?url";
 import "./app.css";
 import { AccountMenu } from "./components/account-menu.js";
 import { CommandPalette } from "./components/command-palette.js";
@@ -234,9 +236,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" data-theme={mode === "system" ? undefined : mode}>
       <head>
+        <style>{"@layer tokens, base, components, routes;"}</style>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <style>{"@layer tokens, base, components, routes;"}</style>
+        <link rel="preload" href={sansUrl} as="font" type="font/woff2" crossOrigin="anonymous" />
+        <link rel="preload" href={monoUrl} as="font" type="font/woff2" crossOrigin="anonymous" />
         <Meta />
         <Links />
       </head>
