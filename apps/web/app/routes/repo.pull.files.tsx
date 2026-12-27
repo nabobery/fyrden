@@ -193,8 +193,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     pages: pageLinks(url, "cursor", page.next_cursor),
     threads,
     threadPages: pageLinks(url, "comments", next),
-    diffStyle:
-      url.searchParams.get("style") === "split" ? ("split" as const) : ("unified" as const),
   };
 }
 
@@ -295,7 +293,10 @@ export async function action({
   }
 }
 
-/** Loads the patches of the page `cursor` names, once the page is in the browser. */
+function loadedPatches(patches: PagePatches["patches"]): Patches {
+  return { state: "loaded", byName: new Map(patches.map((p) => [p.filename, p.patch])) };
+}
+
 function usePatches(
   page: string,
   cursor: string | null,
@@ -305,20 +306,17 @@ function usePatches(
 ): Patches {
   const comparison = `${page} ${cursor ?? ""} ${mergeBaseSha}..${headSha}`;
   const [read, setRead] = useState<{ of: string; patches: Patches } | null>(null);
+  const inline = useMemo(
+    () => (inlinePatches == null ? null : loadedPatches(inlinePatches)),
+    [inlinePatches],
+  );
   useEffect(() => {
-    if (inlinePatches != null) {
-      setRead({
-        of: comparison,
-        patches: {
-          state: "loaded",
-          byName: new Map(inlinePatches.map((p) => [p.filename, p.patch])),
-        },
-      });
-      return;
-    }
     setRead(null);
+    if (inline !== null) return;
     const controller = new AbortController();
-    const settle = (patches: Patches) => setRead({ of: comparison, patches });
+    const settle = (patches: Patches) => {
+      if (!controller.signal.aborted) setRead({ of: comparison, patches });
+    };
     const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
     fetch(`${page}/files/patches${query}`, {
       headers: { Accept: "application/json" },
@@ -331,16 +329,12 @@ function usePatches(
         // The first page follows the branches: a push to either since this page loaded
         // compares other commits, whose changes are not the ones listed.
         if (!sameComparison(body, { headSha, mergeBaseSha })) return settle({ state: "stale" });
-        settle({
-          state: "loaded",
-          byName: new Map(body.patches.map((p) => [p.filename, p.patch])),
-        });
+        settle(loadedPatches(body.patches));
       })
-      .catch(() => {
-        if (!controller.signal.aborted) settle({ state: "failed" });
-      });
+      .catch(() => settle({ state: "failed" }));
     return () => controller.abort();
-  }, [page, cursor, headSha, mergeBaseSha, comparison, inlinePatches]);
+  }, [page, cursor, headSha, mergeBaseSha, comparison, inline]);
+  if (inline !== null) return inline;
   // Patches of the comparison shown before are never drawn, or cached, as this one's.
   return read?.of === comparison ? read.patches : { state: "loading" };
 }
@@ -479,7 +473,7 @@ function FileSection({
           onPick={onPick}
         />
       </section>
-      {patch !== null && (
+      {drawn && (
         <details className="patch-alternative">
           <summary>Changes as plain text</summary>
           <pre className="patch-text">{patch}</pre>

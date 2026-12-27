@@ -126,7 +126,6 @@ describe("the files page", () => {
     });
     expect([data.headSha, data.mergeBaseSha]).toEqual([HEAD, BASE]);
     expect(data.threads.map((t) => [t.id, t.comments.map((c) => c.id)])).toEqual([[1, [1, 2]]]);
-    expect(data.diffStyle).toBe("split");
     expect(data.pages.next).toBe("/ada/demo/pull/7/files?cursor=n2&style=split");
     expect(data.inlinePatches).toEqual([
       { filename: "b.bin", patch: null },
@@ -135,6 +134,8 @@ describe("the files page", () => {
     ]);
     const html = renderPage(PullFiles, "/ada/demo/pull/7/files?cursor=c1&style=split", data);
     expect(html.match(/class="plain-diff"/g)).toHaveLength(1);
+    expect(html).toMatch(/<a [^>]*aria-current="page"[^>]*>Split<\/a>/);
+    expect(html).not.toContain("Loading changes");
     expect(html).not.toContain('class="patch-alternative"');
     expect(html).not.toContain("@@ -8 +8 @@");
   });
@@ -447,7 +448,6 @@ describe("the files page", () => {
       pages: { next: null, first: null },
       threads: [],
       threadPages: { next: null, first: null },
-      diffStyle: "unified",
     });
     expect(html).toContain(`name="commit_id" value="${old}"`);
     expect(html).not.toContain(`name="commit_id" value="${HEAD}"`);
@@ -518,7 +518,6 @@ describe("the files page", () => {
       pages: { next: null, first: null },
       threads: thread,
       threadPages: { next: null, first: null },
-      diffStyle: "unified",
     });
     expect(html).not.toMatch(ACTIVE_TAG);
     expect(html).toContain(escaped(HOSTILE));
@@ -544,7 +543,6 @@ describe("the files' totals", () => {
       pages: { next: null, first: null },
       threads: [],
       threadPages: { next: null, first: null },
-      diffStyle: "unified",
     });
     const summary = /<p class="files-summary">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
     return summary
@@ -599,7 +597,6 @@ describe("a file named only by whitespace", () => {
       pages: { next: null, first: null },
       threads: [],
       threadPages: { next: null, first: null },
-      diffStyle: "unified",
     });
 
   it("is named escaped in the index and its heading, as its path does", () => {
@@ -723,7 +720,6 @@ describe("the files page as served", () => {
       pages: { next: null, first: null },
       threads: [],
       threadPages: { next: null, first: null },
-      diffStyle: "unified",
       ...extra,
     });
 
@@ -978,7 +974,6 @@ describe("diff comments", () => {
           pages: { next: null, first: null },
           threads: [],
           threadPages: { next: null, first: null },
-          diffStyle: "unified",
         },
         answer,
       ).replaceAll("<!-- -->", "");
@@ -1103,7 +1098,6 @@ describe("the files page's forms", () => {
       pages: { next: null, first: null },
       threads,
       threadPages: { next: null, first: null },
-      diffStyle: "unified",
     });
     expect(thread).toContain("first");
     const forms = thread.match(/<form[\s\S]*?<\/form>/g) ?? [];
