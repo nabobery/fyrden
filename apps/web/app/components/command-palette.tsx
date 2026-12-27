@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useParams } from "react-router";
 import { isPaletteKey, type PalettePlace } from "../lib/command-palette.js";
 import { CommandIcon } from "./icons.js";
@@ -12,23 +12,21 @@ export function CommandPalette() {
   const { pathname, search } = useLocation();
   const [apple, setApple] = useState<boolean | null>(null);
   const [Dialog, setDialog] = useState<Dialog | null>(null);
-  const [place, setPlace] = useState<(PalettePlace & { id: number }) | null>(null);
-  const dismiss = useCallback(() => setPlace(null), []);
+  const nextId = useRef(0);
+  const [place, setPlace] = useState<(PalettePlace & { id: number; dismiss: () => void }) | null>(
+    null,
+  );
   const open = useCallback(() => {
     if (document.querySelector("dialog[open]")) return;
     const fileFinder = document.querySelector("[data-file-finder-opener]") !== null;
-    setPlace((previous) => ({
-      id: (previous?.id ?? 0) + 1,
-      owner,
-      repo,
-      org,
-      fileFinder,
-    }));
+    const id = ++nextId.current;
+    const dismiss = () => setPlace((current) => (current?.id === id ? null : current));
+    setPlace({ id, dismiss, owner, repo, org, fileFinder });
     if (!Dialog)
       void import("./palette-dialog.js")
         .then(({ PaletteDialog }) => setDialog(() => PaletteDialog))
         .catch(dismiss);
-  }, [owner, repo, org, Dialog, dismiss]);
+  }, [owner, repo, org, Dialog]);
   useEffect(() => {
     const onThis = onApple();
     const onKey = (event: KeyboardEvent) => {
@@ -37,13 +35,13 @@ export function CommandPalette() {
       if (other && !other.matches(".command-palette")) return;
       event.preventDefault();
       if (other instanceof HTMLDialogElement) other.close();
-      else if (place && !Dialog) dismiss();
+      else if (place && !Dialog) place.dismiss();
       else open();
     };
     document.addEventListener("keydown", onKey);
     setApple(onThis);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, place, Dialog, dismiss]);
+  }, [open, place, Dialog]);
   const at = pathname + search;
   const [shownAt, setShownAt] = useState(at);
   if (shownAt !== at) {
@@ -69,7 +67,7 @@ export function CommandPalette() {
         </button>
       </form>
 
-      {place && Dialog && <Dialog key={place.id} place={place} dismiss={dismiss} />}
+      {place && Dialog && <Dialog key={place.id} place={place} dismiss={place.dismiss} />}
     </>
   );
 }

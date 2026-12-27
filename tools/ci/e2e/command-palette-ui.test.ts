@@ -102,6 +102,25 @@ describe("the command palette", () => {
     await see(box()).toHaveValue("");
   });
 
+  it("keeps a reopened palette when the previous dialog delivers its close event", async () => {
+    await visit(page, `${stack.origin}/`);
+    await openByKey();
+    await box().fill("old query");
+    await dialog().evaluate((previous) => {
+      const doc = previous.ownerDocument;
+      previous.close();
+      const apple = /Mac|iPhone|iPad/.test(navigator.platform);
+      doc.dispatchEvent(
+        new doc.defaultView.KeyboardEvent("keydown", { key: "k", ctrlKey: !apple, metaKey: apple }),
+      );
+      previous.dispatchEvent(new Event("close"));
+    });
+    await see(box()).toBeFocused();
+    await see(box()).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await see(dialog()).toHaveCount(0);
+  });
+
   it("closes on a press outside it", async () => {
     await visit(page, `${stack.origin}/`);
     await opener().click();
