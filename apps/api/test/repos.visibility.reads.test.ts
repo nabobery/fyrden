@@ -6,8 +6,9 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { registry } from "@fyrden/api-contract";
 import { uniqueId } from "@fyrden/testing";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import { RepoBrowse } from "../src/do/repo/browse.js";
 import { lsRefsHooks } from "../src/git/advertise.js";
 import { fetchPlanHooks } from "../src/git/fetch/plan.js";
 import { actorHooks } from "../src/repos/actors.js";
@@ -202,7 +203,11 @@ function rejecting(...methods: string[]) {
 }
 
 /** A request to the app with `overrides` on its env: its status, headers and body as text. */
-async function call(url: string, init: RequestInit, overrides: Partial<Env> = {}) {
+async function call(
+  url: string,
+  init: RequestInit,
+  overrides: Partial<Env> & { FYRDEN_ANONYMOUS_READS?: "on" } = {},
+) {
   const ctx = createExecutionContext();
   const res = await createApp().fetch(
     new Request(`https://fyrden.test${url}`, init),
@@ -418,6 +423,62 @@ describe("repository reads in the access check", () => {
       expect(calls).toEqual(["readerOf", "visibilityState"]);
     },
   );
+
+  it.each(["anonymous", "signed-in", "collaborator"])(
+    "reports a failed contents read once for %s callers",
+    async (caller) => {
+      if (caller === "collaborator") {
+        const added = await api("PUT", `${path}/collaborators/${stranger.handle}`, owner.token, {
+          permission: "pull",
+        });
+        expect(added.status).toBeLessThan(300);
+      }
+      const calls: string[] = [];
+      const REPO = rerouted((key, method) => (...args) => {
+        calls.push(key);
+        return method(...args);
+      });
+      const read = vi
+        .spyOn(RepoBrowse.prototype, "resolveTree")
+        .mockRejectedValueOnce(new Error("storage unavailable"));
+      try {
+        const init =
+          caller === "anonymous"
+            ? { headers: { "CF-Connecting-IP": clientIp } }
+            : bearer(stranger.token);
+        const answer = await call(`/api${path}/contents/a.txt`, init, {
+          REPO,
+          FYRDEN_ANONYMOUS_READS: "on",
+        });
+        expect(read).toHaveBeenCalledOnce();
+        expect(answer.status).toBe(500);
+        expect(answer.text).not.toContain("storage unavailable");
+        expect(calls).toEqual(
+          caller === "collaborator" ? ["readerOf"] : ["readerOf", "visibilityState"],
+        );
+      } finally {
+        read.mockRestore();
+      }
+    },
+  );
+
+  it("conceals a failed contents read after the repository becomes private", async () => {
+    const flip = flippedAfterAccessCheck();
+    const read = vi
+      .spyOn(RepoBrowse.prototype, "resolveTree")
+      .mockRejectedValueOnce(new Error("storage unavailable"));
+    try {
+      const answer = await call(`/api${path}/contents/a.txt`, bearer(stranger.token), {
+        REPO: flip.REPO,
+      });
+      expect(read).toHaveBeenCalledOnce();
+      expect(flip.flipped()).toBe(true);
+      expect(answer.status).toBe(404);
+      expect(answer.text).not.toContain("storage unavailable");
+    } finally {
+      read.mockRestore();
+    }
+  });
 
   it("uses the ordinary read after an older object returns only the public generation", async () => {
     const calls: string[] = [];

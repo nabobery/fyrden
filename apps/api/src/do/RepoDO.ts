@@ -519,7 +519,9 @@ export type RepoReadResult = {
   [K in ReadMethod]: { method: K; value: Awaited<ReturnType<RepoDO[K]>> };
 }[ReadMethod];
 
-export type RepoReader = ({ role: RepoRole } | { publicGen: number }) & { read?: RepoReadResult };
+export type RepoReader = ({ role: RepoRole } | { publicGen: number }) & {
+  read?: RepoReadResult | { error: Error };
+};
 
 /** One repository: refs, packs, its events and audit log. Keyed by the immutable repo id. */
 export class RepoDO extends MigratingDO {
@@ -1695,7 +1697,9 @@ export class RepoDO extends MigratingDO {
         reader = { publicGen };
       }
       if (!request) return reader;
-      const read = await this.#readFor(request);
+      const read = await this.#readFor(request).catch((error: unknown) => ({
+        error: error instanceof Error ? error : new Error("Repository read failed"),
+      }));
       if ("publicGen" in reader && reader.publicGen !== this.#publicGeneration()) return null;
       return { ...reader, read };
     });

@@ -1222,7 +1222,7 @@ export async function authorizeWithRole(
   const purpose = PERMISSIONS[permission].writes ? "write" : "read";
   const asPublic = purpose === "read" ? options.publicRead : undefined;
   const publicGens: number[] = [];
-  let read: RepoReadResult | undefined;
+  let read: RepoReader["read"];
   const request =
     !options.read || auth.ceilingIds?.length || !allowedWithRole(auth, repo, permission, "read")
       ? undefined
@@ -1261,6 +1261,7 @@ export async function authorizeWithRole(
   }
   for (const gen of publicGens) asPublic?.admit(repo.id, gen);
   chargeRepositoryOwner(repo.ownerId);
+  if (read && "error" in read) throw read.error;
   return { allowed: true, role: heldRole, ...(read && { read }) };
 }
 
