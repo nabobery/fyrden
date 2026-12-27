@@ -539,6 +539,8 @@ describe("the caller's own reactions to a pull request read alone", () => {
           return (name: string) =>
             new Proxy(target.getByName(name), {
               get(inner, key) {
+                if (key === "readerOf")
+                  return (id: string, owner: string) => inner.readerOf(id, owner);
                 if (key === "getPull") return (n: number) => inner.getPull(n);
                 // The stub's own RPC methods, unbound (binding one loses its call).
                 return Reflect.get(inner, key);

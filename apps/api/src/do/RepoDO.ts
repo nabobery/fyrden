@@ -510,6 +510,17 @@ const SYNC_PENDING = {
     "The directory has not caught up with the repository's visibility. Send the change again, with a new key, to finish it.",
 } as const;
 
+type ReadMethod =
+  "browseContents" | "browseReadme" | "listPulls" | "getPull" | "listSubjects" | "getSubject";
+export type RepoRead = {
+  [K in ReadMethod]: { method: K; args: Parameters<RepoDO[K]> };
+}[ReadMethod];
+export type RepoReadResult = {
+  [K in ReadMethod]: { method: K; value: Awaited<ReturnType<RepoDO[K]>> };
+}[ReadMethod];
+
+export type RepoReader = ({ role: RepoRole } | { publicGen: number }) & { read?: RepoReadResult };
+
 /** One repository: refs, packs, its events and audit log. Keyed by the immutable repo id. */
 export class RepoDO extends MigratingDO {
   static readonly schema = repoSchema;
@@ -1670,18 +1681,47 @@ export class RepoDO extends MigratingDO {
   readerOf(
     principalId: string,
     directoryOwner?: string,
-  ): Promise<{ readonly role: RepoRole } | { readonly publicGen: number } | null> {
+    request?: RepoRead,
+  ): Promise<RepoReader | null> {
     return this.#measured("readerOf", async () => {
-      // The public reader holds no role: no snapshot is pulled for it.
       const role = isPublicReader(principalId)
         ? null
         : await this.acl.roleOf(principalId, "read", directoryOwner);
-      if (role !== null) return { role };
-      if (this.#refusesReads()) return null;
-      await this.checkEpoch();
-      const state = this.events.visibilityState();
-      return this.#readsPublicly() && state ? { publicGen: state.gen } : null;
+      let reader: RepoReader;
+      if (role !== null) reader = { role };
+      else {
+        const publicGen = this.#publicGeneration();
+        if (publicGen === null) return null;
+        reader = { publicGen };
+      }
+      if (!request) return reader;
+      const read = await this.#readFor(request);
+      if ("publicGen" in reader && reader.publicGen !== this.#publicGeneration()) return null;
+      return { ...reader, read };
     });
+  }
+
+  async #readFor(request: RepoRead): Promise<RepoReadResult> {
+    switch (request.method) {
+      case "browseContents":
+        return {
+          method: request.method,
+          value: await this.#withBrowse((b) => contents(b, ...request.args)),
+        };
+      case "browseReadme":
+        return {
+          method: request.method,
+          value: await this.#withBrowse((b) => readme(b, ...request.args)),
+        };
+      case "listPulls":
+        return { method: request.method, value: this.#listPulls(...request.args) };
+      case "getPull":
+        return { method: request.method, value: this.#getPull(...request.args) };
+      case "listSubjects":
+        return { method: request.method, value: this.#listSubjects(...request.args) };
+      case "getSubject":
+        return { method: request.method, value: this.#getSubject(...request.args) };
+    }
   }
 
   /** The repository's visibility and its change count; `gone`, or `not_ready` before its identity is recorded. */
@@ -2076,12 +2116,14 @@ export class RepoDO extends MigratingDO {
 
   /** The repository's pull requests, newest first, below `before` (a number) when given. */
   listPulls(state: PullRecord["state"] | "all", before: number | undefined, limit: number) {
-    return this.#measured("listPulls", () => {
-      if (this.#refusesReads()) return null;
-      const pulls = this.pulls.list(state, before, limit);
-      const metas = this.subjectMeta.ofMany(pulls);
-      return pulls.map((p) => this.#viewed(p, metas.get(p.number)));
-    });
+    return this.#measured("listPulls", () => this.#listPulls(state, before, limit));
+  }
+
+  #listPulls(state: PullRecord["state"] | "all", before: number | undefined, limit: number) {
+    if (this.#refusesReads()) return null;
+    const pulls = this.pulls.list(state, before, limit);
+    const metas = this.subjectMeta.ofMany(pulls);
+    return pulls.map((p) => this.#viewed(p, metas.get(p.number)));
   }
 
   /** A pull request with whether it merges, as far as that is known now, and its labels, assignees and milestone. */
@@ -2095,26 +2137,26 @@ export class RepoDO extends MigratingDO {
   /** One pull request; undefined when there is none with that number. */
   /** With `viewer`, that principal's own reactions to it too (an earlier object leaves them out). */
   getPull(number: number, viewer?: string) {
-    return this.#measured("getPull", () => {
-      if (this.#refusesReads()) return null;
-      const pull = this.pulls.get(number);
-      if (!pull) return undefined;
-      const shown = this.#viewed(pull);
-      const viewed =
-        viewer === undefined
-          ? shown
-          : {
-              ...shown,
-              meta: {
-                ...shown.meta,
-                viewerReactions:
-                  this.reactions.ownOf("subject", [number], viewer).get(number) ?? [],
-              },
-            };
-      // Asked for and not known: worked out (a pull request from before results were kept).
-      if (viewed.mergeable === null) this.mergeability.request(pull);
-      return viewed;
-    });
+    return this.#measured("getPull", () => this.#getPull(number, viewer));
+  }
+
+  #getPull(number: number, viewer?: string) {
+    if (this.#refusesReads()) return null;
+    const pull = this.pulls.get(number);
+    if (!pull) return undefined;
+    const shown = this.#viewed(pull);
+    const viewed =
+      viewer === undefined
+        ? shown
+        : {
+            ...shown,
+            meta: {
+              ...shown.meta,
+              viewerReactions: this.reactions.ownOf("subject", [number], viewer).get(number) ?? [],
+            },
+          };
+    if (viewed.mergeable === null) this.mergeability.request(pull);
+    return viewed;
   }
 
   createPull(input: Omit<OpenPull, "baseSha" | "headSha">, actor: RefActor): Promise<PullOpened> {
@@ -2523,23 +2565,27 @@ export class RepoDO extends MigratingDO {
 
   /** A page of the issues and pull requests of `query.kinds` (see `RepoIssues.list`); null when gone. */
   listSubjects(query: SubjectQuery) {
-    return this.#measured("listSubjects", () =>
-      this.#refusesReads() ? null : this.issues.list(query),
-    );
+    return this.#measured("listSubjects", () => this.#listSubjects(query));
+  }
+
+  #listSubjects(query: SubjectQuery) {
+    return this.#refusesReads() ? null : this.issues.list(query);
   }
 
   /** The issue or pull request numbered `number`, of `kinds`; null when gone, undefined for none. */
   /** With `viewer`, that principal's own reactions to it too. */
   getSubject(number: number, kinds: readonly SubjectKind[], viewer?: string) {
-    return this.#measured("getSubject", (): Subject | null | undefined => {
-      if (this.#refusesReads()) return null;
-      const kind = this.issues.kindOf(number);
-      if (!kind || !kinds.includes(kind)) return undefined;
-      const subject = this.#subject(number, kind);
-      if (!subject || viewer === undefined) return subject;
-      const own = this.reactions.ownOf("subject", [number], viewer).get(number) ?? [];
-      return { ...subject, meta: { ...subject.meta, viewerReactions: own } } as Subject;
-    });
+    return this.#measured("getSubject", () => this.#getSubject(number, kinds, viewer));
+  }
+
+  #getSubject(number: number, kinds: readonly SubjectKind[], viewer?: string) {
+    if (this.#refusesReads()) return null;
+    const kind = this.issues.kindOf(number);
+    if (!kind || !kinds.includes(kind)) return undefined;
+    const subject = this.#subject(number, kind);
+    if (!subject || viewer === undefined) return subject;
+    const own = this.reactions.ownOf("subject", [number], viewer).get(number) ?? [];
+    return { ...subject, meta: { ...subject.meta, viewerReactions: own } } as Subject;
   }
 
   #subject(number: number, kind: SubjectKind): Subject | undefined {
@@ -4355,18 +4401,23 @@ export class RepoDO extends MigratingDO {
     use: (browse: RepoBrowse) => R | Promise<R>,
     policy?: Partial<BrowsePolicy>,
   ): Promise<R> {
+    return this.#measured(method, () => this.#withBrowse(use, policy));
+  }
+
+  async #withBrowse<R>(
+    use: (browse: RepoBrowse) => R | Promise<R>,
+    policy?: Partial<BrowsePolicy>,
+  ): Promise<R> {
     const browse = new RepoBrowse({
       git: this.git,
       memoryBlocks: this.#memoryBlocks(),
       ...(policy && { policy }),
     });
-    return this.#measured(method, async () => {
-      try {
-        return await use(browse);
-      } finally {
-        browse.close();
-      }
-    });
+    try {
+      return await use(browse);
+    } finally {
+      browse.close();
+    }
   }
 
   /** The repository's branches after `after`, by name. */

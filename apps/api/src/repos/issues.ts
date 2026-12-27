@@ -12,7 +12,12 @@ import type {
 } from "@fyrden/api-contract";
 import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import { viewerOf } from "../anonymous/reader.js";
-import type { SubjectBoundary, SubjectFilter, SubjectKind } from "../do/repo/issues.js";
+import type {
+  SubjectBoundary,
+  SubjectFilter,
+  SubjectKind,
+  SubjectQuery,
+} from "../do/repo/issues.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { decodeBytesCursor, encodeBytesCursor, invalidCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
@@ -228,8 +233,35 @@ export async function listIssuesOperation(
   ctx: OpContext,
   input: Input<typeof listIssues>,
 ): Promise<Output<typeof listIssues>> {
-  const { entry, kinds } = await subjectAccess(ctx, input.owner, input.repo, "read");
   const type = input.type ?? "both";
+  const query = (kinds: SubjectKind[]): SubjectQuery => ({
+    kinds: kinds.filter(
+      (kind) => type === "both" || (type === "issues" ? kind === "issue" : kind === "pull"),
+    ),
+    state: input.state,
+    sort: input.sort,
+    direction: input.direction,
+    after: null,
+    limit: input.per_page,
+  });
+  const unfiltered = [
+    input.cursor,
+    input.labels,
+    input.label_ids,
+    input.assignee,
+    input.milestone,
+    input.creator,
+  ].every((value) => value === undefined);
+  const { entry, kinds, read } = await subjectAccess(
+    ctx,
+    input.owner,
+    input.repo,
+    "read",
+    (kinds) => {
+      const page = query(kinds);
+      return unfiltered && page.kinds.length ? { method: "listSubjects", args: [page] } : undefined;
+    },
+  );
   const filtering = await listingFilter(ctx, input);
   const context: ListingContext = {
     ...input,
@@ -238,20 +270,17 @@ export async function listIssuesOperation(
     filters: filtering.key,
   };
   const after = decodeListingCursor(input.cursor, context);
-  const wanted = kinds.filter(
-    (kind) => type === "both" || (type === "issues" ? kind === "issue" : kind === "pull"),
-  );
-  const filter = filtering.filter;
-  if (wanted.length === 0 || filter === null) return { issues: [], next_cursor: null };
-  const listing = await repo(ctx, entry, "listSubjects").listSubjects({
-    kinds: wanted,
-    state: input.state,
-    sort: input.sort,
-    direction: input.direction,
-    after,
-    limit: input.per_page,
-    filter,
-  });
+  const pageQuery = query(kinds);
+  if (pageQuery.kinds.length === 0 || filtering.filter === null)
+    return { issues: [], next_cursor: null };
+  const listing =
+    read?.method === "listSubjects"
+      ? read.value
+      : await repo(ctx, entry, "listSubjects").listSubjects({
+          ...pageQuery,
+          after,
+          filter: filtering.filter,
+        });
   if (listing === null) throw failure(entry, "repo_not_found");
   const page = pageOf(
     listing.subjects,
@@ -276,12 +305,18 @@ export async function getIssueOperation(
   ctx: OpContext,
   input: Input<typeof getIssue>,
 ): Promise<Output<typeof getIssue>> {
-  const { entry, kinds } = await subjectAccess(ctx, input.owner, input.repo, "read");
-  const subject = await repo(ctx, entry, "getSubject").getSubject(
-    input.issue_number,
-    kinds,
-    viewerOf(ctx.auth),
+  const viewer = viewerOf(ctx.auth);
+  const { entry, kinds, read } = await subjectAccess(
+    ctx,
+    input.owner,
+    input.repo,
+    "read",
+    (kinds) => ({ method: "getSubject", args: [input.issue_number, kinds, viewer] }),
   );
+  const subject =
+    read?.method === "getSubject"
+      ? read.value
+      : await repo(ctx, entry, "getSubject").getSubject(input.issue_number, kinds, viewer);
   if (subject === null) throw failure(entry, "repo_not_found");
   if (!subject) throw subjectNotFound(input.issue_number);
   return withActors<Output<typeof getIssue>>(ctx, subjectOutput(subject, kinds));

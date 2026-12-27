@@ -15,6 +15,7 @@ import {
 import { isPublicReader } from "../anonymous/reader.js";
 import { AUTHORITY_HOLDS, authorityParams, type CallerAuthority } from "../auth/authority.js";
 import { chargeRepositoryOwner } from "../costs/payer.js";
+import type { RepoRead, RepoReader, RepoReadResult } from "../do/RepoDO.js";
 import { OperationError } from "../ops/execute.js";
 import { clock } from "../services.js";
 import type { PublicReads } from "./public-reads.js";
@@ -1202,7 +1203,8 @@ export async function ownListable(
  * (`asPublicReader`), whose role is never looked up, so only this way.
  */
 export type AuthorizationResult =
-  { readonly allowed: false } | { readonly allowed: true; readonly role: RepoRole | null };
+  | { readonly allowed: false }
+  | { readonly allowed: true; readonly role: RepoRole | null; readonly read?: RepoReadResult };
 
 export async function authorizeWithRole(
   env: Env,
@@ -1210,13 +1212,21 @@ export async function authorizeWithRole(
   repo: Pick<RepoEntry, "id" | "ownerId">,
   permission: RepoPermission,
   metrics?: Metrics,
-  options: { readonly publicRead?: PublicReads | undefined } = {},
+  options: {
+    readonly publicRead?: PublicReads | undefined;
+    readonly read?: RepoRead | undefined;
+  } = {},
 ): Promise<AuthorizationResult> {
   // The token's limits need no call: no role widens them.
   if (!allowedWithRole(auth, repo, permission, "admin")) return { allowed: false };
   const purpose = PERMISSIONS[permission].writes ? "write" : "read";
   const asPublic = purpose === "read" ? options.publicRead : undefined;
   const publicGens: number[] = [];
+  let read: RepoReadResult | undefined;
+  const request =
+    !options.read || auth.ceilingIds?.length || !allowedWithRole(auth, repo, permission, "read")
+      ? undefined
+      : options.read;
   let heldRole: RepoRole | null = "admin";
   const narrowRole = (role: RepoRole | null) => {
     if (role === null) heldRole = null;
@@ -1229,7 +1239,8 @@ export async function authorizeWithRole(
       narrowRole(role);
       return role;
     }
-    const reader = await readerOf(env, repo, principalId, metrics);
+    const reader = await readerOf(env, repo, principalId, metrics, request);
+    read = reader?.read;
     if (reader === null) {
       narrowRole(null);
       return null;
@@ -1250,7 +1261,7 @@ export async function authorizeWithRole(
   }
   for (const gen of publicGens) asPublic?.admit(repo.id, gen);
   chargeRepositoryOwner(repo.ownerId);
-  return { allowed: true, role: heldRole };
+  return { allowed: true, role: heldRole, ...(read && { read }) };
 }
 
 export async function authorize(
@@ -1293,11 +1304,12 @@ async function readerOf(
   repo: Pick<RepoEntry, "id" | "ownerId">,
   principalId: string,
   metrics?: Metrics,
-): Promise<{ readonly role: RepoRole } | { readonly publicGen: number } | null> {
+  request?: RepoRead,
+): Promise<RepoReader | null> {
   if (currentOwner.has(repo) && principalId === repo.ownerId) return { role: "admin" };
   metrics?.count("do.request", { class: "RepoDO", method: "readerOf" });
   try {
-    return await env.REPO.getByName(repo.id).readerOf(principalId, repo.ownerId);
+    return await env.REPO.getByName(repo.id).readerOf(principalId, repo.ownerId, request);
   } catch {
     // An earlier object (while a deploy rolls out) has no readerOf: its role alone, no public read.
     const role = await roleOf(env, repo, principalId, "read", metrics);

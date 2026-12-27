@@ -277,19 +277,34 @@ export function failure(entry: RepoEntry, code: string, number?: number): Operat
   }
 }
 
+function pullStub(ctx: OpContext, entry: RepoEntry, method: string) {
+  ctx.metrics.count("do.request", { class: "RepoDO", method });
+  return ctx.env.REPO.getByName(entry.id);
+}
+
 export async function listPullsOperation(
   ctx: OpContext,
   input: Input<typeof listPulls>,
 ): Promise<Output<typeof listPulls>> {
   // The cursor is the last pull request's number.
-  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
-  const after = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "listPulls" });
-  const pulls = await ctx.env.REPO.getByName(entry.id).listPulls(
-    input.state,
-    after === "" ? undefined : Number(after),
-    input.per_page + 1,
+  const { entry, read } = await repoForRole(
+    ctx,
+    input.owner,
+    input.repo,
+    "pull_requests:read",
+    input.cursor === undefined
+      ? { method: "listPulls", args: [input.state, undefined, input.per_page + 1] }
+      : undefined,
   );
+  const after = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
+  const pulls =
+    read?.method === "listPulls"
+      ? read.value
+      : await pullStub(ctx, entry, "listPulls").listPulls(
+          input.state,
+          after === "" ? undefined : Number(after),
+          input.per_page + 1,
+        );
   if (!pulls) throw repoNotFound(entry);
   const page = pageOf(
     pulls,
@@ -308,12 +323,15 @@ export async function getPullOperation(
   ctx: OpContext,
   input: Input<typeof getPull>,
 ): Promise<Output<typeof getPull>> {
-  const entry = await repoFor(ctx, input.owner, input.repo, "pull_requests:read");
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "getPull" });
-  const pull = await ctx.env.REPO.getByName(entry.id).getPull(
-    input.pull_number,
-    viewerOf(ctx.auth),
-  );
+  const viewer = viewerOf(ctx.auth);
+  const { entry, read } = await repoForRole(ctx, input.owner, input.repo, "pull_requests:read", {
+    method: "getPull",
+    args: [input.pull_number, viewer],
+  });
+  const pull =
+    read?.method === "getPull"
+      ? read.value
+      : await pullStub(ctx, entry, "getPull").getPull(input.pull_number, viewer);
   if (pull === null) throw repoNotFound(entry);
   if (!pull) throw pullNotFound(input.pull_number);
   return withActors<Output<typeof getPull>>(

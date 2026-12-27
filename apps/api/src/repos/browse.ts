@@ -28,7 +28,7 @@ import {
 } from "../do/repo/contents.js";
 import type { PathCursor } from "../do/repo/path-lists.js";
 import type { DiffFilesCursor, PullFileView } from "../do/repo/pull-files.js";
-import { repoFor } from "../git/chunked/operations.js";
+import { repoFor, repoForRole } from "../git/chunked/operations.js";
 import {
   decodeBytesCursor,
   decodeCursor,
@@ -351,27 +351,42 @@ function contentsOutput(
   }
 }
 
+function browseStub(ctx: OpContext, id: string, method: string) {
+  ctx.metrics.count("do.request", { class: "RepoDO", method });
+  return ctx.env.REPO.getByName(id);
+}
+
 async function contentsOf(
   ctx: OpContext,
   input: Input<typeof getRootContents> &
     Partial<Pick<Input<typeof getContents>, "path" | "start_line" | "max_lines">>,
 ): Promise<Output<typeof getContents>> {
-  const stub = await repoStub(ctx, input.owner, input.repo);
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "browseContents" });
+  const query = {
+    ...(input.ref !== undefined && { ref: input.ref }),
+    path: input.path ?? "",
+    limit: input.per_page,
+    ...((input.start_line !== undefined || input.max_lines !== undefined) && {
+      window: {
+        start: input.start_line ?? 1,
+        ...(input.max_lines !== undefined && { max: input.max_lines }),
+      },
+    }),
+  };
+  const { entry, read } = await repoForRole(
+    ctx,
+    input.owner,
+    input.repo,
+    "contents:read",
+    input.cursor === undefined ? { method: "browseContents", args: [query] } : undefined,
+  );
   const after = decodeDirCursor(input.cursor);
   const found = value(
-    await stub.browseContents({
-      ...(input.ref !== undefined && { ref: input.ref }),
-      path: input.path ?? "",
-      ...(after !== undefined && { after }),
-      limit: input.per_page,
-      ...((input.start_line !== undefined || input.max_lines !== undefined) && {
-        window: {
-          start: input.start_line ?? 1,
-          ...(input.max_lines !== undefined && { max: input.max_lines }),
-        },
-      }),
-    }),
+    read?.method === "browseContents"
+      ? read.value
+      : await browseStub(ctx, entry.id, "browseContents").browseContents({
+          ...query,
+          ...(after !== undefined && { after }),
+        }),
   );
   // An earlier object (while a deploy rolls out) reads the whole file: try again.
   if (input.start_line !== undefined || input.max_lines !== undefined)
@@ -398,9 +413,15 @@ export async function getReadmeOperation(
   ctx: OpContext,
   input: Input<typeof getReadme>,
 ): Promise<Output<typeof getReadme>> {
-  const stub = await repoStub(ctx, input.owner, input.repo);
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "browseReadme" });
-  return contentsOutput(ctx, input, value(await stub.browseReadme(input.ref)));
+  const { entry, read } = await repoForRole(ctx, input.owner, input.repo, "contents:read", {
+    method: "browseReadme",
+    args: [input.ref],
+  });
+  const result =
+    read?.method === "browseReadme"
+      ? read.value
+      : await browseStub(ctx, entry.id, "browseReadme").browseReadme(input.ref);
+  return contentsOutput(ctx, input, value(result));
 }
 
 /** The `repos.codeowners.errors` operation (GitHub's). */
