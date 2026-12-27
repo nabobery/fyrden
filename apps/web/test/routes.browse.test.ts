@@ -51,75 +51,11 @@ const apiPath = (call: Request | undefined) => {
 describe("the header's read of the repository", () => {
   const dir = () => json({ type: "dir", entries: [], next_cursor: null });
   it.each([
-    ["a file", blob, "/ada/demo/blob/main/a", () => file("a")],
-    ["a folder", tree, "/ada/demo/tree/main/docs", dir],
-    ["a file being edited", editor, "/ada/demo/edit/main/a", () => file("a")],
-  ])(
-    "waits for %s's own read, so it never spends that read's allowance",
-    async (_, route, path, contents) => {
-      let contentsAsked!: () => void;
-      const asked = new Promise<void>((resolve) => {
-        contentsAsked = resolve;
-      });
-      let answerContents!: () => void;
-      const answered = new Promise<void>((resolve) => {
-        answerContents = resolve;
-      });
-      const order: string[] = [];
-      const loading = run(route, path, async (r) => {
-        const at = new URL(r.url).pathname;
-        order.push(at);
-        if (!at.startsWith("/api/repos/ada/demo/contents")) return json({ code: "not_found" }, 404);
-        contentsAsked();
-        await answered;
-        return contents();
-      });
-      await asked;
-      expect(order).toEqual([expect.stringMatching(/^\/api\/repos\/ada\/demo\/contents/)]);
-      answerContents();
-      expect(await loading).not.toHaveProperty("thrown");
-      expect(order.slice(1)).toContain("/api/repos/ada/demo");
-    },
-  );
-
-  it("waits for a CODEOWNERS file's errors, so it never spends their allowance", async () => {
-    let errorsAsked!: () => void;
-    const asked = new Promise<void>((resolve) => {
-      errorsAsked = resolve;
-    });
-    let answerErrors!: () => void;
-    const answered = new Promise<void>((resolve) => {
-      answerErrors = resolve;
-    });
-    const order: string[] = [];
-    const loading = run(blob, "/ada/demo/blob/main/CODEOWNERS", async (r) => {
-      const at = new URL(r.url).pathname;
-      order.push(at);
-      if (at.startsWith("/api/repos/ada/demo/contents")) return file("CODEOWNERS");
-      if (at === "/api/repos/ada/demo/codeowners/errors") {
-        errorsAsked();
-        await answered;
-        return json({ file: null, errors: [] });
-      }
-      return json({ code: "not_found" }, 404);
-    });
-    await asked;
-    expect(order).toEqual([
-      "/api/repos/ada/demo/contents/CODEOWNERS",
-      "/api/repos/ada/demo/codeowners/errors",
-    ]);
-    answerErrors();
-    expect(await loading).not.toHaveProperty("thrown");
-    expect(order.slice(1)).toContain("/api/repos/ada/demo");
-  });
-});
-
-describe("a file page's 404", () => {
-  it.each([
-    ["the repository", "repo_not_found", ["/api/repos/ada/demo/contents/a"]],
     [
-      "only the file",
-      "path_not_found",
+      "a file",
+      blob,
+      "/ada/demo/blob/main/a",
+      () => file("a"),
       [
         "/api/repos/ada/demo/contents/a",
         "/api/repos/ada/demo",
@@ -127,21 +63,151 @@ describe("a file page's 404", () => {
         "/api/repos/ada/demo/tags",
       ],
     ],
-  ])("reads the header only when %s is missing", async (_, code, asked) => {
-    const { value, calls } = (await run(
-      blob,
-      "/ada/demo/blob/main/a",
-      () => json({ code }, 404),
-      new Request(`${ORIGIN}/ada/demo/blob/main/a`, {
-        headers: { Cookie: "__Host-fyrden_session=s" },
-      }),
-    )) as { value: unknown; calls: Request[] };
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(asked);
-    expect(value).toMatchObject({
-      init: { status: 404 },
-      data: { kind: "missing", heading: { owner: "ada", name: "demo", visibility: null } },
+    [
+      "a folder",
+      tree,
+      "/ada/demo/tree/main/docs",
+      dir,
+      [
+        "/api/repos/ada/demo/contents/docs",
+        "/api/repos/ada/demo",
+        "/api/repos/ada/demo/branches",
+        "/api/repos/ada/demo/tags",
+      ],
+    ],
+    [
+      "a file being edited",
+      editor,
+      "/ada/demo/edit/main/a",
+      () => file("a"),
+      ["/api/repos/ada/demo/contents/a", "/api/repos/ada/demo"],
+    ],
+  ])("loads %s alongside its header in one wave", async (_, route, path, contents, expected) => {
+    let answerContents!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answerContents = resolve;
     });
+    const order: string[] = [];
+    const expectedAll = new Set(expected);
+    let allAsked!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      allAsked = resolve;
+    });
+    const loading = run(route, path, async (r) => {
+      const at = new URL(r.url).pathname;
+      order.push(at);
+      if (expected.every((want) => order.includes(want))) allAsked();
+      if (!at.startsWith("/api/repos/ada/demo/contents")) return json({ code: "not_found" }, 404);
+      await answered;
+      return contents();
+    });
+    await ready;
+    expect(new Set(order)).toEqual(expectedAll);
+    answerContents();
+    expect(await loading).not.toHaveProperty("thrown");
   });
+
+  it("loads a CODEOWNERS file's errors alongside its contents and header in one wave", async () => {
+    let answerErrors!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answerErrors = resolve;
+    });
+    const order: string[] = [];
+    const expected = [
+      "/api/repos/ada/demo/contents/CODEOWNERS",
+      "/api/repos/ada/demo",
+      "/api/repos/ada/demo/branches",
+      "/api/repos/ada/demo/tags",
+      "/api/repos/ada/demo/codeowners/errors",
+    ];
+    let allAsked!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      allAsked = resolve;
+    });
+    const loading = run(blob, "/ada/demo/blob/main/CODEOWNERS", async (r) => {
+      const at = new URL(r.url).pathname;
+      order.push(at);
+      if (expected.every((want) => order.includes(want))) allAsked();
+      if (at.startsWith("/api/repos/ada/demo/contents")) return file("CODEOWNERS");
+      if (at === "/api/repos/ada/demo/codeowners/errors") {
+        await answered;
+        return json({ file: null, errors: [] });
+      }
+      return json({ code: "not_found" }, 404);
+    });
+    await ready;
+    expect(new Set(order)).toEqual(new Set(expected));
+    answerErrors();
+    expect(await loading).not.toHaveProperty("thrown");
+  });
+
+  it("skips header, refs and CODEOWNERS calls when redirecting with ?goto=", async () => {
+    const result = await run(blob, "/ada/demo/blob/main/CODEOWNERS?goto=1", () =>
+      file("CODEOWNERS"),
+    );
+    expect(result.calls.map((c) => new URL(c.url).pathname)).toEqual([
+      "/api/repos/ada/demo/contents/CODEOWNERS",
+    ]);
+    expect((result as { thrown: Response }).thrown.status).toBe(302);
+  });
+});
+
+describe("a file page's 404", () => {
+  it.each([
+    [
+      "the repository",
+      "repo_not_found",
+      { owner: "ada", name: "demo", visibility: null, defaultBranch: null },
+      null,
+    ],
+    [
+      "only the file",
+      "path_not_found",
+      { owner: "ada", name: "demo", visibility: "public", defaultBranch: "main" },
+      { branches: ["main"], tags: [], moreBranches: false, moreTags: false },
+    ],
+  ])(
+    "returns fallback heading and null refs when %s is missing",
+    async (_, code, heading, refs) => {
+      const { value, calls } = (await run(
+        blob,
+        "/ada/demo/blob/main/a",
+        (r) => {
+          const at = new URL(r.url).pathname;
+          if (at === "/api/repos/ada/demo/contents/a") return json({ code }, 404);
+          if (at === "/api/repos/ada/demo")
+            return json({
+              owner: "ada",
+              name: "demo",
+              visibility: "public",
+              default_branch: "main",
+            });
+          if (at === "/api/repos/ada/demo/branches")
+            return json({
+              branches: [{ name: "main", commit: { sha: "a".repeat(40) }, protected: false }],
+              next_cursor: null,
+            });
+          if (at === "/api/repos/ada/demo/tags") return json({ tags: [], next_cursor: null });
+          return json({ code }, 404);
+        },
+        new Request(`${ORIGIN}/ada/demo/blob/main/a`, {
+          headers: { Cookie: "__Host-fyrden_session=s" },
+        }),
+      )) as { value: unknown; calls: Request[] };
+      expect(new Set(calls.map((c) => new URL(c.url).pathname))).toEqual(
+        new Set([
+          "/api/repos/ada/demo/contents/a",
+          "/api/repos/ada/demo",
+          "/api/repos/ada/demo/branches",
+          "/api/repos/ada/demo/tags",
+        ]),
+      );
+      expect(value).toMatchObject({
+        init: { status: 404 },
+        data: { kind: "missing", heading, refs },
+      });
+    },
+  );
 });
 
 describe("a repository renamed since its URL", () => {
@@ -640,7 +706,7 @@ describe("a repository whose default branch has no commits", () => {
         });
       if (at === "/api/repos/ada/demo/branches") return branches();
       if (at === "/api/repos/ada/demo/tags") return json({ tags: [], next_cursor: null });
-      return json({ code: "ref_not_found", detail: "No ref main." }, 404);
+      return json({ code: "repo_empty", detail: "The repository is empty." }, 409);
     });
     if (!("value" in outcome)) throw outcome.thrown;
     const text = textOutsideTags(renderPage(RepoHome, "/ada/demo", outcome.value)).replaceAll(

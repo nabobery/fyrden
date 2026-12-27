@@ -127,7 +127,7 @@ describe("a page holding conflict edits, read again", () => {
     router.dispose();
   });
 
-  it("reads the site's data again on going to another page, and fails blank, not with an error page", async () => {
+  it("skips root revalidation on GET navigations, revalidates on cross-page POST, and fails blank instead of with an error page", async () => {
     const { state } = stack();
     state.failing = true;
     const context = new RouterContextProvider();
@@ -153,15 +153,20 @@ describe("a page holding conflict edits, read again", () => {
     } as never);
     expect(data).toEqual({ user: null, apiRpcVersion: null, theme: "system" });
     const at = (path: string) => new URL(`https://fyrden.test${path}`);
-    const args = (from: string, to: string) => ({
+    const args = (from: string, to: string, formMethod?: "GET" | "POST") => ({
       currentUrl: at(from),
       nextUrl: at(to),
+      ...(formMethod !== undefined && { formMethod }),
       currentParams: {},
       nextParams: {},
       defaultShouldRevalidate: true,
     });
     expect(shouldRevalidate(args(PAGE, PAGE))).toBe(false);
-    expect(shouldRevalidate(args(PAGE, "/ada/demo"))).toBe(true);
+    expect(shouldRevalidate(args(PAGE, PAGE, "GET"))).toBe(false);
+    expect(shouldRevalidate(args(PAGE, PAGE, "POST"))).toBe(false);
+    expect(shouldRevalidate(args(PAGE, "/ada/demo"))).toBe(false);
+    expect(shouldRevalidate(args(PAGE, "/ada/demo", "GET"))).toBe(false);
+    expect(shouldRevalidate(args("/sign-out", "/", "POST"))).toBe(true);
   });
 });
 

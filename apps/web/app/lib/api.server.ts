@@ -154,8 +154,30 @@ export async function apiCall<T>(
   );
 }
 
+const getCache = new WeakMap<
+  Request,
+  WeakMap<Readonly<RouterContextProvider>, Map<string, Promise<ApiResult<unknown>>>>
+>();
+
+function requestGetCache(
+  request: Request,
+  context: Readonly<RouterContextProvider>,
+): Map<string, Promise<ApiResult<unknown>>> {
+  let byContext = getCache.get(request);
+  if (!byContext) {
+    byContext = new WeakMap();
+    getCache.set(request, byContext);
+  }
+  let byPath = byContext.get(context);
+  if (!byPath) {
+    byPath = new Map();
+    byContext.set(context, byPath);
+  }
+  return byPath;
+}
+
 /** `apiCall` with its body already serialized (to measure it before sending). */
-export async function apiCallJson<T>(
+export function apiCallJson<T>(
   context: Readonly<RouterContextProvider>,
   request: Request,
   method: string,
@@ -163,9 +185,27 @@ export async function apiCallJson<T>(
   json?: string,
   key?: string,
 ): Promise<ApiResult<T>> {
-  const res = await apiFetch(context, request, method, path, json, key);
-  const text = await res.text();
-  return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
+  const send = async (): Promise<ApiResult<T>> => {
+    const res = await apiFetch(context, request, method, path, json, key);
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
+  };
+  if (method !== "GET") {
+    getCache.get(request)?.get(context)?.clear();
+    return send().finally(() => {
+      getCache.get(request)?.get(context)?.clear();
+    });
+  }
+  if (json !== undefined) return send();
+  const cache = requestGetCache(request, context);
+  const cached = cache.get(path);
+  if (cached) return cached as Promise<ApiResult<T>>;
+  const pending = send();
+  cache.set(path, pending);
+  pending.catch(() => {
+    if (cache.get(path) === pending) cache.delete(path);
+  });
+  return pending;
 }
 
 /**
@@ -286,13 +326,21 @@ interface ParsedSession {
   readonly body: unknown;
 }
 
-const sessions = new WeakMap<Request, Promise<ParsedSession | null>>();
+const sessions = new WeakMap<
+  Request,
+  WeakMap<Readonly<RouterContextProvider>, Promise<ParsedSession | null>>
+>();
 
 function fetchSession(
   context: Readonly<RouterContextProvider>,
   request: Request,
 ): Promise<ParsedSession | null> {
-  const cached = sessions.get(request);
+  let byContext = sessions.get(request);
+  if (!byContext) {
+    byContext = new WeakMap();
+    sessions.set(request, byContext);
+  }
+  const cached = byContext.get(context);
   if (cached) return cached;
   const lookup = (async () => {
     const cookie = sessionCookieHeader(request);
@@ -302,7 +350,7 @@ function fetchSession(
     );
     return { status: res.status, ok: res.ok, body: res.ok ? await res.json() : null };
   })();
-  sessions.set(request, lookup);
+  byContext.set(context, lookup);
   return lookup;
 }
 

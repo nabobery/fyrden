@@ -12,9 +12,17 @@ import { Drafts } from "../app/components/drafts.js";
 import { type ReviewComment, sameComparison } from "../app/lib/pulls.js";
 import { filesByPath, threadsOf } from "../app/lib/review-threads.server.js";
 import { holdsSuggestion } from "../app/lib/suggestion.client.js";
-import { action, loader, default as PullFiles } from "../app/routes/repo.pull.files.js";
+import {
+  action,
+  INLINE_PATCHES_MAX_BYTES,
+  loader,
+  default as PullFiles,
+  shouldRevalidate,
+  styleHref,
+  withStyle,
+} from "../app/routes/repo.pull.files.js";
 import { loader as patches } from "../app/routes/repo.pull.patches.js";
-import { formPost, json, ORIGIN } from "./helpers/context.js";
+import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
 import { api, pathOf, pullRequest, VIEWER } from "./helpers/pulls.js";
 import { ACTIVE_TAG, escaped, HOSTILE, renderPage } from "./helpers/render.js";
 
@@ -120,7 +128,162 @@ describe("the files page", () => {
     expect(data.threads.map((t) => [t.id, t.comments.map((c) => c.id)])).toEqual([[1, [1, 2]]]);
     expect(data.diffStyle).toBe("split");
     expect(data.pages.next).toBe("/ada/demo/pull/7/files?cursor=n2&style=split");
-    expect(JSON.stringify(data)).not.toContain("@@ -8 +8 @@");
+    expect(data.inlinePatches).toEqual([
+      { filename: "b.bin", patch: null },
+      { filename: "a.ts", patch: "@@ -1 +1 @@\n-a\n+b\n" },
+      { filename: "c.ts", patch: "@@ -8 +8 @@\n-c\n+d\n" },
+    ]);
+    const html = renderPage(PullFiles, "/ada/demo/pull/7/files?cursor=c1&style=split", data);
+    expect(html.match(/class="plain-diff"/g)).toHaveLength(1);
+    expect(html).not.toContain('class="patch-alternative"');
+    expect(html).not.toContain("@@ -8 +8 @@");
+  });
+
+  it("omits inlinePatches when total UTF-8 patch bytes exceed the budget", async () => {
+    const header = "@@ -0,0 +1 @@\n+";
+    const fill = (targetBytes: number, char: string, charBytes: number) =>
+      `${header}${char.repeat(Math.floor((targetBytes - header.length) / charBytes))}`;
+    const exactPatch = fill(INLINE_PATCHES_MAX_BYTES, "a", 1);
+    const overPatch = fill(INLINE_PATCHES_MAX_BYTES + 1, "é", 2);
+    const overUtf8Only = `@@ -0,0 +1 @@\n+${"é".repeat(Math.floor((INLINE_PATCHES_MAX_BYTES - header.length) / 2) + 1)}`;
+
+    const loadWith = async (patch: string) => {
+      const { context } = api({
+        "GET /api/repos/ada/demo/pulls/7": () => json(pullRequest()),
+        "GET /api/repos/ada/demo/pulls/7/files": () => filesPage([file("big.ts", { patch })]),
+        "GET /api/repos/ada/demo/pulls/7/comments": () => json({ comments: [], next_cursor: null }),
+      });
+      return loader({
+        request: new Request(`${ORIGIN}/ada/demo/pull/7/files`),
+        context,
+        params,
+      } as never);
+    };
+
+    expect(Buffer.byteLength(exactPatch)).toBe(INLINE_PATCHES_MAX_BYTES);
+    const atLimit = await loadWith(exactPatch);
+    expect(atLimit.inlinePatches).toEqual([{ filename: "big.ts", patch: exactPatch }]);
+
+    expect(Buffer.byteLength(overPatch)).toBeGreaterThan(INLINE_PATCHES_MAX_BYTES);
+    const over = await loadWith(overPatch);
+    expect(over.inlinePatches).toBeNull();
+    expect(JSON.stringify(over)).not.toContain("é".repeat(100));
+
+    expect(overUtf8Only.length).toBeLessThan(INLINE_PATCHES_MAX_BYTES);
+    expect(Buffer.byteLength(overUtf8Only)).toBeGreaterThan(INLINE_PATCHES_MAX_BYTES);
+    const multibyteOver = await loadWith(overUtf8Only);
+    expect(multibyteOver.inlinePatches).toBeNull();
+  });
+
+  it("issues pull, files and comments concurrently in one wave", async () => {
+    const seen = new Set<string>();
+    const expected = [
+      "GET /api/repos/ada/demo/pulls/7",
+      "GET /api/repos/ada/demo/pulls/7/files",
+      "GET /api/repos/ada/demo/pulls/7/comments",
+    ];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { context } = fakeApi(async (request) => {
+      const key = `${request.method} ${new URL(request.url).pathname}`;
+      seen.add(key);
+      if (expected.every((want) => seen.has(want))) release();
+      await gate;
+      if (key.endsWith("/files")) return filesPage([file("a.ts")]);
+      if (key.endsWith("/comments")) return json({ comments: [], next_cursor: null });
+      return json(pullRequest());
+    });
+    const data = await loader({
+      request: new Request(`${ORIGIN}/ada/demo/pull/7/files`),
+      context,
+      params,
+    } as never);
+    expect(seen).toEqual(new Set(expected));
+    expect(data.files).toHaveLength(1);
+  });
+
+  it("preserves cursor and comments in style links, keeps pager style in sync, and skips revalidation for style-only changes", () => {
+    const params = new URLSearchParams("cursor=c2&comments=8%3Ap2");
+    expect(styleHref("/ada/demo/pull/7", params, "split")).toBe(
+      "/ada/demo/pull/7/files?cursor=c2&comments=8%3Ap2&style=split",
+    );
+    expect(
+      styleHref(
+        "/ada/demo/pull/7",
+        new URLSearchParams("cursor=c2&comments=8%3Ap2&style=split"),
+        "unified",
+      ),
+    ).toBe("/ada/demo/pull/7/files?cursor=c2&comments=8%3Ap2");
+    expect(styleHref("/ada/demo/pull/7", new URLSearchParams("style=split"), "unified")).toBe(
+      "/ada/demo/pull/7/files",
+    );
+
+    const links = {
+      first: "/ada/demo/pull/7/files?comments=8%3Ap2",
+      next: "/ada/demo/pull/7/files?cursor=c3&comments=8%3Ap2&style=split",
+    };
+    expect(withStyle(links, "split")).toEqual({
+      first: "/ada/demo/pull/7/files?comments=8%3Ap2&style=split",
+      next: "/ada/demo/pull/7/files?cursor=c3&comments=8%3Ap2&style=split",
+    });
+    expect(withStyle(links, "unified")).toEqual({
+      first: "/ada/demo/pull/7/files?comments=8%3Ap2",
+      next: "/ada/demo/pull/7/files?cursor=c3&comments=8%3Ap2",
+    });
+    expect(withStyle({ first: null, next: null }, "split")).toEqual({ first: null, next: null });
+
+    const at = (path: string) => new URL(`${ORIGIN}${path}`);
+    const check = (from: string, to: string, formMethod?: "GET" | "POST", def = true) =>
+      shouldRevalidate({
+        currentUrl: at(from),
+        nextUrl: at(to),
+        ...(formMethod !== undefined && { formMethod }),
+        currentParams: {},
+        nextParams: {},
+        defaultShouldRevalidate: def,
+      });
+    expect(
+      check("/ada/demo/pull/7/files?cursor=c1", "/ada/demo/pull/7/files?cursor=c1&style=split"),
+    ).toBe(false);
+    expect(
+      check(
+        "/ada/demo/pull/7/files?cursor=c1",
+        "/ada/demo/pull/7/files?cursor=c1",
+        undefined,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      check(
+        "/ada/demo/pull/7/files?style=split&cursor=c1&comments=2%3A",
+        "/ada/demo/pull/7/files?comments=2%3A&cursor=c1",
+      ),
+    ).toBe(false);
+    expect(
+      check(
+        "/ada/demo/pull/7/files?cursor=c1",
+        "/ada/demo/pull/7/files?cursor=c2",
+        undefined,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      check(
+        "/ada/demo/pull/7/files?comments=1%3A",
+        "/ada/demo/pull/7/files?comments=2%3A",
+        undefined,
+        true,
+      ),
+    ).toBe(true);
+    expect(check("/ada/demo/pull/7/files", "/ada/demo/pull/7", undefined, true)).toBe(true);
+    expect(
+      check("/ada/demo/pull/7/files", "/ada/demo/pull/7/files?style=split", "POST", true),
+    ).toBe(true);
+    expect(check("/ada/demo/pull/7/files", "/ada/demo/pull/7/files?cursor=c2", "GET", false)).toBe(
+      false,
+    );
   });
 
   it("sends no more of the first file's hunks than a plain diff may hold", async () => {

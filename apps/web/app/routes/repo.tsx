@@ -9,9 +9,11 @@ import { Message } from "../components/message.js";
 import { type RefChoices, RefSwitcher } from "../components/ref-switcher.js";
 import { RepoActions, RepoHeader, type RepoIntent } from "../components/repo-header.js";
 import {
+  type ApiResult,
   apiCall,
-  apiGet,
   assertSameOrigin,
+  bodyOf,
+  hasSessionCookie,
   type Problem,
   readForm,
   signedInUser,
@@ -35,47 +37,45 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 const STARS_READ = 30;
 
 /**
- * Whether the viewer starred `repo`, from the first page of their stars (no operation answers
+ * Whether the viewer starred `repoId`, from the first page of their stars (no operation answers
  * it for one repository): null when that page neither holds it nor is their last.
  */
-async function starredBy(
-  context: Route.LoaderArgs["context"],
-  request: Request,
-  repo: Repo,
-): Promise<boolean | null> {
-  const page = await apiCall<Output<typeof listStarred>>(
-    context,
-    request,
-    "GET",
-    `/user/starred?per_page=${STARS_READ}`,
-  ).catch(() => null);
-  if (page?.status !== 200) return null;
-  if (page.body.repos.some((starred) => starred.id === repo.id)) return true;
+function starredOf(page: ApiResult<Output<typeof listStarred>>, repoId: string): boolean | null {
+  if (page.status !== 200) return null;
+  if (page.body.repos.some((starred) => starred.id === repoId)) return true;
   return page.body.next_cursor === null ? false : null;
 }
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const base = repoApiPath(params.owner, params.repo);
-  const [viewer, repo] = await Promise.all([
+  const cursor = new URL(request.url).searchParams.get("cursor");
+  const page = `per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+  const [viewer, repoRes, root, readme, refs, starredPage] = await Promise.all([
     signedInUser(context, request).catch((error: unknown) => {
       logServerError(error, request);
       return null;
     }),
-    apiGet<Repo>(context, request, base),
-  ]);
-  const ref = encodeURIComponent(repo.default_branch);
-  const cursor = new URL(request.url).searchParams.get("cursor");
-  const page = `ref=${ref}&per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-  const [root, readme] = await Promise.all([
+    apiCall<Repo>(context, request, "GET", base),
     apiCall<Contents>(context, request, "GET", `${base}/contents?${page}`),
-    apiCall<Contents>(context, request, "GET", `${base}/readme?ref=${ref}`),
+    apiCall<Contents>(context, request, "GET", `${base}/readme`),
+    readRefChoices(context, request, params.owner, params.repo),
+    hasSessionCookie(request)
+      ? apiCall<Output<typeof listStarred>>(
+          context,
+          request,
+          "GET",
+          `/user/starred?per_page=${STARS_READ}`,
+        ).catch(() => null)
+      : null,
   ]);
-  if (root.status !== 200 && root.status !== 404)
+  const repo = bodyOf(repoRes, request);
+  const empty =
+    root.status === 404 ||
+    (root.status === 409 && (root.body as unknown as Problem | null)?.code === "repo_empty");
+  if (root.status !== 200 && !empty)
     throw data("The repository's files could not be listed; try again.", { status: root.status });
-  const [refs, starred] = await Promise.all([
-    readRefChoices(context, request, repo.owner, repo.name),
-    viewer ? starredBy(context, request, repo) : null,
-  ]);
+  const ref = encodeURIComponent(repo.default_branch);
+  const starred = viewer && starredPage ? starredOf(starredPage, repo.id) : null;
   const readmeText =
     readme.status === 200 && readme.body.type === "file" && readme.body.encoding === "base64"
       ? decodeText(readme.body.content)
@@ -87,10 +87,10 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     signIn: signInUrl(request),
     origin: new URL(request.url).origin,
     refs,
-    // An empty repository has no default branch to list (404); anything else failing is an error.
+    // An empty repository answers 409 `repo_empty` (or 404 for a missing ref); anything else is an error.
     entries: root.status === 200 && root.body.type === "dir" ? root.body.entries : null,
     next: root.status === 200 && root.body.type === "dir" ? root.body.next_cursor : null,
-    elsewhere: root.status === 404 ? commitsBesideDefault(refs) : null,
+    elsewhere: empty ? commitsBesideDefault(refs) : null,
     readme:
       readmeText === undefined
         ? null

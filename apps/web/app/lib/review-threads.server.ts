@@ -18,6 +18,35 @@ const COMMENTS_PER_PAGE = 30;
  */
 const SOURCE_BUDGET = 512 * 1024;
 
+export function commentsPageQuery(continuation: string | null): string {
+  const at: Continuation = readContinuation(continuation);
+  const query = new URLSearchParams({ per_page: String(COMMENTS_PER_PAGE) });
+  if (at.after !== null) query.set("after", String(at.after));
+  else if (at.cursor) query.set("cursor", at.cursor);
+  return query.toString();
+}
+
+export function threadsFromPage(
+  page: ReviewCommentsPage,
+  continuation: string | null,
+  pull: Pick<PullRequest, "state" | "head">,
+  files: ReadonlyMap<string, string>,
+): { threads: Thread[]; next: string | null } {
+  const at: Continuation = readContinuation(continuation);
+  // Comments on other files cost nothing here: they are not sent.
+  const shown = within(
+    page.comments,
+    at,
+    (c) => (files.has(c.path) ? utf8Length(c.body) : 0),
+    SOURCE_BUDGET,
+    page.next_cursor,
+  );
+  return {
+    threads: threadsOf(shown.items, pull, files),
+    next: shown.next && writeContinuation(shown.next),
+  };
+}
+
 /**
  * Review threads on the listed files, from one page of a pull request's
  * diff comments: from where `continuation` says (the first page when
@@ -32,29 +61,12 @@ export async function loadThreads(
   files: ReadonlyMap<string, string>,
   continuation: string | null,
 ): Promise<{ threads: Thread[]; next: string | null }> {
-  const at: Continuation = readContinuation(continuation);
-  // After the last comment shown when the continuation names one, never the API page it saved
-  // (which may hold fewer of them since); else the API page.
-  const query = new URLSearchParams({ per_page: String(COMMENTS_PER_PAGE) });
-  if (at.after !== null) query.set("after", String(at.after));
-  else if (at.cursor) query.set("cursor", at.cursor);
   const page = await apiGet<ReviewCommentsPage>(
     context,
     request,
-    `${api}/comments?${query.toString()}`,
+    `${api}/comments?${commentsPageQuery(continuation)}`,
   );
-  // Comments on other files cost nothing here: they are not sent.
-  const shown = within(
-    page.comments,
-    at,
-    (c) => (files.has(c.path) ? utf8Length(c.body) : 0),
-    SOURCE_BUDGET,
-    page.next_cursor,
-  );
-  return {
-    threads: threadsOf(shown.items, pull, files),
-    next: shown.next && writeContinuation(shown.next),
-  };
+  return threadsFromPage(page, continuation, pull, files);
 }
 
 /** Comments grouped into their threads (on the listed files only), in the order they were started. */

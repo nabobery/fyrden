@@ -1,5 +1,5 @@
 import "./lib/zod-jitless.js";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Form,
   isRouteErrorResponse,
@@ -12,6 +12,7 @@ import {
   ScrollRestoration,
   type ShouldRevalidateFunctionArgs,
   useLocation,
+  useNavigation,
   useRouteLoaderData,
 } from "react-router";
 import type { Route } from "./+types/root";
@@ -48,17 +49,36 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 
 /**
- * The site's data is read again only when going to another page: a page's
- * own forms and re-reads (the same path) change neither who is signed in
- * (signing in and out load whole pages) nor the API's version.
+ * The site's data is read again only on non-GET submissions to another page:
+ * same-page forms, re-reads, and GET navigations change neither who is signed
+ * in (signing in and out load whole pages) nor the API's version.
  */
 export function shouldRevalidate({
   currentUrl,
   nextUrl,
+  formMethod,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs): boolean {
   if (currentUrl.pathname === nextUrl.pathname) return false;
+  if (!formMethod || formMethod.toUpperCase() === "GET") return false;
   return defaultShouldRevalidate;
+}
+
+const NAV_PROGRESS_DELAY_MS = 180;
+
+function NavigationProgress() {
+  const busy = useNavigation().state !== "idle";
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!busy) {
+      setVisible(false);
+      return;
+    }
+    const timer = setTimeout(() => setVisible(true), NAV_PROGRESS_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [busy]);
+  if (!visible) return null;
+  return <div className="nav-progress" role="progressbar" aria-label="Loading page" />;
 }
 
 /** The API's version stays in the page, unseen, for the deployment smoke check (`tools/ci/src/smoke.ts`). */
@@ -221,6 +241,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Links />
       </head>
       <body>
+        <NavigationProgress />
         <SiteHeader />
         <LiveHints viewer={viewer.current}>{children}</LiveHints>
         <SiteFooter />

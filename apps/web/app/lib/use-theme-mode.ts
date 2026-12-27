@@ -4,8 +4,8 @@ import type { ThemeMode } from "./theme.js";
 
 /**
  * What this tab shows since a pick: `over` is what the server said when it was made.
- * The pick holds while the root's data still says that, as a same-page pick does not read
- * it again; newer data (a navigation, after another tab's pick) wins. Browser state only:
+ * The pick holds while the root's data still says that, as GET navigations do not read
+ * it again; newer data (a reload or action, after another tab's pick) wins. Browser state only:
  * nothing here is written while the server renders.
  */
 let shown: { readonly mode: ThemeMode; readonly over: ThemeMode } | null = null;

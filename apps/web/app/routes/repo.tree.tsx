@@ -22,12 +22,16 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const base = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
   const cursor = new URL(request.url).searchParams.get("cursor");
   const at = `ref=${encodeURIComponent(ref)}&per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-  const answer = await apiCall<Contents | Problem>(
-    context,
-    request,
-    "GET",
-    path ? `${base}/contents/${encodePath(path)}?${at}` : `${base}/contents?${at}`,
-  );
+  const [answer, heading, refs] = await Promise.all([
+    apiCall<Contents | Problem>(
+      context,
+      request,
+      "GET",
+      path ? `${base}/contents/${encodePath(path)}?${at}` : `${base}/contents?${at}`,
+    ),
+    readRepoHeading(context, request, params.owner, params.repo),
+    readRefChoices(context, request, params.owner, params.repo),
+  ]);
   const missing =
     answer.status === 404 && (answer.body as Problem | null)?.code === "path_not_found";
   const contents = missing ? null : (bodyOf(answer, request) as Contents);
@@ -35,10 +39,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     throw redirect(
       `/${params.owner}/${params.repo}/blob/${encodeURIComponent(ref)}/${encodePath(path)}`,
     );
-  const [heading, refs] = await Promise.all([
-    readRepoHeading(context, request, params.owner, params.repo),
-    readRefChoices(context, request, params.owner, params.repo),
-  ]);
   const shown = {
     heading,
     refs,

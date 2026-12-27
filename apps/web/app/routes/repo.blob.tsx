@@ -40,27 +40,19 @@ const CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
 
 type CodeOwnersErrors = Output<typeof getCodeOwnersErrors>;
 
-/**
- * What the blob view says of a CODEOWNERS file at `ref`: its errors when
- * it is the file in effect, read at the same blob (`sha`); else which
- * file is, or that the ref moved between the two reads, or that they could
- * not be read (the file is shown all the same). Null when no file is in
- * effect there.
- */
-async function codeOwnersOf(
-  context: Parameters<typeof apiCall>[0],
-  request: Request,
-  base: string,
-  ref: string,
-  path: string,
-  sha: string,
-): Promise<
+type CodeOwnersNotesData =
   | { kind: "errors"; errors: CodeOwnersErrors["errors"]; truncated: boolean }
   | { kind: "elsewhere"; path: string }
   | { kind: "moved" }
   | { kind: "unavailable" }
-  | null
-> {
+  | null;
+
+async function fetchCodeOwnersErrors(
+  context: Parameters<typeof apiCall>[0],
+  request: Request,
+  base: string,
+  ref: string,
+): Promise<CodeOwnersErrors | "unavailable" | null> {
   let answer: Awaited<ReturnType<typeof apiCall<CodeOwnersErrors>>>;
   try {
     answer = await apiCall<CodeOwnersErrors>(
@@ -70,37 +62,59 @@ async function codeOwnersOf(
       `${base}/codeowners/errors?ref=${encodeURIComponent(ref)}`,
     );
   } catch {
-    // Not reached, or an answer that could not be read: the file is shown all the same.
-    return { kind: "unavailable" };
+    return "unavailable";
   }
   if (answer.status === 404) return null;
-  if (answer.status !== 200) return { kind: "unavailable" };
+  if (answer.status !== 200) return "unavailable";
   if (!answer.body.file) return null;
-  if (answer.body.file.path !== path) return { kind: "elsewhere", path: answer.body.file.path };
-  if (answer.body.file.sha !== sha) return { kind: "moved" };
-  return { kind: "errors", errors: answer.body.errors, truncated: answer.body.truncated === true };
+  return answer.body;
+}
+
+function codeOwnersOf(
+  loaded: CodeOwnersErrors | "unavailable" | null,
+  path: string,
+  sha: string,
+): CodeOwnersNotesData {
+  if (loaded === null) return null;
+  if (loaded === "unavailable") return { kind: "unavailable" };
+  if (loaded.file.path !== path) return { kind: "elsewhere", path: loaded.file.path };
+  if (loaded.file.sha !== sha) return { kind: "moved" };
+  return { kind: "errors", errors: loaded.errors, truncated: loaded.truncated === true };
 }
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const { ref, path } = refAndPath(request);
   const base = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
-  const answer = await apiCall<Contents | Problem>(
-    context,
-    request,
-    "GET",
-    `${base}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`,
-  );
-  if (asksToSignIn(answer, request)) throw signInRedirect(request);
+  const page = pageUrl(new URL(request.url));
+  const goto = page.searchParams.has("goto");
   const readHeading = () => readRepoHeading(context, request, params.owner, params.repo);
+  const fetchContents = () =>
+    apiCall<Contents | Problem>(
+      context,
+      request,
+      "GET",
+      `${base}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`,
+    );
+  const [answer, waveHeading, waveRefs, codeOwnersErrors] = goto
+    ? [await fetchContents(), null, null, null]
+    : await Promise.all([
+        fetchContents(),
+        readHeading(),
+        readRefChoices(context, request, params.owner, params.repo),
+        CODEOWNERS_PATHS.includes(path) ? fetchCodeOwnersErrors(context, request, base, ref) : null,
+      ]);
+  if (asksToSignIn(answer, request)) throw signInRedirect(request);
   // A commit that deleted a file links here from its history, so this page leads back to it.
   if (answer.status === 404) {
     const [heading, refs] =
       (answer.body as Problem | null)?.code === "repo_not_found"
         ? [{ owner: params.owner, name: params.repo, visibility: null, defaultBranch: null }, null]
-        : await Promise.all([
-            readHeading(),
-            readRefChoices(context, request, params.owner, params.repo),
-          ]);
+        : waveHeading !== null
+          ? [waveHeading, waveRefs]
+          : await Promise.all([
+              readHeading(),
+              readRefChoices(context, request, params.owner, params.repo),
+            ]);
     return data(
       {
         kind: "missing" as const,
@@ -119,19 +133,13 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     throw redirect(
       `/${params.owner}/${params.repo}/tree/${encodeURIComponent(ref)}/${encodePath(path)}`,
     );
-  const page = pageUrl(new URL(request.url));
   const markdown = /\.(md|markdown)$/i.test(path);
   const file = fileState(contents, page.searchParams, { markdown });
-  if (page.searchParams.has("goto"))
-    throw redirect(gotoTarget(page, file.state === "text" ? file.totalLines : null));
+  if (goto) throw redirect(gotoTarget(page, file.state === "text" ? file.totalLines : null));
+  const heading = waveHeading ?? (await readHeading());
+  const refs = waveRefs;
   const codeOwners =
-    contents.type === "file" && CODEOWNERS_PATHS.includes(path)
-      ? await codeOwnersOf(context, request, base, ref, path, contents.sha)
-      : null;
-  const [heading, refs] = await Promise.all([
-    readHeading(),
-    readRefChoices(context, request, params.owner, params.repo),
-  ]);
+    contents.type === "file" ? codeOwnersOf(codeOwnersErrors, path, contents.sha) : null;
   return {
     heading,
     refs,
@@ -393,7 +401,7 @@ function CodeOwnersNotes({
   repo,
   gitRef,
 }: {
-  notes: NonNullable<Awaited<ReturnType<typeof codeOwnersOf>>>;
+  notes: NonNullable<CodeOwnersNotesData>;
   owner: string;
   repo: string;
   gitRef: string;
