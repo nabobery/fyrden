@@ -406,10 +406,6 @@ describe("a pull request's status", () => {
     ).toBe(200);
     await inRepo(orgStub, (r: RepoDO) => r.alarm());
 
-    const agedToReadWindow = Date.now() - (ACL_POLICY.writeWindowMs + 10_000);
-    await runInDurableObject(orgStub, (_: RepoDO, state) => {
-      state.storage.sql.exec("UPDATE acl_snapshot SET pulled_at = ?", agedToReadWindow);
-    });
     const readPulledAt = () =>
       runInDurableObject(
         orgStub,
@@ -418,13 +414,15 @@ describe("a pull request's status", () => {
             .at,
       );
 
+    const initialPull = await readPulledAt();
+    vi.setSystemTime(initialPull + ACL_POLICY.writeWindowMs + 1);
     const statusWithinReadTtl = await json<Status>(
       api("GET", `${orgPath}/pulls/1/status`, owner.token),
     );
     expect(statusWithinReadTtl.status).toBe(200);
     expect(statusWithinReadTtl.body.mergeability.status).toBe("clean");
     expect(statusWithinReadTtl.body.reviews).toMatchObject({ approvals: 1, satisfied: true });
-    expect(await readPulledAt()).toBe(agedToReadWindow);
+    expect(await readPulledAt()).toBe(initialPull);
 
     await env.ORG.getByName(orgId).removeMember(
       { principalId: owner.principalId },
@@ -435,7 +433,7 @@ describe("a pull request's status", () => {
     const cachedStatus = await json<Status>(api("GET", `${orgPath}/pulls/1/status`, owner.token));
     expect(cachedStatus.status).toBe(200);
     expect(cachedStatus.body.reviews).toMatchObject({ approvals: 1, satisfied: true });
-    expect(await readPulledAt()).toBe(agedToReadWindow);
+    expect(await readPulledAt()).toBe(initialPull);
 
     const dryRun = await json<{ readiness: { layers: { status: string }[] } }>(
       api("POST", `${orgPath}/pulls/1/stack/land`, owner.token, {
@@ -444,7 +442,7 @@ describe("a pull request's status", () => {
       }),
     );
     expect(dryRun.status).toBe(200);
-    expect(await readPulledAt()).toBeGreaterThan(agedToReadWindow);
+    expect(await readPulledAt()).toBeGreaterThan(initialPull);
     expect(dryRun.body.readiness.layers[0]?.status).toBe("waiting");
     expect(
       (await json<Status>(api("GET", `${orgPath}/pulls/1/status`, owner.token))).body.reviews,
@@ -467,15 +465,13 @@ describe("a pull request's status", () => {
       bob.principalId,
       [],
     );
-    const expiredReadTtl = Date.now() - (ACL_POLICY.readTtlMs + 1_000);
-    await runInDurableObject(orgStub, (_: RepoDO, state) => {
-      state.storage.sql.exec("UPDATE acl_snapshot SET pulled_at = ?", expiredReadTtl);
-    });
+    const lastPull = await readPulledAt();
+    vi.setSystemTime(lastPull + ACL_POLICY.readTtlMs + 1);
     const refreshedStatus = await json<Status>(
       api("GET", `${orgPath}/pulls/1/status`, owner.token),
     );
     expect(refreshedStatus.status).toBe(200);
-    expect(await readPulledAt()).toBeGreaterThan(expiredReadTtl);
+    expect(await readPulledAt()).toBeGreaterThan(lastPull);
     expect(refreshedStatus.body.reviews).toMatchObject({ approvals: 0, satisfied: false });
   });
 
@@ -979,7 +975,7 @@ describe("a pull request's status by permission", () => {
 
     const anon = await fetchWithSpy(
       `${path}/pulls/1/status`,
-      { "CF-Connecting-IP": `198.51.100.${Math.floor(Math.random() * 200) + 1}` },
+      { "CF-Connecting-IP": "198.51.100.7" },
       { FYRDEN_ANONYMOUS_READS: "on" },
     );
     expect(anon.status).toBe(200);
